@@ -1,0 +1,101 @@
+# The launcher alone: the app is the `view` library, so `ax dev` can
+# hot-patch all of it (a patch recompiles library packages, not a binary's own).
+[package]
+name = "view-app"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+[[bin]]
+name = "view"
+path = "src/main.rs"
+
+[dependencies]
+app = { package = "view", path = ".." }
+aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.1" }
+# No updater until aio.toml has an `[updates] url`: then ax's builds turn
+# on aio-rs-shell's `updates` themselves.
+aio-shell = { package = "aio-rs-shell", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.1", default-features = false }
+
+# The readers ride along as binaries of this package, so `ax dev` and `ax
+# test` build them beside the app (one small process per family, started
+# only for a file that needs it).
+view-readers = { path = "../readers" }
+
+[[bin]]
+name = "view-detect"
+path = "../readers/src/bin/detect.rs"
+required-features = []
+
+
+[[bin]]
+name = "view-read-text"
+path = "../readers/src/bin/text.rs"
+
+[[bin]]
+name = "view-read-img"
+path = "../readers/src/bin/img.rs"
+
+[[bin]]
+name = "view-read-media"
+path = "../readers/src/bin/media.rs"
+
+[[bin]]
+name = "view-read-data"
+path = "../readers/src/bin/data.rs"
+
+[[bin]]
+name = "view-read-table"
+path = "../readers/src/bin/table.rs"
+
+[[bin]]
+name = "view-read-archive"
+path = "../readers/src/bin/archive.rs"
+
+[[bin]]
+name = "view-read-office"
+path = "../readers/src/bin/office.rs"
+
+[[bin]]
+name = "view-read-font"
+path = "../readers/src/bin/font.rs"
+
+[[bin]]
+name = "view-read-cert"
+path = "../readers/src/bin/cert.rs"
+
+[[bin]]
+name = "view-read-sqlite"
+path = "../readers/src/bin/sqlite.rs"
+
+[[bin]]
+name = "view-read-sub"
+path = "../readers/src/bin/sub.rs"
+
+[[bin]]
+name = "view-read-bin"
+path = "../readers/src/bin/bin.rs"
+
+[[bin]]
+name = "view-read-wasm"
+path = "../readers/src/bin/wasm.rs"
+
+[[bin]]
+name = "view-read-torrent"
+path = "../readers/src/bin/torrent.rs"
+
+[[bin]]
+name = "view-read-diff"
+path = "../readers/src/bin/diff.rs"
+
+[[bin]]
+name = "view-read-ical"
+path = "../readers/src/bin/ical.rs"
+
+[[bin]]
+name = "view-read-vcard"
+path = "../readers/src/bin/vcard.rs"
+
+[[bin]]
+name = "view-read-pdf"
+path = "../readers/src/bin/pdf.rs"

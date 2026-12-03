@@ -1,0 +1,73 @@
+[workspace]
+resolver = "3"
+members = [".", "app", "doc", "readers"]
+
+[workspace.package]
+edition = "2024"
+publish = false
+
+[package]
+name = "view"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+
+# aio-rs from git: a clone builds anywhere, Cargo.lock pins the commit.
+# `ax pin` says which; `ax pin <version>` moves it.
+[dependencies]
+aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.1", features = ["kit", "outbound"] }
+
+# What the window and its readers share: one document shape, one format list.
+# `aio` brings serde and serde_json (no dependency of their own to add).
+view-doc = { path = "doc" }
+
+# The system's open dialog, and the launches "Open with" hands over. Native
+# only: a browser tab has neither.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+aio-shell = { package = "aio-rs-shell", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.1", default-features = false }
+
+# `aio::testing` for the tests alone: the app's own builds leave it out.
+[dev-dependencies]
+aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.1", features = ["testing"] }
+
+# The browser build (`ax dev --web`, `ax build --web`): aio in the page.
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.1", features = ["web"] }
+wasm-bindgen = "0.2"
+
+# The readers' detection and family cores (the same code their utils run),
+# in-process where no util can start: a browser tab (it holds bytes, never
+# a path) and Android (an APK holds the library, not utils). A desktop
+# window starts the utils instead.
+[target.'cfg(any(target_arch = "wasm32", target_os = "android"))'.dependencies]
+view-readers = { path = "readers" }
+
+[profile.release]
+lto = true
+opt-level = "z"
+strip = true
+codegen-units = 1
+
+# Small debug builds: line numbers for this app, no debug info for its libraries.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+debug = false
+
+# A CPU-heavy crate of your own (a parser, a simulator, a codec) runs 10-30x
+# slower unoptimized: optimize it even in debug builds. `dev` covers every
+# debug build ax makes (desktop-dev inherits it); release's "z" is for size.
+# [profile.dev.package.my-crate]
+# opt-level = 3
+# [profile.release.package.my-crate]
+# opt-level = 3
+
+# Every debug build ax makes: one copy of the libraries (ax dev, test, lint).
+# Its Rust runs as the release build's (no debug assertions, no overflow
+# checks): what you try under ax dev is what people get.
+[profile.desktop-dev]
+inherits = "dev"
+strip = false
+debug-assertions = false
+overflow-checks = false

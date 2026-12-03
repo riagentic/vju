@@ -1,0 +1,77 @@
+//! Paths from outside the window: a drag, a launch.
+//!
+//! Both end in one place, `act!(open(path))`; what differs is only how the
+//! path is spelled (a `file://` URL from a drag, an argument from the OS).
+
+/// A path on this machine from a drag (a `file://` URL or a plain path).
+pub fn dropped(text: &str) -> Option<String> {
+    let t = text.trim();
+    if let Some(rest) = t.strip_prefix("file://") {
+        // `file:///a/b` → `/a/b`; percent-escapes decode.
+        let path = rest.strip_prefix("localhost").unwrap_or(rest);
+        return Some(decode(path));
+    }
+    // A browser drags text as well as files: only a path looks like one.
+    let looks = t.starts_with('/') || t.starts_with("~/") || (t.len() > 2 && t.as_bytes()[1] == b':');
+    looks.then(|| decode(t))
+}
+
+/// `%20` and its kin, byte by byte (a path keeps its UTF-8 whole).
+fn decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hit = (bytes[i] == b'%' && i + 2 < bytes.len())
+            .then(|| s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()))
+            .flatten();
+        match hit {
+            Some(b) => {
+                out.push(b);
+                i += 3;
+            }
+            None => {
+                out.push(bytes[i]);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+/// The files this launch named, from its own arguments (the runtime took
+/// its flags out: `Ask::app_args`). A URL is not a file. A browser tab has
+/// no arguments: nothing is opened for it.
+#[cfg(target_arch = "wasm32")]
+pub fn launch_startup() -> Vec<String> {
+    Vec::new()
+}
+
+/// [`launch_startup`], native.
+#[cfg(not(target_arch = "wasm32"))]
+pub fn launch_startup() -> Vec<String> {
+    // A test's own process is no launch (`TestUi` runs in the test binary,
+    // whose path is an argument to itself).
+    if aio::paths::in_sandbox() {
+        return Vec::new();
+    }
+    let me = std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned());
+    let args: Vec<String> = std::env::args().collect();
+    aio::paths::Ask::app_args(&args)
+        .into_iter()
+        .filter(|a| !a.starts_with('-') && !a.contains("://") && Some(a) != me.as_ref())
+        .collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_file_url_or_a_plain_path_is_a_file() {
+        assert_eq!(dropped("file:///srv/a%20b.png").as_deref(), Some("/srv/a b.png"));
+        assert_eq!(dropped(" /srv/x.md ").as_deref(), Some("/srv/x.md"));
+        assert_eq!(dropped("file:///tmp/é.md").as_deref(), Some("/tmp/é.md"));
+        assert_eq!(dropped("some words a browser dragged"), None);
+    }
+}

@@ -1,0 +1,9 @@
+//! What the view and its readers share: the document a reader hands the
+//! view ([`schema`]) and every format the readers know ([`registry`]).
+//! Pure data and pure functions: no I/O, no heavy dependency.
+
+pub mod registry;
+pub mod schema;
+
+pub use registry::{FORMATS, Family};
+pub use schema::{Body, Card, Cue, DiffLine, Doc, Entry, Hunk, Meta, Node, Page, Peek, Section, duration, human_size};

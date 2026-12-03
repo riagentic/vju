@@ -1,0 +1,91 @@
+[package]
+name = "view-readers"
+version = "0.1.0"
+edition.workspace = true
+publish.workspace = true
+description = "The file readers view runs: one small binary per format family"
+
+[dependencies]
+view-doc = { path = "../doc" }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
+# Decoding for the formats the window cannot show by itself.
+image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
+
+# Each util is its own binary: only the one a file needs is ever started.
+[[bin]]
+name = "view-detect"
+path = "src/bin/detect.rs"
+
+[[bin]]
+name = "view-read-text"
+path = "src/bin/text.rs"
+
+[[bin]]
+name = "view-read-img"
+path = "src/bin/img.rs"
+
+[[bin]]
+name = "view-read-media"
+path = "src/bin/media.rs"
+
+[[bin]]
+name = "view-read-data"
+path = "src/bin/data.rs"
+
+[[bin]]
+name = "view-read-table"
+path = "src/bin/table.rs"
+
+[[bin]]
+name = "view-read-archive"
+path = "src/bin/archive.rs"
+
+[[bin]]
+name = "view-read-office"
+path = "src/bin/office.rs"
+
+[[bin]]
+name = "view-read-font"
+path = "src/bin/font.rs"
+
+[[bin]]
+name = "view-read-cert"
+path = "src/bin/cert.rs"
+
+[[bin]]
+name = "view-read-sqlite"
+path = "src/bin/sqlite.rs"
+
+[[bin]]
+name = "view-read-sub"
+path = "src/bin/sub.rs"
+
+[[bin]]
+name = "view-read-bin"
+path = "src/bin/bin.rs"
+
+[[bin]]
+name = "view-read-wasm"
+path = "src/bin/wasm.rs"
+
+[[bin]]
+name = "view-read-torrent"
+path = "src/bin/torrent.rs"
+
+[[bin]]
+name = "view-read-diff"
+path = "src/bin/diff.rs"
+
+[[bin]]
+name = "view-read-ical"
+path = "src/bin/ical.rs"
+
+[[bin]]
+name = "view-read-vcard"
+path = "src/bin/vcard.rs"
+
+[[bin]]
+name = "view-read-pdf"
+path = "src/bin/pdf.rs"
