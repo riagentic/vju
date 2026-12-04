@@ -138,12 +138,8 @@ pub fn looks_like_header(rows: &[Vec<String>]) -> bool {
 mod tests {
     use super::*;
 
-    fn temp(name: &str, s: &str) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("view-table-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let p = d.join(name);
-        std::fs::write(&p, s).unwrap();
-        p
+    fn temp(name: &str, s: &str) -> crate::scratch::File {
+        crate::scratch::file(name, s)
     }
 
     #[test]

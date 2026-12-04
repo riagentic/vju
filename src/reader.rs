@@ -139,6 +139,24 @@ pub async fn read(path: String) -> Result<Read, String> {
         .map_err(|e| e.to_string())?
 }
 
+/// The file's own bytes as the source view shows them: its first
+/// [`view_doc::schema::TEXT_CAP`] bytes, read here (no util: reading bytes
+/// is not parsing them).
+pub async fn source(path: String) -> Result<view_doc::Body, String> {
+    aio::effect::blocking("view: source", move |_| {
+        use std::io::Read as _;
+        let f = std::fs::File::open(&path).map_err(|e| format!("cannot open {path}: {e}"))?;
+        let total = f.metadata().map(|m| m.len()).unwrap_or(0);
+        let mut head = Vec::new();
+        f.take(view_doc::schema::TEXT_CAP as u64)
+            .read_to_end(&mut head)
+            .map_err(|e| format!("cannot read {path}: {e}"))?;
+        Ok(view_doc::source::source(&head, total))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
 /// A failed util's message: its `{"error": …}` on stdout, else stderr.
 #[cfg(not(target_os = "android"))]
 fn failure(stdout: &str, stderr: &str) -> String {

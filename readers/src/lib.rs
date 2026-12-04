@@ -31,6 +31,55 @@ pub mod vcard;
 pub mod wasm;
 pub mod zip;
 
+/// Test files: each in a folder of its own, deleted with it.
+#[cfg(test)]
+pub(crate) mod scratch {
+    use std::path::{Path, PathBuf};
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    #[test]
+    fn every_file_says_where_it_is_and_who_may_read_it() {
+        let f = file("a.txt", "hi");
+        let meta = super::fs_meta(&f);
+        let get = |k: &str| meta.iter().find(|m| m.k == k).map(|m| m.v.clone());
+        assert_eq!(get("path").as_deref(), Some(&*f.to_string_lossy()));
+        assert!(get("modified").unwrap().ends_with(" UTC"));
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            std::fs::set_permissions(&*f, std::fs::Permissions::from_mode(0o640)).unwrap();
+            let p = super::fs_meta(&f).into_iter().find(|m| m.k == "permissions").unwrap().v;
+            assert_eq!(p, "rw-r----- (640)");
+        }
+    }
+
+    /// A file holding `bytes`, named `name`; gone when this drops.
+    pub struct File(PathBuf);
+
+    pub fn file(name: &str, bytes: impl AsRef<[u8]>) -> File {
+        static N: AtomicU32 = AtomicU32::new(0);
+        let n = N.fetch_add(1, Ordering::Relaxed);
+        let dir = std::env::temp_dir().join(format!("view-test-{}-{n}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join(name);
+        std::fs::write(&p, bytes).unwrap();
+        File(p)
+    }
+
+    impl std::ops::Deref for File {
+        type Target = Path;
+        fn deref(&self) -> &Path {
+            &self.0
+        }
+    }
+
+    impl Drop for File {
+        fn drop(&mut self) {
+            _ = std::fs::remove_dir_all(self.0.parent().unwrap());
+        }
+    }
+}
+
 use std::path::Path;
 
 /// The detector util's `main`: `<path>` → one JSON guess on stdout (its
@@ -70,7 +119,8 @@ pub fn run(reader: fn(&Path, Option<&str>) -> Result<schema::Doc, String>) -> st
     };
     let format = args.next().map(|f| f.to_string_lossy().into_owned());
     match reader(&path, format.as_deref()) {
-        Ok(doc) => {
+        Ok(mut doc) => {
+            doc.meta.extend(fs_meta(&path));
             match serde_json::to_string(&doc) {
                 Ok(json) => println!("{json}"),
                 Err(e) => return refuse(&format!("cannot serialize the document: {e}")),
@@ -84,6 +134,35 @@ pub fn run(reader: fn(&Path, Option<&str>) -> Result<schema::Doc, String>) -> st
 fn refuse(why: &str) -> std::process::ExitCode {
     println!("{}", serde_json::json!({ "error": why }));
     std::process::ExitCode::FAILURE
+}
+
+/// What the file system says of `path`, for every format alike: where it
+/// is, when it changed, who may read it.
+pub fn fs_meta(path: &Path) -> Vec<schema::Meta> {
+    use schema::Meta;
+    let Ok(md) = std::fs::metadata(path) else { return Vec::new() };
+    let when = |t: std::io::Result<std::time::SystemTime>| {
+        let t = t.ok()?;
+        let s = match t.duration_since(std::time::UNIX_EPOCH) {
+            Ok(d) => d.as_secs() as i64,
+            Err(e) => -(e.duration().as_secs() as i64),
+        };
+        Some(view_doc::utc(s))
+    };
+    let mut out = vec![Meta::new("path", std::path::absolute(path).unwrap_or(path.into()).to_string_lossy())];
+    out.extend(when(md.modified()).map(|t| Meta::new("modified", t)));
+    out.extend(when(md.created()).map(|t| Meta::new("created", t)));
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let m = md.mode();
+        let rwx: String = (0..9).rev().map(|i| if m >> i & 1 == 1 { b"xwr"[i % 3] as char } else { '-' }).collect();
+        out.push(Meta::new("permissions", format!("{rwx} ({:o})", m & 0o7777)));
+        out.push(Meta::new("owner", format!("uid {} · gid {}", md.uid(), md.gid())));
+    }
+    #[cfg(not(unix))]
+    out.push(Meta::new("permissions", if md.permissions().readonly() { "read-only" } else { "read-write" }));
+    out
 }
 
 /// `path` must be a file this process may read: the refusal names why.

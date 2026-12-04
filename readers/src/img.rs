@@ -32,9 +32,9 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                         frames: frames(path, &id),
                     }));
                 }
-                match decode_png(path) {
+                match decoded(path) {
                     Ok(png) => {
-                        let src = util::data_url("image/png", &png);
+                        let src = aio_local(&png);
                         return Ok(doc
                             .summary(format!("{} · {w} × {h} · decoded", fmt.label()))
                             .note("decoded to PNG for the window")
@@ -65,6 +65,26 @@ fn aio_local(path: &Path) -> String {
     util::file_url(&path.to_string_lossy())
 }
 
+/// A PNG copy of `path` the window can show, made once per version of the
+/// file: kept in the system's temp folder, named by the file's path, size
+/// and time, so opening it again costs no decode.
+fn decoded(path: &Path) -> Result<std::path::PathBuf, String> {
+    use std::hash::{Hash, Hasher};
+    let md = std::fs::metadata(path).map_err(|e| e.to_string())?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (std::path::absolute(path).map_err(|e| e.to_string())?, md.len(), md.modified().ok()).hash(&mut h);
+    let dir = std::env::temp_dir().join("view-img");
+    let out = dir.join(format!("{:016x}.png", h.finish()));
+    if !out.is_file() {
+        std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        // Written aside, then renamed: a half-written copy is never shown.
+        let part = out.with_extension(format!("{}.part", std::process::id()));
+        std::fs::write(&part, decode_png(path)?).map_err(|e| e.to_string())?;
+        std::fs::rename(&part, &out).map_err(|e| e.to_string())?;
+    }
+    Ok(out)
+}
+
 fn decode_png(path: &Path) -> Result<Vec<u8>, String> {
     let img = image::ImageReader::open(path)
         .map_err(|e| e.to_string())?
@@ -80,19 +100,46 @@ fn decode_png(path: &Path) -> Result<Vec<u8>, String> {
     Ok(out.into_inner())
 }
 
-/// How many frames a GIF has (its image descriptors), else 1.
+/// How many frames a GIF has, else 1.
 fn frames(path: &Path, id: &str) -> u32 {
     if id != "gif" {
         return 1;
     }
-    let Ok(bytes) = std::fs::read(path) else { return 1 };
-    let mut n = 0;
-    let mut at = 0usize;
-    while at + 10 <= bytes.len() {
-        if bytes[at] == 0x2c {
-            n += 1;
+    std::fs::read(path).map(|b| gif_frames(&b)).unwrap_or(1)
+}
+
+/// A GIF's image descriptors, counted by walking its blocks (a `0x2c` byte
+/// inside pixel data is no frame).
+fn gif_frames(b: &[u8]) -> u32 {
+    // Skips data sub-blocks (a length byte, then that many bytes) to the
+    // 0 that ends them; the index after it.
+    let skip_blocks = |mut at: usize| {
+        while let Some(&n) = b.get(at) {
+            at += 1 + n as usize;
+            if n == 0 {
+                return Some(at);
+            }
         }
-        at += 1;
+        None
+    };
+    let table = |flags: u8| if flags & 0x80 != 0 { 3usize << ((flags & 7) + 1) } else { 0 };
+    let Some(&flags) = b.get(10) else { return 1 };
+    let mut at = 13 + table(flags);
+    let mut n = 0;
+    while let Some(&tag) = b.get(at) {
+        let next = match tag {
+            0x2c => {
+                n += 1;
+                let Some(&local) = b.get(at + 9) else { break };
+                skip_blocks(at + 10 + table(local) + 1)
+            }
+            0x21 => skip_blocks(at + 2),
+            _ => None,
+        };
+        match next {
+            Some(a) => at = a,
+            None => break,
+        }
     }
     n.max(1)
 }
@@ -127,6 +174,41 @@ mod tests {
     }
 
     #[test]
+    fn a_gif_counts_its_frames_not_its_comma_bytes() {
+        // Header, 1×1 screen with a 2-colour table, then two frames whose
+        // pixel data holds 0x2c bytes, then the trailer.
+        let mut g = b"GIF89a\x01\x00\x01\x00\x80\x00\x00".to_vec();
+        g.extend([0, 0, 0, 0x2c, 0x2c, 0x2c]);
+        for _ in 0..2 {
+            g.extend([0x21, 0xf9, 4, 0, 0, 0, 0, 0]);
+            g.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 3, 0x2c, 0x2c, 0x2c, 0]);
+        }
+        g.push(0x3b);
+        assert_eq!(gif_frames(&g), 2);
+        assert_eq!(gif_frames(b"GIF"), 1);
+    }
+
+    #[test]
+    fn a_format_the_window_lacks_is_decoded_once_to_a_file() {
+        let p = crate::scratch::file("dot.tiff", b"");
+        image::RgbImage::new(2, 3).save(&*p).unwrap();
+        let src = |d: Doc| match d.body {
+            Body::Image { src, width, height, .. } => {
+                assert_eq!((width, height), (2, 3));
+                src
+            }
+            other => panic!("{other:?}"),
+        };
+        let first = src(read(&p, Some("tiff")).unwrap());
+        assert!(first.starts_with("aio://app/file/") && first.ends_with(".png"), "{first}");
+        assert_eq!(src(read(&p, Some("tiff")).unwrap()), first, "the copy is reused");
+        let copy = decoded(&p).unwrap();
+        std::fs::remove_file(&copy).unwrap();
+        // The shared cache folder goes too, when nothing else is in it.
+        _ = std::fs::remove_dir(copy.parent().unwrap());
+    }
+
+    #[test]
     fn a_png_is_shown_from_its_path_at_once() {
         // A 1×1 PNG, written by hand: no fixture file.
         const PNG: &[u8] = &[
@@ -135,10 +217,7 @@ mod tests {
             0x60, 0x00, 0x00, 0x00, 0x06, 0x00, 0x03, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0, 0, 0, 0, b'I',
             b'E', b'N', b'D', 0xae, 0x42, 0x60, 0x82,
         ];
-        let dir = std::env::temp_dir().join(format!("view-img-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("dot.png");
-        std::fs::write(&p, PNG).unwrap();
+        let p = crate::scratch::file("dot.png", PNG);
         let doc = read(&p, Some("png")).unwrap();
         match doc.body {
             Body::Image { src, width, height, .. } => {

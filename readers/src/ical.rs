@@ -121,10 +121,10 @@ mod tests {
 
     #[test]
     fn an_event_keeps_its_time_and_summary() {
-        let d = std::env::temp_dir().join(format!("view-ical-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let p = d.join("a.ics");
-        std::fs::write(&p, "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Lunch\nDTSTART:20260101T120000Z\nDTEND:20260101T130000Z\nLOCATION:Home\\, table\nEND:VEVENT\nEND:VCALENDAR\n").unwrap();
+        let p = crate::scratch::file(
+            "a.ics",
+            "BEGIN:VCALENDAR\nBEGIN:VEVENT\nSUMMARY:Lunch\nDTSTART:20260101T120000Z\nDTEND:20260101T130000Z\nLOCATION:Home\\, table\nEND:VEVENT\nEND:VCALENDAR\n",
+        );
         let doc = read(&p, Some("ical")).unwrap();
         let Body::Cards { cards } = doc.body else { panic!("no cards") };
         assert_eq!(cards[0].title, "Lunch");

@@ -96,11 +96,10 @@ mod tests {
 
     #[test]
     fn a_contact_keeps_its_name_and_lines() {
-        let d = std::env::temp_dir().join(format!("view-vcard-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let p = d.join("a.vcf");
-        std::fs::write(&p, "BEGIN:VCARD\nVERSION:3.0\nFN:Ada Lovelace\nEMAIL:ada@example.org\nTEL:+1 555\nEND:VCARD\n")
-            .unwrap();
+        let p = crate::scratch::file(
+            "a.vcf",
+            "BEGIN:VCARD\nVERSION:3.0\nFN:Ada Lovelace\nEMAIL:ada@example.org\nTEL:+1 555\nEND:VCARD\n",
+        );
         let doc = read(&p, Some("vcard")).unwrap();
         let Body::Cards { cards } = doc.body else { panic!("no cards") };
         assert_eq!(cards[0].title, "Ada Lovelace");

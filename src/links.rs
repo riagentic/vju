@@ -56,11 +56,20 @@ pub fn launch_startup() -> Vec<String> {
         return Vec::new();
     }
     let me = std::env::current_exe().ok().map(|p| p.to_string_lossy().into_owned());
+    let cwd = std::env::current_dir().unwrap_or_default();
     let args: Vec<String> = std::env::args().collect();
     aio::paths::Ask::app_args(&args)
         .into_iter()
         .filter(|a| !a.starts_with('-') && !a.contains("://") && Some(a) != me.as_ref())
+        .map(|a| absolute(&cwd, &a))
         .collect()
+}
+
+/// `arg` from the folder it was typed in: `view a.png` names `<cwd>/a.png`
+/// (the window serves and remembers absolute paths only).
+pub fn absolute(cwd: &std::path::Path, arg: &str) -> String {
+    let p = std::path::Path::new(arg);
+    if p.is_absolute() { arg.to_string() } else { cwd.join(p).to_string_lossy().into_owned() }
 }
 
 #[cfg(test)]
@@ -73,5 +82,12 @@ mod tests {
         assert_eq!(dropped(" /srv/x.md ").as_deref(), Some("/srv/x.md"));
         assert_eq!(dropped("file:///tmp/é.md").as_deref(), Some("/tmp/é.md"));
         assert_eq!(dropped("some words a browser dragged"), None);
+    }
+
+    #[test]
+    fn a_relative_launch_path_becomes_absolute() {
+        let cwd = std::path::Path::new("/home/u");
+        assert_eq!(absolute(cwd, "a.png"), "/home/u/a.png");
+        assert_eq!(absolute(cwd, "/srv/b.png"), "/srv/b.png");
     }
 }

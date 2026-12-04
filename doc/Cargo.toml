@@ -7,4 +7,3 @@ description = "What view and its readers share: the document schema and the form
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"

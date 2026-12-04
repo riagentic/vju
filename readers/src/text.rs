@@ -93,16 +93,9 @@ fn file_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
-    fn temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("view-text-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(d.parent().unwrap()).unwrap();
-        let _ = std::fs::create_dir_all(&d);
-        let p = d.join(name);
-        let mut f = std::fs::File::create(&p).unwrap();
-        f.write_all(bytes).unwrap();
-        p
+    fn temp(name: &str, bytes: &[u8]) -> crate::scratch::File {
+        crate::scratch::file(name, bytes)
     }
 
     #[test]

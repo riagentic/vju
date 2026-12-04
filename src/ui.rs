@@ -1,257 +1,272 @@
-//! The window's views: the toolbar, the file, the metadata panel and the
-//! recent files. Every piece here draws what a util answered; none of it
-//! reads a file.
+//! The window's views: the file and nothing around it. `c`, `s` and `m`
+//! show its content, its source and its metadata; every piece here draws
+//! what a util answered or the file's own bytes, and parses nothing.
 
-use crate::Read;
 use crate::prelude::*;
-#[cfg(not(target_arch = "wasm32"))]
-use crate::reader;
+use crate::{Mode, Read};
 use view_doc::{Body, Doc, Entry, Node};
 
-/// The window's keys: Open in the system dialog. Under `GlobalKeys` (the
-/// app root), so the binding lives as long as the window does.
+/// The window's keys. Under `GlobalKeys` (the app root), so they live as
+/// long as the window does.
 #[component]
 pub fn Shortcuts() -> View {
-    // A browser tab opens nothing with a key: it has a picker in the page.
-    #[cfg(not(target_arch = "wasm32"))]
-    aio::kit::use_global_key("Mod+O", |e| {
-        e.prevent_default();
-        _ = spawn(pick_and_open());
-    });
-    aio::kit::use_global_key("Escape", |_| {
-        act!(close());
-    });
+    aio::kit::use_global_keys([
+        ("c", Box::new(|_| _ = act!(show(Mode::Content))) as Box<dyn FnMut(_)>),
+        ("s", Box::new(|_| _ = act!(show(Mode::Source)))),
+        ("m", Box::new(|_| _ = act!(show(Mode::Meta)))),
+        // Out of sight, still running: the next `view <file>` shows at once.
+        #[cfg(not(target_arch = "wasm32"))]
+        ("Escape", Box::new(|_| aio_shell::page::close())),
+        #[cfg(not(target_arch = "wasm32"))]
+        (
+            "Mod+O",
+            Box::new(|e: aio::ui::prelude::KeyboardEvent| {
+                e.prevent_default();
+                _ = spawn(pick_and_open());
+            }),
+        ),
+    ]);
     rsx! {}
 }
 
-/// The page: toolbar, the file, its details, the recent files.
+/// The whole window: the file, or a line saying how to open one. A file
+/// dropped anywhere opens.
 #[component]
-pub fn Shell() -> View {
+pub fn Window() -> View {
     let current = part(|v| &v.current);
-    let hovering = signal(|| false);
-    let (enter, leave) = (hovering, hovering);
+    let seq = part(|v| &v.seq);
+    let mode = part(|v| &v.mode);
+    aio::head::use_head(move || {
+        let name = current.with(|p| file_name(p));
+        let title = match mode.get() {
+            _ if name.is_empty() => "view".to_string(),
+            Mode::Content => name,
+            Mode::Source => format!("{name} · source"),
+            Mode::Meta => format!("{name} · metadata"),
+        };
+        aio::head::Head::title(title)
+    });
     rsx! {
-        div {
-            class: if hovering.get() { "shell is-dropping" } else { "shell" },
-            "data-t": "shell",
-            ondragover: move |e| {
-                e.prevent_default();
-                enter.set(true);
-            },
-            ondragleave: move |_| leave.set(false),
+        main {
+            class: "window",
+            "data-t": "window",
+            ondragover: move |e| e.prevent_default(),
             ondrop: move |e| {
                 e.prevent_default();
-                hovering.set(false);
                 if let Some(path) = e.data_transfer().get_as_text().and_then(|t| crate::links::dropped(&t)) {
                     act!(open(path));
                 }
             },
-            Top {}
-            div { class: "body",
-                sidebar::Recent {}
-                section { class: "main", "data-t": "main",
-                    if current.with(String::is_empty) {
-                        Empty {}
-                    } else {
-                        Content { key: "{current}", path: current.get() }
-                    }
-                }
+            if current.with(String::is_empty) {
+                Empty {}
+            } else {
+                File { key: "{seq}", path: current.get() }
             }
         }
     }
 }
 
-/// The toolbar: Open, the file's name, its format, its size, Close.
-#[component]
-fn Top() -> View {
-    let current = part(|v| &v.current);
-    let name = current.with(|p| p.rsplit(['/', '\\']).next().unwrap_or(p).to_string());
-    rsx! {
-        header { class: "top",
-            OpenButton {}
-            div { class: "title",
-                if name.is_empty() {
-                    span { class: "name", "data-t": "name", "Nothing open" }
-                } else {
-                    span { class: "name", "data-t": "name", title: "{current}", "{name}" }
-                    span { class: "where", "data-t": "where", "{current}" }
-                }
-            }
-            if !name.is_empty() {
-                button {
-                    class: "aio-btn aio-btn--ghost", "data-t": "close",
-                    onclick: move |_| act!(close()),
-                    "Close"
-                }
-            }
-        }
-    }
-}
-
-/// The system's open dialog, then the file. A browser tab has no such
-/// dialog: its picker is a file input (`Picker`).
+/// The system's open dialog, then the file.
 #[cfg(not(target_arch = "wasm32"))]
 async fn pick_and_open() {
     let ask = aio_shell::page::Pick { title: "Open a file".into(), folder: false, start_in: None, filters: Vec::new() };
     match aio_shell::page::pick(&ask).await {
-        Ok(Some(path)) => open(&path),
+        Ok(Some(path)) => _ = act!(open(path)),
         Ok(None) => {}
         Err(e) => aio::kit::toast(format!("No open dialog: {e}"), aio::kit::Tone::Error),
     }
 }
 
-/// Open, in whichever place this runs: a window asks the system's dialog,
-/// a browser tab is a file input (the page reads the bytes). `tag` is its
-/// `data-t`, when a view wants one of its own (`open-empty`).
-#[component]
-fn OpenButton(tag: Option<String>) -> View {
-    let tag = tag.unwrap_or_else(|| "open".into());
-    #[cfg(not(target_arch = "wasm32"))]
-    rsx! {
-        button {
-            class: "aio-btn aio-btn--primary", "data-t": "{tag}",
-            onclick: move |_| _ = spawn(pick_and_open()),
-            "Open file…"
-        }
-    }
-    #[cfg(target_arch = "wasm32")]
-    rsx! {
-        label { class: "aio-btn aio-btn--primary", "data-t": "{tag}",
-            "Open file…"
-            input {
-                r#type: "file", hidden: true, "data-t": "pick",
-                onchange: move |e| {
-                    if let Some(f) = e.files().into_iter().next() {
-                        _ = spawn(async move {
-                            let bytes = f.read_bytes().await.unwrap_or_default();
-                            act!(hold(f.name(), bytes));
-                        });
-                    }
-                },
-            }
-        }
-    }
-}
-
-/// Show `path` (an absolute one the dialog, a launch or a drop gave).
+/// Open from the tray's menu.
 #[cfg(not(target_arch = "wasm32"))]
-pub fn open(path: &str) {
-    act!(open(path.to_string()));
+pub fn open_dialog() {
+    aio_shell::page::show();
+    _ = spawn(pick_and_open());
 }
 
-/// The file, as its util answered: while it reads, what it holds.
-/// (`path` is what the open asked for: a window's path, or a page's name.)
-#[component]
-fn Content(path: String) -> View {
-    let path_now = path.clone();
-    let read = resource(move || {
-        let path = path_now.clone();
-        async move {
-            #[cfg(not(target_arch = "wasm32"))]
-            {
-                reader::read(path).await
-            }
-            #[cfg(target_arch = "wasm32")]
-            {
-                match view_readers::inline::held(&path) {
-                    Some(bytes) => view_readers::inline::read_bytes(&path, &bytes).map(|doc| Read { doc }),
-                    None => Err(format!("{path} was picked in another tab: pick it again")),
-                }
-            }
-        }
-    });
-    rsx! {
-        Suspense {
-            fallback: rsx! { div { class: "loading", "data-t": "loading", aio::kit::Spinner { label: "Reading…" } } },
-            Loading { read }
-        }
-    }
-}
-
-/// Waits for the read to finish (its `Suspense` shows the spinner), then
-/// draws the document or the refusal.
-#[component]
-fn Loading(read: Prop<Resource<Result<Read, String>>>) -> View {
-    // Hooks are matched by call order: a hook before the `?`, never after
-    // it. The recent list says what the file turned out to be, once the
-    // read said so (nothing the first time).
-    let said = once(|| Signal::new(None::<(String, String)>));
-    let got = read.with(|r| *r).suspend()?;
-    if let Ok(read) = &got {
-        let pair = (read.doc.path.clone(), read.doc.format.clone());
-        if said.with_untracked(|s| *s != Some(pair.clone())) {
-            said.set(Some(pair.clone()));
-            act!(seen(pair.0, pair.1));
-        }
-    }
-    match got {
-        Ok(read) => rsx! { document::Document { read } },
-        Err(why) => rsx! {
-            div { class: "problem", "data-t": "problem",
-                aio::kit::Alert { tone: aio::kit::Tone::Error, title: "Cannot show this file",
-                    p { "{why}" }
-                }
-                button {
-                    class: "aio-btn aio-btn--secondary",
-                    onclick: move |_| act!(close()),
-                    "Close"
-                }
-            }
-        },
-    }
-}
-
-/// What an empty window says.
+/// Nothing open: how to open a file, and the keys. A browser tab picks
+/// with a file input (it has no dialog and no paths).
 #[component]
 fn Empty() -> View {
     rsx! {
         div { class: "empty", "data-t": "empty",
-            aio::kit::EmptyState {
-                "data-t": "empty-state",
-                title: rsx! { "Open a file" },
-                description: rsx! {
-                    p { "{view_doc::registry::count()} formats are known: pictures, documents, code, tables, archives, fonts, media and more." }
-                    p { "Each is read by a small util of its own; only that one is started." }
-                    p { class: "hint", "Or drop a file anywhere on this window, or run `view <file>`." }
-                },
-                action: rsx! { OpenButton { tag: "open-empty" } },
-            }
+            p { "Drop a file · Ctrl+O" }
+            p { class: "keys", "c content · s source · m metadata · Esc hide" }
+            Picker {}
         }
     }
 }
 
-/// The recent files, newest first.
-mod sidebar {
-    use super::*;
+#[cfg(not(target_arch = "wasm32"))]
+#[component]
+fn Picker() -> View {
+    rsx! {}
+}
 
-    #[component]
-    pub fn Recent() -> View {
-        let recent = part(|v| &v.recent);
-        let current = part(|v| &v.current);
-        rsx! {
-            aside { class: "side",
-                h2 { class: "side-title", "Recent" }
-                if recent.with(Vec::is_empty) {
-                    p { class: "side-empty", "data-t": "no-recent", "Files you open show here." }
+#[cfg(target_arch = "wasm32")]
+#[component]
+fn Picker() -> View {
+    rsx! {
+        input {
+            r#type: "file", "data-t": "pick", "aria-label": "Open a file",
+            onchange: move |e| {
+                if let Some(f) = e.files().into_iter().next() {
+                    _ = spawn(async move {
+                        let bytes = f.read_bytes().await.unwrap_or_default();
+                        act!(hold(f.name(), bytes));
+                    });
                 }
-                ul { class: "recent", "data-t": "recent",
-                    for r in recent.get() {
-                        li { key: "{r.path}",
-                            button {
-                                class: if r.path == current.get() { "recent-row is-current" } else { "recent-row" },
-                                title: "{r.path}",
-                                onclick: { let p = r.path.clone(); move |_| act!(open(p.clone())) },
-                                span { class: "recent-name", {super::file_name(&r.path)} }
-                                if !r.format.is_empty() {
-                                    span { class: "recent-format", "{r.format}" }
-                                }
-                            }
-                        }
+            },
+        }
+    }
+}
+
+/// One open file. Its util runs once per open (`key` is the open's `seq`):
+/// switching between content and metadata reads nothing again. The source
+/// is read only when asked for.
+#[component]
+fn File(path: String) -> View {
+    let mode = part(|v| &v.mode);
+    let at = path.clone();
+    let read = resource(move || read_file(at.clone()));
+    rsx! {
+        if mode.get() == Mode::Source {
+            Source { path: path.clone() }
+        } else {
+            Suspense { fallback: rsx! { Waiting {} }, Loading { read, meta: mode.get() == Mode::Meta } }
+        }
+    }
+}
+
+async fn read_file(path: String) -> Result<Read, String> {
+    #[cfg(not(target_arch = "wasm32"))]
+    {
+        crate::reader::read(path).await
+    }
+    #[cfg(target_arch = "wasm32")]
+    {
+        match view_readers::inline::held(&path) {
+            Some(bytes) => view_readers::inline::read_bytes(&path, &bytes).map(|doc| Read { doc }),
+            None => Err(format!("{path} was picked in another tab: pick it again")),
+        }
+    }
+}
+
+/// A spinner, only once a read is slow enough to see (a fast one never
+/// flashes it).
+#[component]
+fn Waiting() -> View {
+    rsx! { div { class: "loading", "data-t": "loading", aio::kit::Spinner { label: "Reading…" } } }
+}
+
+/// The file's own bytes: text, or a hexdump of a binary's start.
+#[component]
+fn Source(path: String) -> View {
+    let read = resource(move || {
+        let path = path.clone();
+        async move {
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                crate::reader::source(path).await
+            }
+            #[cfg(target_arch = "wasm32")]
+            {
+                view_readers::inline::held(&path)
+                    .map(|b| view_doc::source::source(&b[..b.len().min(view_doc::schema::TEXT_CAP)], b.len() as u64))
+                    .ok_or_else(|| format!("{path} was picked in another tab: pick it again"))
+            }
+        }
+    });
+    rsx! {
+        Suspense { fallback: rsx! { Waiting {} }, Sourced { read } }
+    }
+}
+
+#[component]
+fn Sourced(read: Prop<Resource<Result<Body, String>>>) -> View {
+    match read.with(|r| *r).suspend()? {
+        Ok(Body::Text { text, .. }) => rsx! { pre { class: "pre", "data-t": "source", {text} } },
+        Ok(Body::Hex { lines, .. }) => rsx! { pre { class: "pre hex", "data-t": "source", {lines.join("\n")} } },
+        Ok(_) => rsx! {},
+        Err(why) => problem(why),
+    }
+}
+
+/// The read's answer: its content, or its metadata (`meta`).
+#[component]
+fn Loading(read: Prop<Resource<Result<Read, String>>>, meta: bool) -> View {
+    match read.with(|r| *r).suspend()? {
+        Ok(read) if meta => rsx! { Metadata { doc: read.doc } },
+        Ok(read) => document::body(read.doc),
+        Err(why) => problem(why),
+    }
+}
+
+fn problem(why: String) -> View {
+    rsx! {
+        div { class: "problem", "data-t": "problem",
+            aio::kit::Alert { tone: aio::kit::Tone::Error, title: "Cannot show this file", p { "{why}" } }
+        }
+    }
+}
+
+/// Everything known about the file: what it is, then what its reader and
+/// the file system said, then what the reader noticed.
+#[component]
+fn Metadata(doc: Doc) -> View {
+    let label = view_doc::registry::by_id(&doc.format).map(|f| f.label()).unwrap_or(doc.mime.as_str()).to_string();
+    let mut rows = vec![
+        view_doc::Meta::new("name", doc.name.clone()),
+        view_doc::Meta::new("format", format!("{label} ({})", doc.format)),
+        view_doc::Meta::new("mime", doc.mime.clone()),
+        view_doc::Meta::new("reader", doc.family.clone()),
+    ];
+    if !doc.summary.is_empty() {
+        rows.push(view_doc::Meta::new("summary", doc.summary.clone()));
+    }
+    rows.extend(doc.meta.iter().cloned());
+    rsx! {
+        div { class: "meta", "data-t": "meta",
+            for note in doc.notes.clone() {
+                aio::kit::Alert { key: "{note}", tone: aio::kit::Tone::Warn, p { "{note}" } }
+            }
+            dl { class: "meta-grid",
+                for (i, m) in rows.into_iter().enumerate() {
+                    div { key: "{i}", class: "meta-row",
+                        dt { "{m.k}" }
+                        dd { "{m.v}" }
                     }
                 }
             }
         }
     }
+}
+
+/// The smallest view the window shrinks to for small content (a 16 px
+/// icon still gets a window a person can see and grab), in CSS px.
+const MIN_VIEW: (u32, u32) = (320, 240);
+
+/// The window sized to show `width` × `height` CSS px of content whole: as
+/// large as that, at most 90 % of the screen (keeping its shape), at least
+/// [`MIN_VIEW`]; centred on the screen it is on. A size of 0 changes
+/// nothing. Answers the view's size once the page has laid out again.
+async fn fit_window(width: u32, height: u32) -> (f64, f64) {
+    use aio::ui::EvalExt;
+    let js = format!(
+        "const [iw, ih] = [{width}, {height}];
+        if (iw > 0 && ih > 0) {{
+          const k = Math.min(1, screen.availWidth * 0.9 / iw, screen.availHeight * 0.9 / ih);
+          const w = Math.max({mw}, Math.round(iw * k)), h = Math.max({mh}, Math.round(ih * k));
+          const [fw, fh] = [outerWidth - innerWidth, outerHeight - innerHeight];
+          resizeTo(w + fw, h + fh);
+          moveTo(screen.availLeft + (screen.availWidth - w - fw) / 2, screen.availTop + (screen.availHeight - h - fh) / 2);
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+        }}
+        return [innerWidth, innerHeight];",
+        mw = MIN_VIEW.0,
+        mh = MIN_VIEW.1,
+    );
+    aio::ui::eval(&js).join().await.unwrap_or((f64::from(width), f64::from(height)))
 }
 
 /// The last part of a path.
@@ -259,97 +274,40 @@ fn file_name(path: &str) -> String {
     path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
 }
 
-/// The document itself: heading, details, and one body per kind.
+/// The content: one view per kind, nothing parsed here.
 mod document {
     use super::*;
 
-    #[component]
-    pub fn Document(read: Read) -> View {
-        let (head, meta, notes) = (read.doc.clone(), read.doc.meta.clone(), read.doc.notes.clone());
-        let doc = once(|| read.doc);
-        rsx! {
-            article { class: "doc", "data-t": "doc",
-                Head { doc: head }
-                details { class: "meta", "data-t": "meta", open: true,
-                    summary { "Details" }
-                    dl { class: "meta-grid",
-                        for m in meta {
-                            div { key: "{m.k}", class: "meta-row",
-                                dt { "{m.k}" }
-                                dd { "{m.v}" }
-                            }
-                        }
-                    }
-                }
-                for note in notes {
-                    aio::kit::Alert { key: "{note}", tone: aio::kit::Tone::Warn, p { "{note}" } }
-                }
-                Body { doc }
-            }
-        }
-    }
-
-    /// The title: the file's name, its format and size beneath it.
-    #[component]
-    fn Head(doc: Doc) -> View {
-        let size = view_doc::human_size(doc.size);
-        let label = view_doc::registry::by_id(&doc.format).map(|f| f.label()).unwrap_or(doc.mime.as_str()).to_string();
-        rsx! {
-            header { class: "doc-head",
-                h1 { class: "doc-name", "data-t": "doc-name", "{doc.name}" }
-                p { class: "doc-sub", "data-t": "doc-sub",
-                    span { class: "chip", "{doc.format}" }
-                    span { class: "sep", "·" }
-                    span { "{label}" }
-                    span { class: "sep", "·" }
-                    span { "{size}" }
-                }
-            }
-        }
-    }
-
-    /// One view per content kind: nothing is parsed here.
-    #[component]
-    fn Body(doc: Doc) -> View {
-        match doc.body.clone() {
-            Body::Text { text, lang, mono, lines } => text_view(text, lang, mono, lines),
+    pub fn body(doc: Doc) -> View {
+        let name = doc.name;
+        match doc.body {
+            Body::Text { text, mono, .. } => rsx! {
+                pre { class: if mono { "pre" } else { "pre prose" }, "data-t": "text", {text} }
+            },
             Body::Markdown { source } => rsx! {
                 div { class: "md", "data-t": "md", aio::kit::Markdown { source } }
             },
             Body::Html { html } => rsx! {
                 iframe { class: "html", "data-t": "html", sandbox: "allow-same-origin", srcdoc: "{html}" }
             },
-            Body::Image { src, width, height, frames } => rsx! {
-                div { class: "image", "data-t": "image",
-                    aio::kit::ZoomPan { "data-t": "zoom", style: "width:100%;height:70vh",
-                        img { src: "{src}", alt: "{doc.name}", loading: "eager" }
-                    }
-                    p { class: "image-note", "{width} × {height}" if frames > 1 { " · {frames} frames" } }
-                }
-            },
-            Body::Audio { src, duration_ms, codec } => rsx! {
+            Body::Image { src, width, height, .. } => rsx! { Picture { src, name, width, height } },
+            Body::Audio { src, .. } => rsx! {
                 div { class: "media", "data-t": "audio",
                     audio { src: "{src}", controls: true, preload: "metadata" }
-                    p { class: "media-note",
-                        if duration_ms > 0 { "{view_doc::duration(duration_ms)}" }
-                        if !codec.is_empty() { " · {codec}" }
-                    }
                 }
             },
-            Body::Video { src, width, height, duration_ms, codec } => rsx! {
-                div { class: "media", "data-t": "video",
+            Body::Video { src, width, height, .. } => rsx! {
+                div {
+                    class: "media",
+                    "data-t": "video",
+                    onmounted: move |_| _ = spawn(async move { _ = fit_window(width, height).await }),
                     video { src: "{src}", controls: true, preload: "metadata", class: "player" }
-                    p { class: "media-note",
-                        if width > 0 { "{width} × {height}" }
-                        if duration_ms > 0 { " · {view_doc::duration(duration_ms)}" }
-                        if !codec.is_empty() { " · {codec}" }
-                    }
                 }
             },
             Body::Table { columns, rows, total, mono } => table_view(columns, rows, total, mono),
             Body::Tree { nodes } => tree_view(nodes),
             Body::Archive { entries, peek } => archive_view(entries, peek),
-            Body::Hex { lines, start, total } => hex_view(lines, start, total),
+            Body::Hex { lines, .. } => rsx! { pre { class: "pre hex", "data-t": "hex", {lines.join("\n")} } },
             Body::Pages { pages } => pages_view(pages),
             Body::Cues { cues } => cues_view(cues),
             Body::Cards { cards } => cards_view(cards),
@@ -365,16 +323,31 @@ mod document {
         }
     }
 
-    fn text_view(text: String, lang: Option<String>, mono: bool, lines: usize) -> View {
-        let class = if mono { "pre" } else { "prose" };
+    /// A picture at its own size: the window takes the picture's size
+    /// (shrunk to fit the screen, never below [`MIN_VIEW`]), then shows it
+    /// whole and centred, never enlarged; then zoom and pan. No size known
+    /// (an SVG without one): centred by the page alone, the window as it is.
+    #[component]
+    fn Picture(src: String, name: String, width: u32, height: u32) -> View {
+        let fit = signal(|| None::<aio::kit::ZoomView>);
+        let size = (f64::from(width), f64::from(height));
         rsx! {
-            div { class: "text-body", "data-t": "text",
-                div { class: "text-bar",
-                    span { class: "chip", "{lang.clone().unwrap_or_else(|| \"text\".into())}" }
-                    span { class: "sep", "·" }
-                    span { "{lines} lines" }
+            div {
+                class: "image",
+                "data-t": "image",
+                onmounted: move |_| {
+                    _ = spawn(async move {
+                        let view = fit_window(width, height).await;
+                        fit.set(Some(aio::kit::fit_view(size, view, 0.0, (0.001, 1.0))));
+                    });
+                },
+                if width == 0 || height == 0 {
+                    img { class: "plain", src: "{src}", alt: "{name}" }
+                } else if let Some(v) = fit.get() {
+                    aio::kit::ZoomPan { "data-t": "zoom", initial: v, min_scale: 0.01, max_scale: 64.0,
+                        img { src: "{src}", alt: "{name}", width: "{width}", height: "{height}" }
+                    }
                 }
-                pre { class: "{class}", "data-t": "pre", {text} }
             }
         }
     }
@@ -403,15 +376,6 @@ mod document {
             .collect::<Vec<_>>();
         rsx! {
             div { class: "table-body", "data-t": "table",
-                div { class: "text-bar",
-                    span { "{width} columns" }
-                    span { class: "sep", "·" }
-                    span { "{total} rows" }
-                    if shown < total {
-                        span { class: "sep", "·" }
-                        span { "showing the first {shown}" }
-                    }
-                }
                 div { class: "scroll",
                     table { class: if mono { "grid mono" } else { "grid" },
                         thead { tr {
@@ -422,6 +386,9 @@ mod document {
                         } }
                         tbody { {body} }
                     }
+                }
+                if shown < total {
+                    p { class: "table-note", "The first {shown} of {total} rows." }
                 }
             }
         }
@@ -447,7 +414,6 @@ mod document {
     }
 
     fn archive_view(entries: Vec<Entry>, peek: Option<view_doc::Peek>) -> View {
-        let count = entries.len();
         let rows = entries
             .into_iter()
             .enumerate()
@@ -466,7 +432,6 @@ mod document {
             .collect::<Vec<_>>();
         rsx! {
             div { class: "archive-body", "data-t": "archive",
-                div { class: "text-bar", span { "{count} members" } }
                 div { class: "scroll",
                     table { class: "grid mono",
                         thead { tr { th { "name" } th { "size" } th { "packed" } th { "method" } } }
@@ -477,17 +442,6 @@ mod document {
                     h3 { class: "sub-head", "{p.name}" }
                     pre { class: "pre", "data-t": "peek", {p.text} }
                 }
-            }
-        }
-    }
-
-    fn hex_view(lines: Vec<String>, start: u64, total: u64) -> View {
-        rsx! {
-            div { class: "hex-body", "data-t": "hex",
-                div { class: "text-bar",
-                    span { "{start} – {start + lines.len() as u64 * 16} of {view_doc::human_size(total)}" }
-                }
-                pre { class: "pre hex", {lines.join("\n")} }
             }
         }
     }

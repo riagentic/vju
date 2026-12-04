@@ -1,13 +1,30 @@
 # view
 
-One window that opens any file. A picture opens as a picture, a table as a
-table, a document as a document, an archive as its members, source code as
-code — and a format whose extension lies is read for what it really is.
+One window that opens any file, and shows nothing but the file. A picture
+opens as a picture, a table as a table, a document as a document, an
+archive as its members — and a format whose extension lies is read for
+what it really is.
 
 ```
 view notes.md             # open a file from a terminal
-view                      # then Open… (⌘/Ctrl+O), or drop a file on the window
+view                      # then Ctrl+O, or drop a file on the window
 ```
+
+| key | shows |
+|---|---|
+| `c` | the content (what it opens with) |
+| `s` | the source: its text, or a hexdump of a binary's first 64 KB |
+| `m` | the metadata: format, detection, what its reader found, path, times, permissions |
+| `Esc` | hides the window to the tray; the app keeps running |
+| `Ctrl+O` | the open dialog (the tray's Open… too) |
+
+A picture or a video sizes the window to itself: its own size, shrunk to
+90 % of the screen when larger, at least 320 × 240, centred. Other files
+keep the window as it is.
+
+Closing the window hides it to the tray (a desktop without a tray
+minimizes it): the app stays up, so the next `view <file>` hands its path
+to it and the file shows at once.
 
 ## How it is put together
 
@@ -23,8 +40,8 @@ view (aio-rs + Electron)
 
 | crate | what it is |
 |---|---|
-| `src/`, `app/` | the window: toolbar, recent files, one view per content kind |
-| `doc/` | `view-doc`: the one document shape (`Doc`, `Body`, …) and the format registry (201 formats). No I/O, no heavy dependency |
+| `src/`, `app/` | the window: the file in one of three modes, one view per content kind; the tray |
+| `doc/` | `view-doc`: the one document shape (`Doc`, `Body`, …), the format registry (201 formats) and the source view's text helpers. No I/O, no heavy dependency |
 | `readers/` | `view-readers`: the detector and 18 utils, one binary each |
 
 **Why one process per file.** A reader that linked every decoder would be
@@ -39,7 +56,11 @@ with metadata plus exactly one body kind: `text`, `markdown`, `html`,
 `image`, `audio`, `video`, `table`, `tree`, `archive`, `hex`, `pages`,
 `cues`, `cards`, `diff`, `sections`, `font`, `unsupported`, `none`. The
 window has one view per kind (`src/ui.rs`) and paints what it is given —
-it never opens the file.
+it never parses the file. The source view (`s`) is the one thing it reads
+itself, and only when asked: the file's first 2 MB, shown as text or as
+a hexdump (`view-doc`'s `source`). Every util's metadata ends with what
+the file system says (path, times, permissions, owner), added once in
+`run()`.
 
 **The browser does the easy half.** HTML opens in a sandboxed frame;
 pictures, audio and video are served over the window's own
@@ -54,7 +75,7 @@ calls in-process.
 2. Teach the detector its signature in `readers/src/detect.rs` (or let the
    extension name it). A lie between name and content is reported as a note.
 3. Implement `read` in the family's module under `readers/src/` (add one
-   module + one `[[bin]]` in `readers/Cargo.toml` and `app/Cargo.toml` only
+   module, its `src/bin/` main and one `[[bin]]` in `app/Cargo.toml` only
    when it is a new family).
 4. If the content needs a view the window lacks, add one `Body` variant in
    `doc/src/schema.rs` and one `match` arm in `src/ui.rs`.
@@ -94,7 +115,7 @@ looked in when one is missing.
 
 ```sh
 ax dev view       # the window; a Rust edit hot-patches, CSS shows at once
-ax test view      # 47 suites: schema, registry, every util, the window
+ax test view      # 65 tests: schema, registry, every util, the window
 ax lint view      # hooks, a11y, contrast, clippy
 ```
 

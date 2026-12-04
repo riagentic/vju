@@ -242,12 +242,8 @@ fn csv_tree(text: &str) -> (Vec<Node>, Option<String>) {
 mod tests {
     use super::*;
 
-    fn temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
-        let d = std::env::temp_dir().join(format!("view-data-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let p = d.join(name);
-        std::fs::write(&p, bytes).unwrap();
-        p
+    fn temp(name: &str, bytes: &[u8]) -> crate::scratch::File {
+        crate::scratch::file(name, bytes)
     }
 
     #[test]

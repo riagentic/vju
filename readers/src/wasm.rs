@@ -122,10 +122,7 @@ mod tests {
         let mut b = b"\x00asm\x01\x00\x00\x00".to_vec();
         b.extend_from_slice(&[0, 5, 4, b'n', b'a', b'm', b'e']);
         b.extend_from_slice(&[1, 1, 0]);
-        let d = std::env::temp_dir().join(format!("view-wasm-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let p = d.join("a.wasm");
-        std::fs::write(&p, &b).unwrap();
+        let p = crate::scratch::file("a.wasm", &b);
         let doc = read(&p, Some("wasm")).unwrap();
         let Body::Sections { sections } = doc.body else { panic!("no sections") };
         assert_eq!(sections.len(), 2);

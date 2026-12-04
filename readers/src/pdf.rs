@@ -216,10 +216,7 @@ mod tests {
     #[test]
     fn a_pdf_with_plain_text_streams_reads_its_strings() {
         let pdf = b"%PDF-1.4\n1 0 obj\n<< /Type /Pages /Count 1 >>\nendobj\n2 0 obj\n<< /Length 44 >>\nstream\nBT /F1 12 Tf 72 712 Td (Hello, PDF!) Tj ET\nendstream\nendobj\n";
-        let d = std::env::temp_dir().join(format!("view-pdf-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let p = d.join("a.pdf");
-        std::fs::write(&p, pdf).unwrap();
+        let p = crate::scratch::file("a.pdf", pdf);
         let doc = read(&p, Some("pdf")).unwrap();
         assert_eq!(doc.meta.iter().find(|m| m.k == "pages").unwrap().v, "1");
         let Body::Pages { pages } = doc.body else { panic!("no pages") };

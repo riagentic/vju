@@ -84,11 +84,10 @@ mod tests {
 
     #[test]
     fn a_git_diff_counts_and_keeps_its_hunks() {
-        let d = std::env::temp_dir().join(format!("view-diff-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let p = d.join("a.patch");
-        std::fs::write(&p, "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1,2 +1,3 @@\n one\n+two\n three\n")
-            .unwrap();
+        let p = crate::scratch::file(
+            "a.patch",
+            "diff --git a/x.rs b/x.rs\n--- a/x.rs\n+++ b/x.rs\n@@ -1,2 +1,3 @@\n one\n+two\n three\n",
+        );
         let doc = read(&p, Some("diff")).unwrap();
         assert!(doc.summary.contains("+1 −0"), "{}", doc.summary);
         let Body::Diff { hunks } = doc.body else { panic!("no diff") };

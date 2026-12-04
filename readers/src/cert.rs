@@ -160,14 +160,12 @@ mod tests {
 
     #[test]
     fn a_pem_lists_its_blocks_and_its_names() {
-        let d = std::env::temp_dir().join(format!("view-cert-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let p = d.join("a.pem");
         // A tiny "certificate" whose payload is printable enough to name.
         let body = "\x30\x20\x02\x01\x00\x06printable subject here\x55\x54\x30\x31\x32\x33\x30\x38\x31\x37\x30\x30\x30\x30\x30\x30\x5a\x30\x31\x32\x34\x30\x38\x31\x37\x30\x30\x30\x30\x30\x30\x5a";
         let b64 =
             util::data_url("application/octet-stream", body.as_bytes()).split_once("base64,").unwrap().1.to_string();
-        std::fs::write(&p, format!("-----BEGIN CERTIFICATE-----\n{b64}\n-----END CERTIFICATE-----\n")).unwrap();
+        let p =
+            crate::scratch::file("a.pem", format!("-----BEGIN CERTIFICATE-----\n{b64}\n-----END CERTIFICATE-----\n"));
         let doc = read(&p, Some("pem")).unwrap();
         assert!(doc.summary.contains("1 PEM block"), "{}", doc.summary);
         let Body::Tree { nodes } = doc.body else { panic!("not a tree") };

@@ -15,7 +15,7 @@ publish.workspace = true
 # aio-rs from git: a clone builds anywhere, Cargo.lock pins the commit.
 # `ax pin` says which; `ax pin <version>` moves it.
 [dependencies]
-aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.1", features = ["kit", "outbound"] }
+aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.3", features = ["kit", "outbound"] }
 
 # What the window and its readers share: one document shape, one format list.
 # `aio` brings serde and serde_json (no dependency of their own to add).
@@ -24,15 +24,15 @@ view-doc = { path = "doc" }
 # The system's open dialog, and the launches "Open with" hands over. Native
 # only: a browser tab has neither.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
-aio-shell = { package = "aio-rs-shell", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.1", default-features = false }
+aio-shell = { package = "aio-rs-shell", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.3", default-features = false }
 
 # `aio::testing` for the tests alone: the app's own builds leave it out.
 [dev-dependencies]
-aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.1", features = ["testing"] }
+aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.3", features = ["testing"] }
 
 # The browser build (`ax dev --web`, `ax build --web`): aio in the page.
 [target.'cfg(target_arch = "wasm32")'.dependencies]
-aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.1", features = ["web"] }
+aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.3", features = ["web"] }
 wasm-bindgen = "0.2"
 
 # The readers' detection and family cores (the same code their utils run),

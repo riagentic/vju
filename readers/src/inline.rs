@@ -60,6 +60,7 @@ pub fn read_path(path: &str) -> Result<Doc, String> {
     }
     doc.meta.insert(0, crate::schema::Meta::new("detected", format!("{} ({})", fmt.label(), guess.why)));
     doc.meta.insert(1, crate::schema::Meta::new("confidence", guess.sure.as_str()));
+    doc.meta.extend(crate::fs_meta(p));
     Ok(doc)
 }
 
@@ -150,15 +151,11 @@ mod tests {
 
     #[test]
     fn a_path_reads_through_the_family_that_owns_it() {
-        let dir = std::env::temp_dir().join(format!("view-inline-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join("people.csv");
-        std::fs::write(&p, b"name,age\nAda,36\nBob,40\n").unwrap();
+        let p = crate::scratch::file("people.csv", b"name,age\nAda,36\nBob,40\n");
         let doc = read_path(&p.to_string_lossy()).unwrap();
         assert_eq!(doc.format, "csv");
         assert!(matches!(doc.body, Body::Table { ref rows, .. } if rows.len() == 2));
         assert!(doc.meta.iter().any(|m| m.k == "confidence"), "{:?}", doc.meta);
-        std::fs::remove_dir_all(&dir).ok();
     }
 
     #[test]

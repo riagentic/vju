@@ -4,6 +4,7 @@
 
 use crate::registry::{self, Family, Format};
 use std::path::Path;
+pub use view_doc::source::is_text;
 
 /// How sure detection is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -252,27 +253,6 @@ fn ole_kind(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
     None
 }
 
-/// Whether `bytes` read as text: no NULs, few control bytes, valid UTF-8
-/// (or a legacy 8-bit encoding a text file plausibly uses).
-pub fn is_text(bytes: &[u8]) -> bool {
-    if bytes.is_empty() {
-        return true;
-    }
-    if bytes.iter().take(4096).any(|b| *b == 0) {
-        return false;
-    }
-    let mut ctrl = 0usize;
-    for b in bytes.iter().take(8192) {
-        if *b < 0x09 || (*b > 0x0d && *b < 0x20 && *b != 0x1b) {
-            ctrl += 1;
-        }
-    }
-    if ctrl * 100 / bytes.len().min(8192).max(1) > 2 {
-        return false;
-    }
-    std::str::from_utf8(&bytes[..bytes.len().min(1 << 20)]).is_ok()
-}
-
 /// The text formats detection can recognize by content when the name
 /// says nothing (or lies).
 fn textual(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
@@ -430,15 +410,9 @@ pub fn read_head(path: &Path, n: usize) -> Result<Vec<u8>, String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::io::Write;
 
-    fn temp(name: &str, bytes: &[u8]) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("view-detect-{}-{name}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let p = dir.join(name);
-        let mut f = std::fs::File::create(&p).unwrap();
-        f.write_all(bytes).unwrap();
-        p
+    fn temp(name: &str, bytes: &[u8]) -> crate::scratch::File {
+        crate::scratch::file(name, bytes)
     }
 
     #[test]

@@ -1,155 +1,54 @@
-/* The view's own look: a reading surface, one toolbar, one sidebar.
+/* The view's look: the file, edge to edge, nothing around it.
    Edits here show at once under `ax dev` (no compile). */
 
-html, body, #main { height: 100%; }
+html, body, #main { height: 100%; margin: 0; }
 
-.shell {
+.window {
   height: 100%;
-  display: flex;
-  flex-direction: column;
+  overflow: auto;
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   color: var(--aio-text);
-  background: var(--aio-surface-2);
+  background: var(--aio-surface);
 }
 
-/* --- toolbar --- */
-.top {
-  display: flex;
-  align-items: center;
-  gap: 12px;
-  padding: 10px 16px;
-  border-bottom: 1px solid var(--aio-border);
-  background: var(--aio-surface-2);
-}
-.top .title { flex: 1; min-width: 0; display: flex; flex-direction: column; }
-.top .name { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.top .where {
-  font-size: 12px;
-  color: var(--aio-muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  direction: rtl;
-  text-align: left;
-}
+/* --- nothing open --- */
+.empty { height: 100%; display: grid; place-content: center; text-align: center; color: var(--aio-muted); }
+.empty p { margin: 4px 0; }
+.empty .keys { font-size: 13px; }
 
-/* --- body: sidebar + the file --- */
-.body { flex: 1; min-height: 0; display: flex; }
-.main { flex: 1; min-width: 0; overflow: auto; }
+/* --- reading, refusals --- */
+.loading { height: 100%; display: grid; place-items: center; }
+.problem { padding: 24px; max-width: 46rem; margin: 0 auto; }
 
-.side {
-  width: 220px;
-  flex: none;
-  border-right: 1px solid var(--aio-border);
-  padding: 14px 10px;
-  overflow: auto;
-  background: var(--aio-surface-2);
-}
-.side-title {
-  font-size: 11px;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  color: var(--aio-muted);
-  margin: 0 0 8px 6px;
-}
-.side-empty { color: var(--aio-muted); font-size: 13px; margin: 0 6px; }
-.recent { list-style: none; margin: 0; padding: 0; }
-.recent-row {
-  display: flex;
-  align-items: baseline;
-  gap: 6px;
-  width: 100%;
-  padding: 6px 8px;
-  border: 0;
-  border-radius: 6px;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-.recent-row:hover { background: var(--aio-surface-2); }
-.recent-row.is-current { background: var(--aio-surface-2); }
-.recent-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.recent-format {
-  font-size: 11px;
-  color: var(--aio-muted);
-  flex: none;
-}
-
-/* --- empty window --- */
-.empty { display: grid; place-items: center; min-height: 60vh; padding: 24px; }
-.empty .hint { color: var(--aio-muted); font-size: 13px; }
-
-/* --- loading and refusals --- */
-.loading { display: grid; place-items: center; min-height: 40vh; }
-.problem { padding: 24px; max-width: 46rem; margin: 0 auto; display: grid; gap: 12px; }
-
-/* --- the document --- */
-.doc { padding: 22px 28px 60px; max-width: 74rem; margin: 0 auto; }
-.doc-head { margin-bottom: 14px; }
-.doc-name { margin: 0; font-size: 26px; line-height: 1.2; overflow-wrap: anywhere; }
-.doc-sub {
-  margin: 6px 0 0;
-  display: flex;
-  flex-wrap: wrap;
-  gap: 8px;
-  align-items: baseline;
-  color: var(--aio-muted);
-  font-size: 13px;
-}
-.chip {
-  display: inline-block;
-  padding: 1px 8px;
-  border-radius: 999px;
-  background: var(--aio-surface-2);
-  color: var(--aio-accent-ink);
-  font-size: 12px;
-  font-weight: 600;
-  text-transform: lowercase;
-}
-.sep { opacity: 0.5; }
-.sub-head { margin: 22px 0 6px; font-size: 15px; }
-.text-bar {
-  display: flex;
-  gap: 8px;
-  align-items: baseline;
-  margin: 14px 0 6px;
-  font-size: 12px;
-  color: var(--aio-muted);
-}
-
-.meta { margin: 10px 0 4px; }
-.meta summary { cursor: pointer; color: var(--aio-muted); font-size: 13px; }
+/* --- metadata (m) --- */
+.meta { padding: 20px 24px; display: grid; gap: 12px; }
 .meta-grid {
-  margin: 8px 0 0;
+  margin: 0;
   display: grid;
   grid-template-columns: max-content 1fr;
-  gap: 2px 14px;
-  font-size: 13px;
+  gap: 3px 16px;
+  font-size: 13.5px;
 }
 .meta-row { display: contents; }
 .meta-row dt { color: var(--aio-muted); }
-.meta-row dd { margin: 0; overflow-wrap: anywhere; }
+.meta-row dd { margin: 0; overflow-wrap: anywhere; user-select: text; }
 
 /* --- text --- */
+/* Text, source (s), hexdumps: the whole window, scrolled by it. */
 .pre {
   margin: 0;
-  padding: 14px;
-  border-radius: 8px;
-  background: var(--aio-surface-2);
-  border: 1px solid var(--aio-border);
+  padding: 14px 18px;
+  min-height: 100%;
+  box-sizing: border-box;
   font: 12.5px/1.55 ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  max-height: 78vh;
-  overflow: auto;
 }
-.prose { line-height: 1.6; white-space: pre-wrap; }
+.prose { line-height: 1.6; white-space: pre-wrap; padding: 20px 28px; max-width: 74rem; margin: 0 auto; }
 .hex { white-space: pre; }
 
 /* --- tables --- */
-.scroll { overflow: auto; max-height: 78vh; border: 1px solid var(--aio-border); border-radius: 8px; }
+.scroll { overflow: auto; }
 .grid { border-collapse: collapse; width: 100%; font-size: 13px; }
 .grid th, .grid td {
   padding: 5px 10px;
@@ -170,7 +69,7 @@ html, body, #main { height: 100%; }
 .grid.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
 
 /* --- trees (JSON, XML, TOML…) --- */
-.tree-body { max-height: 78vh; overflow: auto; border: 1px solid var(--aio-border); border-radius: 8px; padding: 6px 0; }
+.tree-body { padding: 6px 0; }
 .tree-row {
   display: flex;
   gap: 10px;
@@ -182,31 +81,20 @@ html, body, #main { height: 100%; }
 .tree-label { color: var(--aio-accent-ink); }
 .tree-value { color: var(--aio-text); overflow-wrap: anywhere; }
 
-/* --- images, media --- */
-.image { margin-top: 14px; }
-.image img {
-  max-width: 100%;
-  max-height: 100%;
-  display: block;
-  margin: 0 auto;
-  image-rendering: auto;
-}
-.image-note, .media-note, .table-note { color: var(--aio-muted); font-size: 12.5px; margin-top: 8px; }
-.media { margin-top: 14px; display: grid; gap: 10px; }
-.media audio { width: 100%; }
-.media .player { width: 100%; max-height: 70vh; background: #000; border-radius: 8px; }
+/* --- images, media: the whole window --- */
+.image, .image .aio-zoompan { height: 100%; }
+.image img { display: block; max-width: none; }
+.image img.plain { max-width: 100%; max-height: 100%; margin: auto; position: relative; top: 50%; transform: translateY(-50%); }
+.table-note { color: var(--aio-muted); font-size: 12.5px; margin: 8px 18px; }
+.media { height: 100%; display: grid; place-items: center; background: #000; }
+.media audio { width: min(40rem, 90%); }
+.media .player { width: 100%; height: 100%; object-fit: contain; }
 
 /* --- HTML in a sandboxed frame --- */
-iframe.html {
-  width: 100%;
-  height: 72vh;
-  border: 1px solid var(--aio-border);
-  border-radius: 8px;
-  background: #fff;
-}
+iframe.html { display: block; width: 100%; height: 100%; border: 0; background: #fff; }
 
 /* --- markdown --- */
-.md { margin-top: 8px; line-height: 1.6; }
+.md { padding: 20px 28px; max-width: 52rem; margin: 0 auto; line-height: 1.6; }
 .md h1, .md h2, .md h3 { line-height: 1.25; }
 .md pre { background: var(--aio-surface-2); padding: 10px; border-radius: 6px; overflow: auto; }
 .md code { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 0.92em; }
@@ -214,6 +102,7 @@ iframe.html {
 .md th, .md td { border: 1px solid var(--aio-border); padding: 4px 8px; }
 
 /* --- pages (PDF, slides, EPUB), cues, cards, diff --- */
+.pages-body, .cards-body, .font-body { padding: 20px 24px; }
 .pages-body { display: grid; gap: 26px; }
 .page { border: 1px solid var(--aio-border); border-radius: 8px; padding: 14px 18px; background: var(--aio-surface-2); }
 .page-head { margin: 0 0 8px; font-size: 12px; color: var(--aio-muted); text-transform: uppercase; letter-spacing: 0.06em; }
@@ -244,5 +133,3 @@ iframe.html {
 
 /* --- archive peek --- */
 .peek, pre[data-t="peek"] { max-height: 50vh; }
-
-.shell.is-dropping { outline: 2px dashed var(--aio-accent-ink); outline-offset: -6px; }

@@ -131,10 +131,7 @@ mod tests {
 
     #[test]
     fn a_non_font_fails_kindly() {
-        let d = std::env::temp_dir().join(format!("view-font-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let p = d.join("a.ttf");
-        std::fs::write(&p, b"not a font at all").unwrap();
+        let p = crate::scratch::file("a.ttf", b"not a font at all");
         // The tag is unknown, so it reads as a broken TrueType: a doc, not an Err.
         let doc = read(&p, Some("ttf")).unwrap();
         assert!(doc.notes.iter().any(|n| n.contains("head")), "{:?}", doc.notes);

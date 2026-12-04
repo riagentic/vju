@@ -184,10 +184,7 @@ mod tests {
         // d8:announce..4:infod4:name4:test6:lengthi1024ee e
         let mut b = Vec::new();
         b.extend_from_slice(b"d8:announce17:http://t.example/4:infod4:name4:test6:lengthi1024eee");
-        let d = std::env::temp_dir().join(format!("view-torrent-{}", std::process::id()));
-        std::fs::create_dir_all(&d).unwrap();
-        let p = d.join("a.torrent");
-        std::fs::write(&p, &b).unwrap();
+        let p = crate::scratch::file("a.torrent", &b);
         let doc = read(&p, Some("torrent")).unwrap();
         let Body::Tree { nodes } = doc.body else { panic!("no tree") };
         assert!(nodes.iter().any(|n| n.label == "tracker" && n.value.contains("t.example")), "{nodes:?}");
