@@ -7,7 +7,7 @@ use crate::util;
 use std::path::Path;
 
 /// Formats the shared window serves directly (`file/…`): no copy is made.
-const DIRECT: &[&str] = &["png", "jpeg", "gif", "webp", "bmp", "ico", "svg", "avif"];
+const DIRECT: &[&str] = &["png", "jpeg", "gif", "webp", "bmp", "ico"];
 
 /// Read an image: dimensions always, a displayable source when one exists.
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
@@ -15,6 +15,28 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let id = crate::format_of(path, format);
     let fmt = registry::by_id(&id).unwrap_or_else(|| registry::by_id("bin").unwrap());
     let mut doc = fmt.doc(path).meta("size", util::size(doc_size(path)));
+    // SVG is text the window draws itself (SVGZ: the same, gzipped).
+    if id == "svg" {
+        let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let (svg, gzipped) = if bytes.starts_with(b"\x1f\x8b") {
+            (crate::zip::gunzip(&bytes).map_err(|e| format!("cannot unzip its SVG: {e}"))?, true)
+        } else {
+            (bytes, false)
+        };
+        let text = String::from_utf8_lossy(&svg);
+        let (w, h) = svg_size(&text).unwrap_or((0, 0));
+        let src = if gzipped { util::data_url("image/svg+xml", &svg) } else { aio_local(path) };
+        let summary = if gzipped { format!("{} · SVGZ", fmt.label()) } else { fmt.label().to_string() };
+        let doc = doc.summary(summary);
+        let doc = if gzipped { doc.note("unzipped for the window") } else { doc };
+        return Ok(doc.body(Body::Image { src, width: w, height: h, frames: 1 }));
+    }
+    // AVIF is the browser's to decode: the window serves the file as it is.
+    if id == "avif" {
+        let (w, h) = dims_of(path, &id).unwrap_or((0, 0));
+        let summary = if w > 0 { format!("{} · {w} × {h}", fmt.label()) } else { fmt.label().to_string() };
+        return Ok(doc.summary(summary).body(Body::Image { src: aio_local(path), width: w, height: h, frames: 1 }));
+    }
     // `image` reads the formats the window cannot: a PNG copy is made for
     // those; a broken or exotic one is still described, never fatal.
     match image::ImageReader::open(path).and_then(|r| r.with_guessed_format()) {
@@ -41,7 +63,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                             .body(Body::Image { src, width: w, height: h, frames: frames(path, &id) }));
                     }
                     Err(e) => {
-                        return Ok(doc.body(Body::Unsupported { why: format!("cannot decode {}: {e}", fmt.label()) }));
+                        return Ok(doc.body(Body::unsupported(format!("cannot decode {}: {e}", fmt.label()))));
                     }
                 }
             }
@@ -49,15 +71,19 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         },
         Err(e) => doc = doc.note(format!("not an image this reader decodes: {e}")),
     }
-    // SVG: text, and the window renders it, but there is no pixel size.
-    if id == "svg" {
-        let src = aio_local(path);
-        let (w, h) = svg_size(path).unwrap_or((0, 0));
-        return Ok(doc.summary(fmt.label().to_string()).body(Body::Image { src, width: w, height: h, frames: 1 }));
+    // A format no decoder here opens: its header still names its size, so
+    // the window says what it is, and how big (and shows its bytes under it).
+    if let Some((w, h)) = dims_of(path, &id) {
+        doc = doc.meta("dimensions", format!("{w} × {h}"));
+        return Ok(doc.summary(format!("{} · {w} × {h}", fmt.label())).body(Body::unsupported(format!(
+            "{}: no preview is available (the format is not decodable here)",
+            fmt.label()
+        ))));
     }
-    Ok(doc.body(Body::Unsupported {
-        why: format!("{}: no preview is available (the format is not decodable here)", fmt.label()),
-    }))
+    Ok(doc.body(Body::unsupported(format!(
+        "{}: no preview is available (the format is not decodable here)",
+        fmt.label()
+    ))))
 }
 
 /// The URL the aio window serves this file at (its own origin only).
@@ -95,6 +121,9 @@ fn decode_png(path: &Path) -> Result<Vec<u8>, String> {
     // A very large picture is shown smaller: the view scales it anyway, and
     // a 100 MP PNG as a data URL would weigh more than the file.
     let img = if img.width() > 4096 || img.height() > 4096 { img.thumbnail(4096, 4096) } else { img };
+    // Float pictures (HDR, EXR) have no PNG encoder of their own: their
+    // pixels are written as 8-bit RGBA.
+    let img = image::DynamicImage::ImageRgba8(img.to_rgba8());
     let mut out = std::io::Cursor::new(Vec::new());
     img.write_to(&mut out, image::ImageFormat::Png).map_err(|e| e.to_string())?;
     Ok(out.into_inner())
@@ -145,9 +174,7 @@ fn gif_frames(b: &[u8]) -> u32 {
 }
 
 /// An SVG's width and height from its opening tag, when they are numbers.
-fn svg_size(path: &Path) -> Option<(u32, u32)> {
-    let head = crate::detect::read_head(path, 4096).ok()?;
-    let text = String::from_utf8_lossy(&head);
+fn svg_size(text: &str) -> Option<(u32, u32)> {
     let tag = text.get(..text.find('>')?)?;
     let attr = |name: &str| -> Option<u32> {
         let at = tag.find(name)?;
@@ -157,6 +184,26 @@ fn svg_size(path: &Path) -> Option<(u32, u32)> {
         rest[start..end].trim().trim_end_matches("px").parse().ok()
     };
     Some((attr("width=")?, attr("height=")?))
+}
+
+/// A picture's pixel size from its own header, for the formats the `image`
+/// crate has no decoder for: PSD, XCF, HEIC/AVIF and JPEG XL's container.
+fn dims_of(path: &Path, id: &str) -> Option<(u32, u32)> {
+    let head = crate::detect::read_head(path, 1 << 20).ok()?;
+    let be = |at: usize| -> Option<u32> { head.get(at..at + 4).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]])) };
+    match id {
+        "psd" if head.len() >= 22 => Some((be(18)?, be(14)?)),
+        "xcf" if head.len() >= 22 => Some((be(14)?, be(18)?)),
+        "heic" | "avif" | "jxl" => ispe(&head),
+        _ => None,
+    }
+}
+
+/// The first `ispe` box's width and height (ISO BMFF: AVIF, HEIC, JXL).
+fn ispe(b: &[u8]) -> Option<(u32, u32)> {
+    let at = b.windows(4).position(|w| w == b"ispe")?;
+    let be = |at: usize| -> Option<u32> { b.get(at..at + 4).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]])) };
+    Some((be(at + 8)?, be(at + 12)?))
 }
 
 fn doc_size(path: &Path) -> u64 {
@@ -223,6 +270,27 @@ mod tests {
             Body::Image { src, width, height, .. } => {
                 assert_eq!((width, height), (1, 1));
                 assert!(src.starts_with("aio://app/file/"));
+            }
+            other => panic!("{other:?}"),
+        }
+    }
+
+    #[test]
+    fn a_gzipped_svg_is_unzipped_for_the_window() {
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"30\"/>";
+        let mut gz = Vec::new();
+        {
+            use std::io::Write as _;
+            let mut w = flate2::write::GzEncoder::new(&mut gz, flate2::Compression::fast());
+            w.write_all(svg).unwrap();
+            w.finish().unwrap();
+        }
+        let p = crate::scratch::file("a.svgz", &gz);
+        let doc = read(&p, Some("svg")).unwrap();
+        match doc.body {
+            Body::Image { src, width, height, .. } => {
+                assert!(src.starts_with("data:image/svg+xml;base64,"), "{src}");
+                assert_eq!((width, height), (40, 30));
             }
             other => panic!("{other:?}"),
         }

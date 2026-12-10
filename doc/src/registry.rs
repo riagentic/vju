@@ -9,6 +9,7 @@ use std::path::Path;
 pub enum Family {
     Text,
     Img,
+    Cad,
     Media,
     Data,
     Table,
@@ -32,6 +33,7 @@ impl Family {
         match self {
             Family::Text => "text",
             Family::Img => "img",
+            Family::Cad => "cad",
             Family::Media => "media",
             Family::Data => "data",
             Family::Table => "table",
@@ -57,6 +59,7 @@ impl Family {
         match self {
             Family::Text => "view-read-text",
             Family::Img => "view-read-img",
+            Family::Cad => "view-read-cad",
             Family::Media => "view-read-media",
             Family::Data => "view-read-data",
             Family::Table => "view-read-table",
@@ -136,12 +139,18 @@ pub const FORMATS: &[Format] = &[
         "Plain text",
         &["txt", "text", "log", "nfo", "me", "man", "readme", "1", "2", "3", "4", "5", "6", "7", "8", "9"],
     ),
-    f("markdown", Family::Text, "text/markdown", "Markdown", &["md", "markdown", "mdown", "mkdn", "mkd"]),
+    f("markdown", Family::Text, "text/markdown", "Markdown", &["md", "markdown", "mdown", "mkdn", "mkd", "mdx"]),
     f("rst", Family::Text, "text/x-rst", "reStructuredText", &["rst"]),
     f("asciidoc", Family::Text, "text/asciidoc", "AsciiDoc", &["adoc", "asciidoc"]),
     f("org", Family::Text, "text/org", "Org mode", &["org"]),
     f("tex", Family::Text, "text/x-tex", "TeX / LaTeX", &["tex", "latex", "ltx", "bib"]),
     f("rtf", Family::Text, "application/rtf", "Rich Text", &["rtf"]),
+    f("ps", Family::Text, "application/postscript", "PostScript / EPS", &["ps", "eps", "ai"]),
+    f("step", Family::Text, "application/step", "STEP model", &["step", "stp"]),
+    f("iges", Family::Text, "model/iges", "IGES model", &["iges", "igs"]),
+    f("eml", Family::Text, "message/rfc822", "Email message", &["eml", "mbox"]),
+    f("cue", Family::Text, "application/x-cue", "CUE sheet", &["cue"]),
+    f("m3u", Family::Text, "audio/x-mpegurl", "Playlist", &["m3u", "m3u8"]),
     f("html", Family::Text, "text/html", "HTML", &["html", "htm", "xhtml", "shtml"]),
     f("css", Family::Text, "text/css", "CSS", &["css"]),
     f("scss", Family::Text, "text/x-scss", "Sass / SCSS", &["scss", "sass"]),
@@ -209,13 +218,19 @@ pub const FORMATS: &[Format] = &[
     f("http", Family::Text, "message/http", "HTTP message", &["http", "rest"]),
     f("todo", Family::Text, "text/plain", "To-do list", &["todo"]),
     // ---- data: structured documents shown as a tree ----
-    f("json", Family::Data, "application/json", "JSON", &["json"]),
+    f("json", Family::Data, "application/json", "JSON", &["json", "gltf", "webmanifest"]),
     f("jsonl", Family::Data, "application/x-ndjson", "JSON lines", &["jsonl", "ndjson"]),
     f("geojson", Family::Data, "application/geo+json", "GeoJSON", &["geojson"]),
-    f("xml", Family::Data, "application/xml", "XML", &["xml", "xsd", "xsl", "xslt", "rss", "atom", "plist"]),
+    f(
+        "xml",
+        Family::Data,
+        "application/xml",
+        "XML",
+        &["xml", "xsd", "xsl", "xslt", "rss", "atom", "plist", "kml", "gpx", "fb2", "xspf"],
+    ),
     f("toml", Family::Data, "application/toml", "TOML", &["toml"]),
     f("yaml", Family::Data, "application/yaml", "YAML", &["yaml", "yml"]),
-    f("ini", Family::Data, "text/plain", "INI / config", &["ini", "cfg", "conf", "cnf", "properties", "reg"]),
+    f("ini", Family::Data, "text/plain", "INI / config", &["ini", "cfg", "conf", "cnf", "properties", "reg", "pls"]),
     f("env", Family::Data, "text/x-env", "Environment file", &["env"]),
     f("ipynb", Family::Data, "application/x-ipynb+json", "Jupyter notebook", &["ipynb"]),
     f("hjson", Family::Data, "application/hjson", "HJSON", &["hjson"]),
@@ -225,7 +240,7 @@ pub const FORMATS: &[Format] = &[
     f("tsv", Family::Table, "text/tab-separated-values", "TSV table", &["tsv", "tab"]),
     f("psv", Family::Table, "text/plain", "Pipe-separated table", &["psv", "ssv"]),
     // ---- pictures ----
-    f("png", Family::Img, "image/png", "PNG image", &["png"]),
+    f("png", Family::Img, "image/png", "PNG image", &["png", "apng"]),
     f("jpeg", Family::Img, "image/jpeg", "JPEG image", &["jpg", "jpeg", "jpe", "jfif"]),
     f("gif", Family::Img, "image/gif", "GIF image", &["gif"]),
     f("webp", Family::Img, "image/webp", "WebP image", &["webp"]),
@@ -244,6 +259,13 @@ pub const FORMATS: &[Format] = &[
     f("pnm", Family::Img, "image/x-portable-anymap", "Netpbm image", &["pnm", "pbm", "pgm", "ppm"]),
     f("exr", Family::Img, "image/x-exr", "OpenEXR image", &["exr"]),
     f("hdr", Family::Img, "image/vnd.radiance", "Radiance HDR", &["hdr"]),
+    // ---- CAD drawings and 3D models ----
+    f("dxf", Family::Cad, "image/vnd.dxf", "DXF drawing", &["dxf"]),
+    f("dwg", Family::Cad, "image/vnd.dwg", "DWG drawing", &["dwg"]),
+    f("stl", Family::Cad, "model/stl", "STL model", &["stl"]),
+    f("obj", Family::Cad, "model/obj", "Wavefront model", &["obj"]),
+    f("3ds", Family::Cad, "application/x-3ds", "3D Studio model", &["3ds"]),
+    f("ply", Family::Cad, "model/ply", "PLY model", &["ply"]),
     // ---- sound and video ----
     f("mp3", Family::Media, "audio/mpeg", "MP3 audio", &["mp3"]),
     f("wav", Family::Media, "audio/wav", "WAV audio", &["wav", "wave"]),
@@ -266,14 +288,14 @@ pub const FORMATS: &[Format] = &[
     f("amr", Family::Media, "audio/amr", "AMR audio", &["amr"]),
     f("m2ts", Family::Media, "video/mp2t", "MPEG transport stream", &["m2ts"]),
     // ---- archives ----
-    f("zip", Family::Archive, "application/zip", "ZIP archive", &["zip"]),
+    f("zip", Family::Archive, "application/zip", "ZIP archive", &["zip", "zipx", "cbz"]),
     f("tar", Family::Archive, "application/x-tar", "TAR archive", &["tar"]),
-    f("gzip", Family::Archive, "application/gzip", "gzip archive", &["gz", "tgz"]),
+    f("gzip", Family::Archive, "application/gzip", "gzip archive", &["gz", "tgz", "unitypackage"]),
     f("bzip2", Family::Archive, "application/x-bzip2", "bzip2 archive", &["bz2", "tbz2"]),
     f("xz", Family::Archive, "application/x-xz", "XZ archive", &["xz", "txz", "lzma"]),
-    f("zstd", Family::Archive, "application/zstd", "Zstandard archive", &["zst"]),
-    f("sevenz", Family::Archive, "application/x-7z-compressed", "7-Zip archive", &["7z"]),
-    f("rar", Family::Archive, "application/vnd.rar", "RAR archive", &["rar"]),
+    f("zstd", Family::Archive, "application/zstd", "Zstandard archive", &["zst", "tzst"]),
+    f("sevenz", Family::Archive, "application/x-7z-compressed", "7-Zip archive", &["7z", "cb7"]),
+    f("rar", Family::Archive, "application/vnd.rar", "RAR archive", &["rar", "cbr"]),
     f("cab", Family::Archive, "application/vnd.ms-cab-compressed", "Cabinet archive", &["cab"]),
     f("deb", Family::Archive, "application/vnd.debian.binary-package", "Debian package", &["deb", "udeb"]),
     f("rpm", Family::Archive, "application/x-rpm", "RPM package", &["rpm"]),
@@ -290,6 +312,9 @@ pub const FORMATS: &[Format] = &[
     f("nupkg", Family::Archive, "application/zip", "NuGet package", &["nupkg"]),
     f("vsix", Family::Archive, "application/zip", "VS Code extension", &["vsix"]),
     f("ipa", Family::Archive, "application/zip", "iOS app", &["ipa"]),
+    f("xps", Family::Archive, "application/vnd.ms-xpsdocument", "XPS document", &["xps", "oxps"]),
+    f("3mf", Family::Archive, "model/3mf", "3MF model", &["3mf"]),
+    f("dwf", Family::Archive, "model/vnd.dwf", "DWF drawing", &["dwf"]),
     // ---- office documents ----
     f(
         "docx",
@@ -374,7 +399,7 @@ pub const FORMATS: &[Format] = &[
         Family::Bin,
         "application/octet-stream",
         "ROM image",
-        &["nes", "gba", "gbc", "gb", "sfc", "smc", "n64", "z64", "nds", "iso? "],
+        &["nes", "gba", "gbc", "gb", "sfc", "smc", "n64", "z64", "nds"],
     ),
     f(
         "bin",
@@ -383,6 +408,29 @@ pub const FORMATS: &[Format] = &[
         "Binary data",
         &["bin", "dat", "img", "raw", "dump", "mem", "hex"],
     ),
+    f("blend", Family::Bin, "application/x-blender", "Blender scene", &["blend"]),
+    f("fbx", Family::Bin, "application/x-fbx", "FBX model", &["fbx"]),
+    f("glb", Family::Bin, "model/gltf-binary", "glTF binary model", &["glb"]),
+    f("skp", Family::Bin, "application/x-sketchup", "SketchUp model", &["skp"]),
+    f("3dm", Family::Bin, "model/vnd.3dm", "Rhino model", &["3dm"]),
+    f("max", Family::Bin, "application/x-3ds-max", "3ds Max scene", &["max"]),
+    f("djvu", Family::Bin, "image/vnd.djvu", "DjVu document", &["djvu", "djv"]),
+    f("chm", Family::Bin, "application/vnd.ms-htmlhelp", "CHM help", &["chm"]),
+    f("mobi", Family::Bin, "application/x-mobipocket-ebook", "Mobipocket ebook", &["mobi", "azw", "azw3", "prc"]),
+    f("lit", Family::Bin, "application/x-ms-reader", "Microsoft Reader book", &["lit"]),
+    f("parquet", Family::Bin, "application/vnd.apache.parquet", "Parquet table", &["parquet"]),
+    f("avro", Family::Bin, "application/avro", "Avro data", &["avro"]),
+    f("orc", Family::Bin, "application/vnd.apache.orc", "ORC table", &["orc"]),
+    f("pcap", Family::Bin, "application/vnd.tcpdump.pcap", "Packet capture", &["pcap", "pcapng", "cap"]),
+    f("dcm", Family::Bin, "application/dicom", "DICOM image", &["dcm"]),
+    f("wim", Family::Bin, "application/x-ms-wim", "Windows image", &["wim", "swm", "esd"]),
+    f("vhd", Family::Bin, "application/x-vhd", "Virtual disk", &["vhd", "vhdx", "vmdk", "vdi", "qcow", "qcow2"]),
+    f("xlsb", Family::Bin, "application/vnd.ms-excel.sheet.binary.macroEnabled.12", "Excel binary workbook", &["xlsb"]),
+    f("snap", Family::Bin, "application/x-snap", "Snap package", &["snap"]),
+    f("mdb", Family::Bin, "application/x-msaccess", "Access database", &["mdb", "accdb"]),
+    f("vsd", Family::Bin, "application/vnd.visio", "Visio drawing", &["vsd", "vsdx", "vssx"]),
+    f("pub", Family::Bin, "application/x-mspublisher", "Publisher document", &["pub"]),
+    f("one", Family::Bin, "application/onenote", "OneNote notebook", &["one", "onetoc2"]),
     f("wasm", Family::Wasm, "application/wasm", "WebAssembly module", &["wasm"]),
     f("torrent", Family::Torrent, "application/x-bittorrent", "BitTorrent file", &["torrent"]),
     f("diff", Family::Diff, "text/x-diff", "Diff / patch", &["diff", "patch"]),
@@ -443,5 +491,21 @@ mod tests {
         assert_eq!(by_ext("rs").unwrap().family, Family::Text);
         assert_eq!(by_ext("docx").unwrap().family, Family::Office);
         assert!(by_ext("nope").is_none());
+    }
+
+    /// Every format has a name, a MIME and a family; every extension finds
+    /// it; and every family has its util.
+    #[test]
+    fn every_format_is_whole() {
+        for f in FORMATS {
+            assert!(f.mime.contains('/'), "{} has no MIME: {}", f.id, f.mime);
+            assert!(!f.label().is_empty(), "{} has no label", f.id);
+            assert_eq!(by_id(f.id).unwrap().id, f.id);
+            assert!(f.family.bin().starts_with("view-read-"));
+            for e in f.exts {
+                assert_eq!(by_ext(e).unwrap().id, f.id, "extension .{e} does not find {}", f.id);
+            }
+            assert!(!f.exts.is_empty() || f.id == "key", "{} has no extension and is no content-only key", f.id);
+        }
     }
 }

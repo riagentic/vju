@@ -10,10 +10,45 @@ use view_doc::{Body, Doc, Entry, Node};
 /// long as the window does.
 #[component]
 pub fn Shortcuts() -> View {
+    let mode = part(|v| &v.mode);
+    let full = signal(|| false);
     aio::kit::use_global_keys([
         ("c", Box::new(|_| _ = act!(show(Mode::Content))) as Box<dyn FnMut(_)>),
         ("s", Box::new(|_| _ = act!(show(Mode::Source)))),
         ("m", Box::new(|_| _ = act!(show(Mode::Meta)))),
+        // The folder is the playlist: an arrow steps through it, Enter too
+        // (in the content, where a reader is not moving through a file).
+        (
+            "ArrowLeft",
+            Box::new(|e: aio::ui::prelude::KeyboardEvent| {
+                e.prevent_default();
+                _ = act!(step(-1));
+            }),
+        ),
+        (
+            "ArrowRight",
+            Box::new(|e: aio::ui::prelude::KeyboardEvent| {
+                e.prevent_default();
+                _ = act!(step(1));
+            }),
+        ),
+        (
+            "Enter",
+            Box::new(move |e: aio::ui::prelude::KeyboardEvent| {
+                if mode.get_untracked() == Mode::Content {
+                    e.prevent_default();
+                    _ = act!(step(1));
+                }
+            }),
+        ),
+        (
+            "f",
+            Box::new(move |_| {
+                let on = !full.get_untracked();
+                full.set(on);
+                fullscreen(on);
+            }),
+        ),
         // Out of sight, still running: the next `view <file>` shows at once.
         #[cfg(not(target_arch = "wasm32"))]
         ("Escape", Box::new(|_| aio_shell::page::close())),
@@ -27,6 +62,22 @@ pub fn Shortcuts() -> View {
         ),
     ]);
     rsx! {}
+}
+
+/// The window fullscreen, or back to its own size: the desktop's own
+/// (Electron's `setFullScreen`), a browser tab's through the DOM.
+fn fullscreen(on: bool) {
+    #[cfg(not(target_arch = "wasm32"))]
+    aio_shell::page::fullscreen(on);
+    #[cfg(target_arch = "wasm32")]
+    {
+        let js = if on {
+            "document.documentElement.requestFullscreen?.().catch(() => {})"
+        } else {
+            "document.exitFullscreen?.().catch(() => {})"
+        };
+        _ = aio::ui::eval(js);
+    }
 }
 
 /// The whole window: the file, or a line saying how to open one. A file
@@ -91,7 +142,7 @@ fn Empty() -> View {
     rsx! {
         div { class: "empty", "data-t": "empty",
             p { "Drop a file · Ctrl+O" }
-            p { class: "keys", "c content · s source · m metadata · Esc hide" }
+            p { class: "keys", "c content · s source · m metadata · ← → next file · Enter next · f fullscreen · Esc hide" }
             Picker {}
         }
     }
@@ -280,7 +331,12 @@ mod document {
 
     pub fn body(doc: Doc) -> View {
         let name = doc.name;
-        match doc.body {
+        content(name, doc.body)
+    }
+
+    /// One body, by kind: the reader decided, the window paints.
+    fn content(name: String, body: Body) -> View {
+        match body {
             Body::Text { text, mono, .. } => rsx! {
                 pre { class: if mono { "pre" } else { "pre prose" }, "data-t": "text", {text} }
             },
@@ -314,9 +370,12 @@ mod document {
             Body::Diff { hunks } => diff_view(hunks),
             Body::Sections { sections } => sections_view(sections),
             Body::Font { families, style, glyphs, upem } => font_view(families, style, glyphs, upem),
-            Body::Unsupported { why } => rsx! {
+            Body::Unsupported { why, preview } => rsx! {
                 div { class: "unsupported", "data-t": "unsupported",
                     aio::kit::EmptyState { title: rsx! { "No preview" }, description: rsx! { p { "{why}" } } }
+                    if let Some(preview) = preview {
+                        {content(name, *preview)}
+                    }
                 }
             },
             Body::None => rsx! { div { "data-t": "nothing" } },
@@ -450,11 +509,16 @@ mod document {
         let rows = pages
             .into_iter()
             .map(|p| {
-                let (index, text) = (p.index, p.text);
+                let (index, text, image) = (p.index, p.text, p.image);
                 rsx! {
                     section { key: "{index}", class: "page",
                         h3 { class: "page-head", "Page {index}" }
-                        div { class: "prose", {text} }
+                        if !image.is_empty() {
+                            img { class: "page-img", src: "{image}", alt: "Page {index}" }
+                        }
+                        if !text.is_empty() {
+                            div { class: "prose", {text} }
+                        }
                     }
                 }
             })

@@ -2,13 +2,13 @@
 //! their text, sheets and slide titles are what a person wants to read.
 
 use crate::registry;
-use crate::schema::{Body, Doc, Entry, Page};
+use crate::schema::{Body, Doc, Page};
 use crate::util;
 use crate::zip;
 use std::path::Path;
 
 /// Read a document: OOXML/ODF by their XML parts; the 97-format ones
-/// (OLE2) are described, since their streams are a compound format.
+/// (OLE2) by the text in their streams.
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
     let id = crate::format_of(path, format);
@@ -18,12 +18,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let bytes = zip::slurp(path)?;
     if !bytes.starts_with(b"PK") {
         // OLE2 (doc, xls, ppt) or a broken file.
-        return Ok(doc
-            .summary(format!("{} · a 97-format document", fmt.label()))
-            .note("its text lives in a compound-file stream this reader does not decode")
-            .body(Body::Unsupported {
-                why: format!("{}: the OLE2 streams need a full converter; the file's metadata is above", fmt.label()),
-            }));
+        return Ok(legacy(doc, &id, &bytes));
     }
     let entries = zip::zip_entries(&bytes)?;
     let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
@@ -69,7 +64,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                 if let Some(xml) = read_member(&bytes, &names, &[name]) {
                     let t = xml_texts(&xml);
                     if !t.is_empty() {
-                        pages.push(Page { index: i + 1, text: t });
+                        pages.push(Page { index: i + 1, text: t, image: String::new() });
                     }
                 }
             }
@@ -82,11 +77,20 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                 .filter(|n| n.ends_with(".xhtml") || n.ends_with(".html") || n.ends_with(".htm"))
                 .enumerate()
                 .filter_map(|(i, name)| {
-                    read_member(&bytes, &names, &[name]).map(|x| Page { index: i + 1, text: html_text(&x) })
+                    read_member(&bytes, &names, &[name]).map(|x| Page {
+                        index: i + 1,
+                        text: html_text(&x),
+                        image: String::new(),
+                    })
                 })
                 .collect();
             summary = format!("{} · {} chapters", fmt.label(), chapters.len());
             body = Some(Body::Pages { pages: chapters });
+        }
+        "pages" | "numbers" | "keynote" => {
+            summary = format!("{} · {} parts", fmt.label(), entries.len());
+            doc = doc.note("its text lives in an IWA database this reader does not open; its parts are listed");
+            body = Some(Body::Archive { entries: entries.clone(), peek: None });
         }
         _ => {}
     }
@@ -94,10 +98,9 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         doc = doc.meta("properties", core.chars().take(600).collect::<String>());
     }
     doc = doc.meta("parts", entries.len().to_string());
-    let _ = Entry::default();
     Ok(doc
         .summary(summary)
-        .body(body.unwrap_or(Body::Unsupported { why: format!("{}: no readable part was found inside", fmt.label()) })))
+        .body(body.unwrap_or(Body::unsupported(format!("{}: no readable part was found inside", fmt.label())))))
 }
 
 fn read_member(bytes: &[u8], names: &[&str], wanted: &[&str]) -> Option<String> {
@@ -347,4 +350,654 @@ fn strings_shared(xml: &str) -> Vec<String> {
         }
     }
     out
+}
+
+// ---- the 97 formats (OLE2 compound files) ----
+
+/// A Word/Excel/PowerPoint 97 document, from its compound-file streams.
+fn legacy(doc: Doc, id: &str, bytes: &[u8]) -> Doc {
+    let Some(ole) = crate::ole::Ole::open(bytes) else {
+        let why = format!("{}: the file is not an OLE2 document", doc.summary);
+        return doc.note("not a compound document: the OLE2 header is missing").body(Body::unsupported(why));
+    };
+    let names: Vec<String> = ole
+        .streams()
+        .iter()
+        .filter(|s| !s.name.chars().any(|c| c.is_control()))
+        .map(|s| format!("{} ({})", s.name, util::size(s.size)))
+        .collect();
+    let mut doc = if names.is_empty() {
+        doc
+    } else {
+        doc.meta("streams", names.join(", ").chars().take(600).collect::<String>())
+    };
+    let mut summary = match id {
+        "doc" => "Word 97 document",
+        "xls" => "Excel 97 workbook",
+        "ppt" => "PowerPoint 97 deck",
+        _ => "Compound document",
+    }
+    .to_string();
+    // The streams say what the document really is, whatever its name (or
+    // the detector) thought: a Word stream is a Word document.
+    let has = |name: &str| ole.streams().iter().any(|s| s.name.eq_ignore_ascii_case(name));
+    // A password-protected Office file is an OLE2 container whose one
+    // encrypted stream holds the real package: say so, instead of calling
+    // it a Word document that lost its text.
+    if has("EncryptedPackage") {
+        return doc
+            .note("its contents are encrypted: Office opens it with the password; its streams are listed above")
+            .summary("Encrypted Office document".to_string())
+            .body(Body::unsupported("password-protected Office document"));
+    }
+    if let Some(w) = ole.stream("WordDocument")
+        && word_encrypted(&w)
+    {
+        return doc
+            .note("its text is encrypted: Word opens it with the password")
+            .summary("Encrypted Word document".to_string())
+            .body(Body::unsupported("password-protected Word document"));
+    }
+    if let Some(w) = ole.stream("Workbook").or_else(|| ole.stream("Book"))
+        && xls_encrypted(&w)
+    {
+        return doc
+            .note("its sheets are encrypted: Excel opens it with the password")
+            .summary("Encrypted Excel workbook".to_string())
+            .body(Body::unsupported("password-protected Excel workbook"));
+    }
+    let actual = if has("WordDocument") {
+        "doc"
+    } else if has("Workbook") || has("Book") {
+        "xls"
+    } else if has("PowerPoint Document") {
+        "ppt"
+    } else {
+        id
+    };
+    let mut note = None;
+    let body = match actual {
+        "doc" => match ole.stream("WordDocument") {
+            Some(w) => {
+                let text = word_text(&w);
+                let words = text.split_whitespace().count();
+                summary = format!("Word 97 document · {words} words");
+                if text.trim().is_empty() {
+                    Body::unsupported("its text stream is empty or encrypted; the file's details are above")
+                } else {
+                    note = Some("its formatting is not kept: its text is");
+                    Body::Text { text, lang: None, mono: false, lines: 0 }
+                }
+            }
+            None => Body::unsupported("the Word document stream is missing"),
+        },
+        "xls" => match ole.stream("Workbook").or_else(|| ole.stream("Book")).and_then(|w| xls_table(&w)) {
+            Some((columns, rows, total, header)) => {
+                summary = format!("Excel 97 workbook · {total} rows × {} columns", columns.len());
+                doc = doc
+                    .meta("rows", total.to_string())
+                    .meta("columns", columns.len().to_string())
+                    .meta("header", if header { "first row" } else { "none (columns numbered)" });
+                if columns.len() > 60 {
+                    doc = doc.note("only the first 64 columns are shown");
+                }
+                Body::Table { columns, rows, total, mono: false }
+            }
+            None => Body::unsupported("no worksheet cells were found; the file's details are above"),
+        },
+        "ppt" => match ole.stream("PowerPoint Document") {
+            Some(p) => {
+                let text = ppt_text(&p);
+                let words = text.split_whitespace().count();
+                summary = format!("PowerPoint 97 deck · {words} words");
+                if text.trim().is_empty() {
+                    Body::unsupported("its slides hold no text this reader can find")
+                } else {
+                    note = Some("its slides' text, in reading order; the design is not kept");
+                    Body::Text { text, lang: None, mono: false, lines: 0 }
+                }
+            }
+            None => Body::unsupported("the PowerPoint document stream is missing"),
+        },
+        _ => Body::unsupported("no text stream this reader opens"),
+    };
+    let mut doc = doc.summary(summary);
+    if let Some(note) = note {
+        doc = doc.note(note);
+    }
+    doc.body(body)
+}
+
+fn u16le(b: &[u8], at: usize) -> Option<u16> {
+    Some(u16::from_le_bytes([*b.get(at)?, *b.get(at + 1)?]))
+}
+
+fn u32le(b: &[u8], at: usize) -> Option<u32> {
+    let s = b.get(at..at + 4)?;
+    Some(u32::from_le_bytes([s[0], s[1], s[2], s[3]]))
+}
+
+/// Whether a Word FIB says its text is encrypted (`fEncrypted`, flags bit
+/// 8, at offset 10).
+fn word_encrypted(w: &[u8]) -> bool {
+    u16le(w, 10).is_some_and(|flags| flags & 0x0100 != 0)
+}
+
+/// Whether a BIFF workbook has a FILEPASS record (0x002F): its sheets are
+/// encrypted, and the records after it are not readable.
+fn xls_encrypted(w: &[u8]) -> bool {
+    let mut at = 0usize;
+    while let (Some(kind), Some(len)) = (u16le(w, at), u16le(w, at + 2)) {
+        if kind == 0x002F {
+            return true;
+        }
+        at += 4 + len as usize;
+    }
+    false
+}
+
+/// A Word 97 document's text: its piece table (CLX) names where each run
+/// of characters is, compressed (one byte) or UTF-16.
+fn word_text(w: &[u8]) -> String {
+    let nfib = u16le(w, 2).unwrap_or(0);
+    if nfib >= 193
+        && let (Some(fc_clx), Some(lcb)) = (u32le(w, 0x1A2), u32le(w, 0x1A6))
+    {
+        let (fc, end) = (fc_clx as usize, fc_clx as usize + lcb as usize);
+        if fc > 0
+            && end <= w.len()
+            && end > fc
+            && let Some(text) = word_pieces(w, &w[fc..end])
+        {
+            let text = clean(&text);
+            if !text.trim().is_empty() {
+                return text;
+            }
+        }
+    }
+    // Word 6/95, or a FIB whose table is unreadable: the text's own range.
+    let fc_min = u32le(w, 0x18).unwrap_or(0) as usize;
+    let fc_mac = u32le(w, 0x1C).unwrap_or(0) as usize;
+    let (start, end) = (fc_min.min(w.len()), fc_mac.min(w.len()));
+    if start < end {
+        let raw = &w[start..end];
+        let text = if raw.iter().skip(1).step_by(2).filter(|b| **b == 0).count() * 2 > raw.len() / 3 {
+            utf16le(raw)
+        } else {
+            cp1252(raw)
+        };
+        return clean(&text);
+    }
+    String::new()
+}
+
+/// The text a Word piece table (CLX) describes.
+fn word_pieces(w: &[u8], clx: &[u8]) -> Option<String> {
+    let mut at = 0usize;
+    let plc = loop {
+        match *clx.get(at)? {
+            1 => {
+                let cb = u16le(clx, at + 1)? as usize;
+                at += 3 + cb;
+            }
+            2 => {
+                let lcb = u32le(clx, at + 1)? as usize;
+                let start = at + 5;
+                break clx.get(start..start + lcb)?;
+            }
+            _ => return None,
+        }
+    };
+    if plc.len() < 4 || (plc.len() - 4) % 12 != 0 {
+        return None;
+    }
+    let n = (plc.len() - 4) / 12;
+    let mut out = String::new();
+    for i in 0..n {
+        let cp_start = u32le(plc, i * 4)? as usize;
+        let cp_end = u32le(plc, (i + 1) * 4)? as usize;
+        let pcd = 4 * (n + 1) + i * 8;
+        let raw = u32le(plc, pcd + 2)?;
+        let compressed = raw & 0x4000_0000 != 0;
+        let fc = (raw & 0x3FFF_FFFF) as usize;
+        let chars = cp_end.saturating_sub(cp_start);
+        if chars == 0 || out.len() > 4 << 20 {
+            continue;
+        }
+        if compressed {
+            let fc = fc / 2;
+            let raw = w.get(fc..fc + chars)?;
+            out.push_str(&cp1252(raw));
+        } else {
+            let raw = w.get(fc..fc + chars * 2)?;
+            out.push_str(&utf16le(raw));
+        }
+    }
+    Some(out)
+}
+
+/// A worksheet preview: its columns, its rows, their total, and whether the
+/// first row is a header.
+type SheetTable = (Vec<String>, Vec<Vec<String>>, usize, bool);
+
+/// The first worksheet of a BIFF8 workbook, as a table.
+fn xls_table(w: &[u8]) -> Option<SheetTable> {
+    use std::collections::BTreeMap;
+    let mut sst: Vec<String> = Vec::new();
+    let mut cells: BTreeMap<u32, BTreeMap<u32, String>> = BTreeMap::new();
+    let mut sheet = 0u32;
+    let mut at = 0usize;
+    let mut guard = 0usize;
+    while at + 4 <= w.len() && guard < 200_000 {
+        guard += 1;
+        let kind = u16le(w, at)?;
+        let len = u16le(w, at + 2)? as usize;
+        let data = w.get(at + 4..at + 4 + len)?;
+        if kind == 0x0809 {
+            // BOF: its second word is the substream (0x10: worksheet).
+            if u16le(data, 2) == Some(0x0010) {
+                sheet += 1;
+                if sheet > 1 {
+                    break;
+                }
+            }
+        }
+        match kind {
+            0x00FC => sst = sst_strings(data),
+            0x00FD if sheet == 1 && data.len() >= 10 => {
+                let (row, col) = (u16le(data, 0)? as u32, u16le(data, 2)? as u32);
+                if let Some(s) = sst.get(u32le(data, 6)? as usize) {
+                    put(&mut cells, row, col, s.clone());
+                }
+            }
+            0x0204 if sheet == 1 && data.len() >= 9 => {
+                let (row, col) = (u16le(data, 0)? as u32, u16le(data, 2)? as u32);
+                let cch = u16le(data, 6)? as usize;
+                let wide = data[8] & 1 != 0;
+                let text = if wide {
+                    utf16le(data.get(9..9 + cch * 2).unwrap_or_default())
+                } else {
+                    cp1252(data.get(9..9 + cch).unwrap_or_default())
+                };
+                put(&mut cells, row, col, text);
+            }
+            0x0203 if sheet == 1 && data.len() >= 14 => {
+                let (row, col) = (u16le(data, 0)? as u32, u16le(data, 2)? as u32);
+                let f = f64::from_le_bytes(data[6..14].try_into().ok()?);
+                put(&mut cells, row, col, number(f));
+            }
+            0x027E if sheet == 1 && data.len() >= 10 => {
+                let (row, col) = (u16le(data, 0)? as u32, u16le(data, 2)? as u32);
+                put(&mut cells, row, col, number(rk(u32le(data, 6)?)));
+            }
+            0x0205 if sheet == 1 && data.len() >= 8 => {
+                let (row, col) = (u16le(data, 0)? as u32, u16le(data, 2)? as u32);
+                let value = if data[7] != 0 {
+                    "#ERROR".to_string()
+                } else if data[6] != 0 {
+                    "TRUE".into()
+                } else {
+                    "FALSE".into()
+                };
+                put(&mut cells, row, col, value);
+            }
+            0x0006 if sheet == 1 && data.len() >= 14 => {
+                let (row, col) = (u16le(data, 0)? as u32, u16le(data, 2)? as u32);
+                let special = data[12] == 0xFF && data[13] == 0xFF;
+                if !special {
+                    let f = f64::from_le_bytes(data[6..14].try_into().ok()?);
+                    put(&mut cells, row, col, number(f));
+                }
+            }
+            _ => {}
+        }
+        at += 4 + len;
+    }
+    if cells.is_empty() {
+        return None;
+    }
+    let max_row = *cells.keys().next_back()? as usize;
+    let max_col = cells.values().flat_map(|r| r.keys()).copied().max()? as usize;
+    let width = (max_col + 1).min(64);
+    let height = (max_row + 1).min(1000);
+    let cell = |r: usize, c: usize| -> String {
+        cells.get(&(r as u32)).and_then(|row| row.get(&(c as u32))).cloned().unwrap_or_default()
+    };
+    let first: Vec<String> = (0..width).map(|c| cell(0, c)).collect();
+    let header = height > 1
+        && first.iter().filter(|c| !c.is_empty()).count() >= 2
+        && first.iter().all(|c| c.is_empty() || c.parse::<f64>().is_err());
+    let columns = if header {
+        first.iter().enumerate().map(|(i, c)| if c.is_empty() { format!("col {}", i + 1) } else { c.clone() }).collect()
+    } else {
+        (0..width).map(|i| format!("col {}", i + 1)).collect()
+    };
+    let rows: Vec<Vec<String>> =
+        (usize::from(header)..height).map(|r| (0..width).map(|c| cell(r, c)).collect()).collect();
+    Some((columns, rows, height.saturating_sub(usize::from(header)), header))
+}
+
+fn put(
+    cells: &mut std::collections::BTreeMap<u32, std::collections::BTreeMap<u32, String>>,
+    row: u32,
+    col: u32,
+    value: String,
+) {
+    if row < 1000 && col < 64 {
+        cells.entry(row).or_default().insert(col, value);
+    }
+}
+
+fn number(f: f64) -> String {
+    if f.fract() == 0.0 && f.abs() < 1e15 { format!("{}", f as i64) } else { format!("{f}") }
+}
+
+/// An RK value: a float or a small integer, optionally divided by 100.
+fn rk(v: u32) -> f64 {
+    let mut n = if v & 2 != 0 { f64::from((v as i32) >> 2) } else { f64::from_bits(u64::from(v & 0xFFFF_FFFC) << 32) };
+    if v & 1 != 0 {
+        n /= 100.0;
+    }
+    n
+}
+
+/// A BIFF8 SST's strings (a string crossing a CONTINUE record is cut).
+fn sst_strings(d: &[u8]) -> Vec<String> {
+    let mut out = Vec::new();
+    let unique = u32le(d, 4).unwrap_or(0) as usize;
+    let mut at = 8usize;
+    for _ in 0..unique.min(20_000) {
+        let Some(cch) = u16le(d, at) else { break };
+        let Some(&flags) = d.get(at + 2) else { break };
+        at += 3;
+        let rich = if flags & 0x08 != 0 {
+            let Some(n) = u16le(d, at) else { break };
+            at += 2;
+            n as usize
+        } else {
+            0
+        };
+        let ext = if flags & 0x04 != 0 {
+            let Some(n) = u32le(d, at) else { break };
+            at += 4;
+            n as usize
+        } else {
+            0
+        };
+        let wide = flags & 0x01 != 0;
+        let bytes = cch as usize * if wide { 2 } else { 1 };
+        let Some(raw) = d.get(at..at + bytes) else { break };
+        out.push(if wide { utf16le(raw) } else { cp1252(raw) });
+        at += bytes + rich * 4 + ext;
+    }
+    out
+}
+
+/// A PowerPoint 97 stream's text atoms, in reading order, once each.
+fn ppt_text(b: &[u8]) -> String {
+    use std::collections::HashSet;
+    let mut seen = HashSet::new();
+    let mut lines = Vec::new();
+    let mut at = 0usize;
+    let mut guard = 0usize;
+    while at + 8 <= b.len() && guard < 1_000_000 {
+        guard += 1;
+        let kind = u16le(b, at + 2).unwrap_or(0);
+        let len = u32le(b, at + 4).unwrap_or(0) as usize;
+        let Some(data) = b.get(at + 8..at + 8 + len) else { break };
+        let text = match kind {
+            0x0FA0 => utf16le(data), // TextCharsAtom
+            0x0FA8 => cp1252(data),  // TextBytesAtom
+            0x0FBA => cp1252(data),  // CString
+            _ => String::new(),
+        };
+        for line in text.split(['\r', '\n', '\u{0b}']) {
+            let line = line.trim();
+            if line.len() > 1 && seen.insert(line.to_string()) {
+                lines.push(line.to_string());
+            }
+        }
+        if lines.len() > 2000 {
+            break;
+        }
+        at += 8 + ((len + 3) & !3);
+    }
+    lines.join("\n")
+}
+
+fn utf16le(raw: &[u8]) -> String {
+    let units: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+    String::from_utf16_lossy(&units)
+}
+
+/// Windows-1252 (Latin-1 for the bytes it leaves alone).
+fn cp1252(raw: &[u8]) -> String {
+    raw.iter()
+        .map(|b| match b {
+            0x80 => '€',
+            0x82 => '‚',
+            0x83 => 'ƒ',
+            0x84 => '„',
+            0x85 => '…',
+            0x86 => '†',
+            0x87 => '‡',
+            0x88 => 'ˆ',
+            0x89 => '‰',
+            0x8A => 'Š',
+            0x8B => '‹',
+            0x8C => 'Œ',
+            0x8E => 'Ž',
+            0x91 => '‘',
+            0x92 => '’',
+            0x93 => '“',
+            0x94 => '”',
+            0x95 => '•',
+            0x96 => '–',
+            0x97 => '—',
+            0x98 => '˜',
+            0x99 => '™',
+            0x9A => 'š',
+            0x9B => '›',
+            0x9C => 'œ',
+            0x9E => 'ž',
+            0x9F => 'Ÿ',
+            _ => *b as char,
+        })
+        .collect()
+}
+
+/// A document's control characters as a person reads them: paragraph and
+/// cell ends as line breaks, field markers and pictures not at all.
+fn clean(s: &str) -> String {
+    let mut out = String::with_capacity(s.len());
+    for c in s.chars() {
+        match c {
+            '\r' | '\u{0b}' | '\u{0c}' => out.push('\n'),
+            '\u{07}' => out.push('\t'),
+            '\u{13}' | '\u{14}' | '\u{15}' | '\u{01}' | '\u{02}' | '\u{08}' => {}
+            c if (c as u32) < 0x20 && c != '\n' && c != '\t' => {}
+            c => out.push(c),
+        }
+    }
+    out.replace("\n\n\n", "\n\n")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A compound file holding one stream (at least the mini-stream cutoff,
+    /// so its chain is a plain FAT chain). Enough OLE2 for the reader.
+    fn ole(name: &str, data: &[u8]) -> Vec<u8> {
+        ole_streams(&[(name, data)])
+    }
+
+    /// A compound file holding several streams, each at least the
+    /// mini-stream cutoff.
+    fn ole_streams(streams: &[(&str, &[u8])]) -> Vec<u8> {
+        const S: usize = 512;
+        let padded: Vec<Vec<u8>> = streams
+            .iter()
+            .map(|(_, data)| {
+                let mut data = data.to_vec();
+                data.resize(data.len().max(4096).div_ceil(S) * S, 0);
+                data
+            })
+            .collect();
+        let total: usize = padded.iter().map(|d| d.len() / S).sum();
+        let sectors = 2 + total;
+        let mut out = vec![0u8; (sectors + 1) * S];
+        // Header.
+        out[0..8].copy_from_slice(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1");
+        out[24..26].copy_from_slice(&0x003Eu16.to_le_bytes());
+        out[26..28].copy_from_slice(&3u16.to_le_bytes());
+        out[28..30].copy_from_slice(&0xFFFEu16.to_le_bytes());
+        out[30..32].copy_from_slice(&9u16.to_le_bytes());
+        out[32..34].copy_from_slice(&6u16.to_le_bytes());
+        out[44..48].copy_from_slice(&1u32.to_le_bytes());
+        out[48..52].copy_from_slice(&1u32.to_le_bytes());
+        out[56..60].copy_from_slice(&4096u32.to_le_bytes());
+        out[60..64].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
+        out[64..68].copy_from_slice(&0u32.to_le_bytes());
+        out[68..72].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
+        out[72..76].copy_from_slice(&0u32.to_le_bytes());
+        for i in 0..109 {
+            let v = if i == 0 { 0u32 } else { 0xFFFF_FFFF };
+            out[76 + i * 4..80 + i * 4].copy_from_slice(&v.to_le_bytes());
+        }
+        // FAT: sector 0 is the FAT, sector 1 the directory, 2.. the streams.
+        let fat = S;
+        let mut entry = |i: usize, v: u32| out[fat + i * 4..fat + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
+        entry(0, 0xFFFF_FFFD);
+        entry(1, 0xFFFF_FFFE);
+        let mut start = 2usize;
+        for d in &padded {
+            let n = d.len() / S;
+            for i in 0..n {
+                entry(start + i, if i + 1 == n { 0xFFFF_FFFE } else { (start + i + 1) as u32 });
+            }
+            start += n;
+        }
+        // Directory: the root, then the streams, each the next one's right
+        // sibling.
+        let dir = 2 * S;
+        fn put(out: &mut [u8], at: usize, name: &str, kind: u8, start: u32, size: u64) {
+            let units: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
+            for (i, u) in units.iter().enumerate() {
+                out[at + i * 2..at + i * 2 + 2].copy_from_slice(&u.to_le_bytes());
+            }
+            out[at + 64..at + 66].copy_from_slice(&((units.len() * 2) as u16).to_le_bytes());
+            out[at + 66] = kind;
+            out[at + 67] = 1;
+            for i in 0..3 {
+                out[at + 68 + i * 4..at + 72 + i * 4].copy_from_slice(&0xFFFF_FFFFu32.to_le_bytes());
+            }
+            out[at + 116..at + 120].copy_from_slice(&start.to_le_bytes());
+            out[at + 120..at + 128].copy_from_slice(&size.to_le_bytes());
+        }
+        put(&mut out, dir, "Root Entry", 5, 0xFFFF_FFFE, 0);
+        out[dir + 76..dir + 80].copy_from_slice(&1u32.to_le_bytes()); // root's child
+        let mut at = 2usize;
+        for (i, (name, _)) in streams.iter().enumerate() {
+            let entry_at = dir + (i + 1) * 128;
+            put(&mut out, entry_at, name, 2, at as u32, padded[i].len() as u64);
+            let right = if i + 1 < streams.len() { (i + 2) as u32 } else { 0xFFFF_FFFF };
+            out[entry_at + 72..entry_at + 76].copy_from_slice(&right.to_le_bytes());
+            at += padded[i].len() / S;
+        }
+        // The streams' bytes.
+        let mut at = 3 * S;
+        for d in &padded {
+            out[at..at + d.len()].copy_from_slice(d);
+            at += d.len();
+        }
+        out
+    }
+
+    fn rec(kind: u16, data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&kind.to_le_bytes());
+        out.extend_from_slice(&(data.len() as u16).to_le_bytes());
+        out.extend_from_slice(data);
+        out
+    }
+
+    #[test]
+    fn a_word_97_file_reads_its_text_fallback() {
+        let mut w = vec![0u8; 4096];
+        w[0..2].copy_from_slice(&0xA5ECu16.to_le_bytes());
+        w[2..4].copy_from_slice(&101u16.to_le_bytes()); // Word 6: no piece table
+        w[0x18..0x1C].copy_from_slice(&0x400u32.to_le_bytes());
+        w[0x1C..0x20].copy_from_slice(&(0x400u32 + 9).to_le_bytes());
+        w[0x400..0x409].copy_from_slice(b"Hello OLE");
+        let p = crate::scratch::file("a.doc", &ole("WordDocument", &w));
+        let doc = read(&p, Some("doc")).unwrap();
+        let Body::Text { text, .. } = doc.body else { panic!("{:?}", doc.body) };
+        assert!(text.contains("Hello OLE"), "{text}");
+    }
+
+    #[test]
+    fn a_password_protected_office_file_says_so() {
+        let p = crate::scratch::file(
+            "secret.docx",
+            &ole_streams(&[("EncryptionInfo", b"cipher header"), ("EncryptedPackage", b"ciphertext")]),
+        );
+        let doc = read(&p, Some("docx")).unwrap();
+        assert_eq!(doc.summary, "Encrypted Office document");
+        assert!(doc.meta.iter().any(|m| m.k == "streams" && m.v.contains("EncryptedPackage")));
+        let Body::Unsupported { why, .. } = doc.body else { panic!("{:?}", doc.body) };
+        assert_eq!(why, "password-protected Office document");
+        assert!(doc.notes.iter().any(|n| n.contains("encrypted")));
+    }
+
+    #[test]
+    fn a_password_protected_word_file_says_so() {
+        let mut w = vec![0u8; 4096];
+        w[0..2].copy_from_slice(&0xA5ECu16.to_le_bytes());
+        w[2..4].copy_from_slice(&193u16.to_le_bytes());
+        w[10..12].copy_from_slice(&0x0100u16.to_le_bytes()); // fEncrypted
+        w[0x400..0x409].copy_from_slice(b"not plain");
+        let p = crate::scratch::file("secret.doc", &ole("WordDocument", &w));
+        let doc = read(&p, Some("doc")).unwrap();
+        assert_eq!(doc.summary, "Encrypted Word document");
+        let Body::Unsupported { why, .. } = doc.body else { panic!("{:?}", doc.body) };
+        assert_eq!(why, "password-protected Word document");
+    }
+
+    #[test]
+    fn a_password_protected_excel_file_says_so() {
+        let bof = [0x00, 0x06, 0x05, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut w = Vec::new();
+        w.extend(rec(0x0809, &bof));
+        w.extend(rec(0x002F, &[0x01, 0x00, 0, 0]));
+        let p = crate::scratch::file("secret.xls", &ole("Workbook", &w));
+        let doc = read(&p, Some("xls")).unwrap();
+        assert_eq!(doc.summary, "Encrypted Excel workbook");
+        let Body::Unsupported { why, .. } = doc.body else { panic!("{:?}", doc.body) };
+        assert_eq!(why, "password-protected Excel workbook");
+    }
+
+    #[test]
+    fn an_excel_97_file_reads_its_sheet() {
+        let mut sst = Vec::new();
+        sst.extend_from_slice(&1u32.to_le_bytes());
+        sst.extend_from_slice(&1u32.to_le_bytes());
+        sst.extend_from_slice(&2u16.to_le_bytes());
+        sst.push(0);
+        sst.extend_from_slice(b"Hi");
+        let bof = [0x00, 0x06, 0x05, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let sheet = [0x00, 0x06, 0x10, 0x00, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let label = [0, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+        let mut w = Vec::new();
+        w.extend(rec(0x0809, &bof));
+        w.extend(rec(0x00FC, &sst));
+        w.extend(rec(0x0809, &sheet));
+        w.extend(rec(0x00FD, &label));
+        w.extend(rec(0x000A, &[]));
+        let p = crate::scratch::file("a.xls", &ole("Workbook", &w));
+        let doc = read(&p, Some("xls")).unwrap();
+        let Body::Table { columns, rows, .. } = doc.body else { panic!("{:?}", doc.body) };
+        assert_eq!(columns, ["col 1"]);
+        assert_eq!(rows, vec![vec!["Hi".to_string()]]);
+    }
 }

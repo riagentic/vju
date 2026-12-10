@@ -75,6 +75,11 @@ pub fn tool(bin: &str) -> Result<PathBuf, String> {
 /// The two processes are the whole cost of a file: the detector is small,
 /// and only the one family's util is started (`aio::process` keeps each in
 /// its own group and kills it on a stop or a deadline).
+///
+/// Nothing dead-ends: a detector or util that fails (or is missing) hands
+/// the file to the same readers in this process; a refusal there shows the
+/// file's own bytes, text or hexdump, with the reason beside them. Only a
+/// file that cannot be read at all is an error.
 #[cfg(not(target_os = "android"))]
 pub async fn read(path: String) -> Result<Read, String> {
     // On the blocking pool, so the read does not hold the runtime's thread.
@@ -86,39 +91,49 @@ pub async fn read(path: String) -> Result<Read, String> {
     if meta.is_dir() {
         return Err(format!("{path} is a folder: open a file"));
     }
-    let detect = tool("view-detect")?;
-    let out = aio::process::Command::new(&detect)
-        .arg(&path)
-        .run(Some(Duration::from_secs(20)))
-        .await
-        .map_err(|e| format!("cannot run view-detect: {e}"))?;
+    let Ok(detect) = tool("view-detect") else {
+        return fallback(path, "the detector util is not installed".into(), None).await;
+    };
+    let out = match aio::process::Command::new(&detect).arg(&path).run(Some(Duration::from_secs(20))).await {
+        Ok(out) => out,
+        Err(e) => return fallback(path, format!("cannot run view-detect: {e}"), None).await,
+    };
     if out.timed_out {
-        return Err("the detector took too long (20 s)".into());
+        return fallback(path, "the detector took too long (20 s)".into(), None).await;
     }
     let said = out.stdout.trim();
     if !out.status.success() || said.is_empty() {
         let why = failure(said, &out.stderr);
-        return Err(format!("cannot tell what {path} is: {why}"));
+        return fallback(path, format!("cannot tell what it is: {why}"), None).await;
     }
-    let detected: Detected = aio::serde_json::from_str(said)
-        .map_err(|e| format!("the detector answered something odd: {e}: {said:.300}"))?;
-    let util = tool(&detected.bin)?;
-    let out = aio::process::Command::new(&util)
+    let detected: Detected = match aio::serde_json::from_str(said) {
+        Ok(d) => d,
+        Err(e) => return fallback(path, format!("the detector answered something odd: {e}"), None).await,
+    };
+    let Ok(util) = tool(&detected.bin) else {
+        return fallback(path, format!("the {} util is not installed", detected.bin), Some(detected)).await;
+    };
+    let out = match aio::process::Command::new(&util)
         .arg(&path)
         .arg(&detected.format)
         .run(Some(Duration::from_secs(60)))
         .await
-        .map_err(|e| format!("cannot run {}: {e}", detected.bin))?;
+    {
+        Ok(out) => out,
+        Err(e) => return fallback(path, format!("cannot run {}: {e}", detected.bin), Some(detected)).await,
+    };
     if out.timed_out {
-        return Err(format!("{} took too long (60 s)", detected.bin));
+        return fallback(path, format!("{} took too long (60 s)", detected.bin), Some(detected)).await;
     }
     let said = out.stdout.trim();
     if !out.status.success() || said.is_empty() {
         let why = failure(said, &out.stderr);
-        return Err(format!("{} could not read it: {why}", detected.bin));
+        return fallback(path, format!("{} could not read it: {why}", detected.bin), Some(detected)).await;
     }
-    let mut doc: Doc =
-        aio::serde_json::from_str(said).map_err(|e| format!("the reader answered something odd: {e}"))?;
+    let mut doc: Doc = match aio::serde_json::from_str(said) {
+        Ok(doc) => doc,
+        Err(e) => return fallback(path, format!("the reader answered something odd: {e}"), Some(detected)).await,
+    };
     // The util's own notes stand; the detector's verdict on the name is added
     // first, so a PNG named .txt says so where a person looks.
     if let Some(m) = &detected.mismatch {
@@ -126,7 +141,75 @@ pub async fn read(path: String) -> Result<Read, String> {
     }
     doc.meta.insert(0, view_doc::Meta::new("detected", format!("{} ({})", detected.label, detected.why)));
     doc.meta.insert(1, view_doc::Meta::new("confidence", detected.sure.clone()));
+    let _ = with_preview(&mut doc, &path).await;
     Ok(Read { doc })
+}
+
+/// A file whose reader refused it: the same readers in this process when
+/// the utils are missing (a fresh `ax dev` builds the window alone) or one
+/// failed; failing that, what the name says it is, why, and its own bytes.
+#[cfg(not(target_os = "android"))]
+async fn fallback(path: String, why: String, detected: Option<Detected>) -> Result<Read, String> {
+    // The readers' own code, in this process: no util means no reason not
+    // to read, and a util that crashed may still be proven wrong here.
+    let p = path.clone();
+    if let Ok(Ok(mut doc)) = aio::effect::blocking("view: read", move |_| view_readers::inline::read_path(&p)).await {
+        doc.notes.insert(0, format!("read in this process ({why})"));
+        let _ = with_preview(&mut doc, &path).await;
+        return Ok(Read { doc });
+    }
+    let Some(body) = own_bytes(&path).await else {
+        return Err(format!("cannot open {path}: {why}"));
+    };
+    let fmt = detected
+        .as_ref()
+        .and_then(|d| view_doc::registry::by_id(&d.format))
+        .or_else(|| Path::new(&path).extension().and_then(|e| view_doc::registry::by_ext(&e.to_string_lossy())));
+    let mut doc = match fmt {
+        Some(f) => f.doc(Path::new(&path)),
+        None => Doc::new(Path::new(&path), "bin", "bin", "application/octet-stream"),
+    };
+    doc.summary = format!("{} · not shown", fmt.map(|f| f.label()).unwrap_or("File"));
+    doc.meta.push(view_doc::Meta::new("size", view_doc::human_size(doc.size)));
+    if let Some(d) = detected {
+        doc.meta.push(view_doc::Meta::new("detected", format!("{} ({})", d.label, d.why)));
+        doc.meta.push(view_doc::Meta::new("confidence", d.sure));
+    }
+    doc.notes.push(format!("its reader could not show it: {why}"));
+    doc.body = view_doc::Body::Unsupported { why, preview: Some(Box::new(body)) };
+    Ok(Read { doc })
+}
+
+/// Fill a refusal's preview with the file's own bytes (text or hexdump):
+/// every file shows something, even when its reader has no picture of it.
+async fn with_preview(doc: &mut Doc, path: &str) -> Option<()> {
+    let needs = matches!(&doc.body, view_doc::Body::Unsupported { preview: None, .. });
+    if !needs {
+        return Some(());
+    }
+    let body = own_bytes(path).await?;
+    if let view_doc::Body::Unsupported { preview, .. } = &mut doc.body {
+        *preview = Some(Box::new(body));
+    }
+    Some(())
+}
+
+/// The file's first [`view_doc::schema::TEXT_CAP`] bytes as the source
+/// view shows them: text, else a hexdump. `None` when it cannot be read.
+#[cfg(not(target_os = "android"))]
+async fn own_bytes(path: &str) -> Option<view_doc::Body> {
+    let p = path.to_string();
+    aio::effect::blocking("view: source", move |_| {
+        use std::io::Read as _;
+        let f = std::fs::File::open(&p).ok()?;
+        let total = f.metadata().ok().map(|m| m.len()).unwrap_or(0);
+        let mut head = Vec::new();
+        f.take(view_doc::schema::TEXT_CAP as u64).read_to_end(&mut head).ok()?;
+        Some(view_doc::source::source(&head, total))
+    })
+    .await
+    .ok()
+    .flatten()
 }
 
 /// [`read`] on Android: an APK holds the library, never the utils, so the
@@ -193,6 +276,23 @@ mod tests {
         std::fs::write(dir.join(if cfg!(windows) { "view-detect.exe" } else { "view-detect" }), "").unwrap();
         assert_eq!(beside(&dir.join("view")), Some(dir.clone()));
         assert_eq!(beside(&dir.join("build/view/0123/out/view-0123")), Some(dir.clone()));
+        _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// When no util answers (a fresh `ax dev`, a missing one), the same
+    /// readers read the file in this process: it still opens.
+    #[test]
+    fn a_failed_util_still_opens_in_process() {
+        let dir = std::env::temp_dir().join(format!("view-fallback-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("shape.dxf");
+        std::fs::write(&p, "0\nSECTION\n2\nENTITIES\n0\nLINE\n10\n0\n20\n0\n11\n10\n21\n10\n0\nENDSEC\n0\nEOF\n")
+            .unwrap();
+        let read = aio::rt().block_on(fallback(p.to_string_lossy().into_owned(), "no util".into(), None));
+        let read = read.expect("the file opens in-process");
+        assert!(matches!(read.doc.body, view_doc::Body::Image { .. }), "{:?}", read.doc.body);
+        assert!(read.doc.notes.iter().any(|n| n.contains("read in this process")), "{:?}", read.doc.notes);
         _ = std::fs::remove_dir_all(&dir);
     }
 }

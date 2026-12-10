@@ -7,7 +7,8 @@ use crate::util;
 use crate::zip;
 use std::path::Path;
 
-/// Read a PDF's text, page by page.
+/// Read a PDF's text, page by page; when Poppler is installed, its pages
+/// are drawn too (the window shows the page, the text under it).
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
     let id = crate::format_of(path, format);
@@ -24,10 +25,46 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         .meta("size", util::size(bytes.len() as u64))
         .meta("version", format!("PDF {version}"))
         .meta("pages", pages.to_string());
+    // Poppler (when present) draws the pages and reads their text; the
+    // window shows real pages, not an approximation. Tests read their
+    // text without depending on a machine's tools. An encrypted file is
+    // tried too: many PDFs carry only an owner password, so they open
+    // with no password and draw fine.
+    #[cfg(not(test))]
+    let rendered = rendered(path, pages);
+    #[cfg(test)]
+    let rendered: Option<Vec<(Option<String>, String)>> = None;
+    if let Some(rendered) = rendered {
+        let total = rendered.len();
+        let pages_out: Vec<Page> = rendered
+            .into_iter()
+            .enumerate()
+            .map(|(i, (image, text))| Page { index: i + 1, text, image: image.unwrap_or_default() })
+            .collect();
+        let drawn = pages_out.iter().filter(|p| !p.image.is_empty()).count();
+        let pages = pages.max(pages_out.len());
+        let plural = if pages == 1 { "page" } else { "pages" };
+        let mut doc = doc
+            .meta("rendered", format!("{drawn} pages by Poppler"))
+            .meta("encrypted", if encrypted { "yes, with an owner password" } else { "no" })
+            .summary(format!("{} · {pages} {plural} · {drawn} drawn", fmt.label()));
+        if encrypted {
+            doc = doc.note(
+                "the document is encrypted with an owner password: it opens without one, and its pages are drawn",
+            );
+        }
+        if pages > total {
+            doc = doc.note(format!("only the first {total} pages are shown"));
+        } else if total > drawn {
+            doc = doc.note(format!("only the first {drawn} pages are drawn; the rest are text"));
+        }
+        return Ok(doc.body(Body::Pages { pages: pages_out }));
+    }
     if encrypted {
         return Ok(doc
-            .note("the document is encrypted: its text cannot be read without the password")
-            .body(Body::Unsupported { why: "encrypted PDF".into() }));
+            .meta("encrypted", "yes")
+            .note("the document is encrypted and no renderer opened it without a password; its text cannot be read")
+            .body(Body::unsupported("encrypted PDF")));
     }
     let text = content_text(&bytes);
     let mut pages_out = Vec::new();
@@ -37,23 +74,108 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         for (i, part) in text.split('\u{c}').enumerate() {
             let t = part.trim();
             if !t.is_empty() {
-                pages_out.push(Page { index: i + 1, text: t.to_string() });
+                pages_out.push(Page { index: i + 1, text: t.to_string(), image: String::new() });
             }
         }
     }
     let words: usize = pages_out.iter().map(|p| p.text.split_whitespace().count()).sum();
     if pages_out.is_empty() {
+        let plural = if pages == 1 { "page" } else { "pages" };
         return Ok(doc
             .note(
                 "no text layer was found: the pages are images, or their fonts use a filter this reader does not open",
             )
-            .summary(format!("{} · {pages} pages · no text layer", fmt.label()))
+            .summary(format!("{} · {pages} {plural} · no text layer", fmt.label()))
             .body(Body::Pages { pages: Vec::new() }));
     }
+    let plural = if pages == 1 { "page" } else { "pages" };
     Ok(doc
         .meta("words", words.to_string())
-        .summary(format!("{} · {pages} pages · {words} words", fmt.label()))
+        .summary(format!("{} · {pages} {plural} · {words} words", fmt.label()))
         .body(Body::Pages { pages: pages_out }))
+}
+
+#[cfg(not(test))]
+/// The most pages one PDF draws (the rest are still counted).
+const RENDER_CAP: usize = 8;
+
+/// The first pages as PNG files and their text, by Poppler's tools when it
+/// is installed (`pdftoppm`, `pdftotext`). Pages are cached by the file's
+/// path, size and time, so opening it again draws nothing.
+#[cfg(not(test))]
+fn rendered(path: &Path, pages: usize) -> Option<Vec<(Option<String>, String)>> {
+    use std::hash::{Hash, Hasher};
+    let count = pages.clamp(1, RENDER_CAP);
+    let md = std::fs::metadata(path).ok()?;
+    let mut h = std::collections::hash_map::DefaultHasher::new();
+    (std::path::absolute(path).ok()?, md.len(), md.modified().ok()).hash(&mut h);
+    let dir = std::env::temp_dir().join("view-pdf").join(format!("{:016x}", h.finish()));
+    let mut images: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
+        .map(|d| {
+            d.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "png")).collect()
+        })
+        .unwrap_or_default();
+    images.sort_by_key(|p| page_number(p).unwrap_or(0));
+    if images.is_empty() {
+        std::fs::create_dir_all(&dir).ok()?;
+        let prefix = dir.join("page");
+        let out = std::process::Command::new("pdftoppm")
+            .args(["-png", "-r", "80", "-f", "1", "-l", &count.to_string()])
+            .arg(path)
+            .arg(&prefix)
+            .output()
+            .ok()?;
+        if !out.status.success() {
+            return None;
+        }
+        images = std::fs::read_dir(&dir)
+            .ok()?
+            .filter_map(|e| e.ok())
+            .map(|e| e.path())
+            .filter(|p| p.extension().is_some_and(|e| e == "png"))
+            .collect();
+        images.sort_by_key(|p| page_number(p).unwrap_or(0));
+        if images.is_empty() {
+            return None;
+        }
+    }
+    images.truncate(count);
+    let texts = pdftotext(path).unwrap_or_default();
+    let total = images.len().max(texts.len());
+    if total == 0 {
+        return None;
+    }
+    Some(
+        (0..total)
+            .map(|i| {
+                let image = images.get(i).map(|p| util::file_url(&p.to_string_lossy()));
+                (image, texts.get(i).cloned().unwrap_or_default())
+            })
+            .collect(),
+    )
+}
+
+/// The page number in `page-12.png` (or `page-012.png`).
+#[cfg(not(test))]
+fn page_number(p: &std::path::Path) -> Option<usize> {
+    p.file_stem()?.to_string_lossy().rsplit('-').next()?.parse().ok()
+}
+
+/// A PDF's text, one string a page (Poppler's layout mode).
+#[cfg(not(test))]
+fn pdftotext(path: &Path) -> Option<Vec<String>> {
+    let out =
+        std::process::Command::new("pdftotext").args(["-layout", "-enc", "UTF-8"]).arg(path).arg("-").output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let text = String::from_utf8_lossy(&out.stdout);
+    let mut pages: Vec<String> = text.split('\u{c}').map(|p| p.trim().to_string()).collect();
+    // A form feed after the last page is no page.
+    while pages.last().is_some_and(String::is_empty) {
+        pages.pop();
+    }
+    Some(pages)
 }
 
 fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
@@ -76,10 +198,10 @@ fn page_count(b: &[u8]) -> usize {
         while b.get(q).is_some_and(|c| c.is_ascii_digit()) {
             q += 1;
         }
-        if q > start {
-            if let Ok(n) = std::str::from_utf8(&b[start..q]).unwrap_or("0").parse::<usize>() {
-                best = best.max(n);
-            }
+        if q > start
+            && let Ok(n) = std::str::from_utf8(&b[start..q]).unwrap_or("0").parse::<usize>()
+        {
+            best = best.max(n);
         }
         at = p;
         if at >= b.len() {
@@ -149,13 +271,12 @@ fn stream_text(data: &[u8]) -> String {
             b'(' => {
                 let mut depth = 1;
                 let mut j = i + 1;
-                let mut s = String::new();
                 while j < data.len() && depth > 0 {
                     match data[j] {
                         b'\\' => {
                             if j + 1 < data.len() {
                                 let c = data[j + 1];
-                                s.push(match c {
+                                out.push(match c {
                                     b'n' => '\n',
                                     b'r' => '\r',
                                     b't' => '\t',
@@ -168,25 +289,21 @@ fn stream_text(data: &[u8]) -> String {
                         }
                         b'(' => depth += 1,
                         b')' => depth -= 1,
-                        c => s.push(c as char),
+                        c => out.push(c as char),
                     }
                     j += 1;
                 }
-                out.push_str(&s);
-                i = j;
+                i = j.max(i + 1);
             }
-            b'T' if data.get(i + 1) == Some(&b'd') || data.get(i + 1) == Some(&b'D') => out.push(' '),
-            b'\n' | b'\r' => out.push(' '),
+            b'T' if data.get(i + 1) == Some(&b'd') || data.get(i + 1) == Some(&b'D') => {
+                out.push(' ');
+                i += 1;
+            }
+            b'\n' | b'\r' => {
+                out.push(' ');
+                i += 1;
+            }
             _ => i += 1,
-        }
-        if data.get(i) == Some(&b'T') {
-            i += 1;
-        } else {
-            i += 0;
-            if matches!(data[i], b'(') {
-                continue;
-            }
-            i += 1;
         }
     }
     collapse(&out)
@@ -221,5 +338,27 @@ mod tests {
         assert_eq!(doc.meta.iter().find(|m| m.k == "pages").unwrap().v, "1");
         let Body::Pages { pages } = doc.body else { panic!("no pages") };
         assert_eq!(pages[0].text, "Hello, PDF!");
+    }
+
+    #[test]
+    fn truncated_or_odd_content_streams_do_not_panic() {
+        assert_eq!(stream_text(b"(abc)"), "abc");
+        assert_eq!(stream_text(b"(abc"), "abc");
+        assert_eq!(stream_text(b"(a(b)c) Td (d)"), "abc d");
+        assert_eq!(stream_text(b""), "");
+        assert_eq!(stream_text(b")("), "");
+        assert_eq!(stream_text(b"(a\\"), "a");
+        assert_eq!(stream_text(b"(a\\)b)"), "a)b");
+    }
+
+    #[test]
+    fn an_encrypted_pdf_opens_with_its_reason() {
+        let pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /Pages /Count 2 >>\nendobj\n2 0 obj\n<< /Encrypt 3 0 R >>\nendobj\n";
+        let p = crate::scratch::file("locked.pdf", pdf);
+        let doc = read(&p, Some("pdf")).unwrap();
+        assert_eq!(doc.meta.iter().find(|m| m.k == "encrypted").unwrap().v, "yes");
+        let Body::Unsupported { why, .. } = doc.body else { panic!("not unsupported") };
+        assert_eq!(why, "encrypted PDF");
+        assert!(doc.notes.iter().any(|n| n.contains("encrypted")));
     }
 }

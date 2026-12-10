@@ -7,6 +7,10 @@
 # and every view-read-*, and the install scripts ax made.
 set -eu
 out=${1:-dist}
+# Absolute, so the repack below (which runs inside a temp folder) still
+# writes into the release folder the caller asked for.
+mkdir -p "$out"
+out=$(cd "$out" && pwd)
 profile=release
 target=${CARGO_TARGET_DIR:-$(cargo metadata --format-version 1 --no-deps | sed -n 's/.*"target_directory":"\([^"]*\)".*/\1/p')}
 

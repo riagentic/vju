@@ -9,6 +9,8 @@ use aio::ui::prelude::*;
 
 pub use view_doc;
 
+#[cfg(not(target_arch = "wasm32"))]
+mod folder;
 pub mod links;
 #[cfg(not(target_arch = "wasm32"))]
 mod reader;
@@ -70,6 +72,24 @@ impl Viewer {
         #[cfg(not(target_arch = "wasm32"))]
         let _ = &bytes;
         self.open(name);
+    }
+
+    /// Open the file `delta` places away in this file's folder (`1`: the
+    /// next, `-1`: the previous), its name order wrapping at the ends. The
+    /// mode stays: browsing a folder's sources stays on sources.
+    pub fn step(&mut self, delta: i32) {
+        if self.current.is_empty() || delta == 0 {
+            return;
+        }
+        #[cfg(not(target_arch = "wasm32"))]
+        {
+            if let Some(next) = folder::step(&self.current, delta) {
+                self.current = next;
+                self.seq = self.seq.wrapping_add(1);
+            }
+        }
+        #[cfg(target_arch = "wasm32")]
+        let _ = delta;
     }
 
     /// Show the file's content, source or metadata.
@@ -154,6 +174,40 @@ mod tests {
         h.open("   ".into()).unwrap();
         assert!(h.state().current.is_empty());
         assert_eq!(h.state().seq, 0);
+    }
+
+    /// The next file in the folder, and the previous one: the mode stays.
+    #[test]
+    fn stepping_walks_the_folder_and_wraps() {
+        let dir = std::env::temp_dir().join(format!("view-step-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.md"), dir.join("b.md"));
+        std::fs::write(&a, "a").unwrap();
+        std::fs::write(&b, "b").unwrap();
+        let h = aio::Handle::<Viewer>::memory();
+        h.open(a.to_string_lossy().into_owned()).unwrap();
+        h.show(Mode::Meta).unwrap();
+        h.step(1).unwrap();
+        let s = h.state();
+        assert_eq!(s.current, b.to_string_lossy());
+        assert_eq!((s.seq, s.mode), (2, Mode::Meta), "stepping keeps the mode");
+        h.step(1).unwrap();
+        assert_eq!(h.state().current, a.to_string_lossy(), "the last wraps to the first");
+        h.step(-1).unwrap();
+        assert_eq!(h.state().current, b.to_string_lossy());
+        h.close().unwrap();
+        h.step(1).unwrap();
+        assert!(h.state().current.is_empty(), "nothing open, nothing to step to");
+        _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn stepping_nowhere_changes_nothing() {
+        let h = aio::Handle::<Viewer>::memory();
+        h.open("/a.md".into()).unwrap();
+        h.step(0).unwrap();
+        assert_eq!((h.state().seq, h.state().current.as_str()), (1, "/a.md"));
     }
 
     /// No file open: one line says how to open one and the keys.

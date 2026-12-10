@@ -21,6 +21,13 @@ aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "
 # `aio` brings serde and serde_json (no dependency of their own to add).
 view-doc = { path = "doc" }
 
+# The readers' detection and family cores (the same code their utils run).
+# The window starts one small util per file when they are beside it; when
+# they are not (a fresh `ax dev` builds the app alone) or a util fails, the
+# same readers run in this process, so a file never dead-ends. A browser tab
+# and Android have no utils at all and always read this way.
+view-readers = { path = "readers" }
+
 # The system's open dialog, and the launches "Open with" hands over. Native
 # only: a browser tab has neither.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
@@ -34,13 +41,6 @@ aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.3", features = ["web"] }
 wasm-bindgen = "0.2"
-
-# The readers' detection and family cores (the same code their utils run),
-# in-process where no util can start: a browser tab (it holds bytes, never
-# a path) and Android (an APK holds the library, not utils). A desktop
-# window starts the utils instead.
-[target.'cfg(any(target_arch = "wasm32", target_os = "android"))'.dependencies]
-view-readers = { path = "readers" }
 
 [profile.release]
 lto = true

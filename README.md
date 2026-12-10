@@ -2,8 +2,8 @@
 
 One window that opens any file, and shows nothing but the file. A picture
 opens as a picture, a table as a table, a document as a document, an
-archive as its members — and a format whose extension lies is read for
-what it really is.
+archive as its members, a drawing as a drawing — and a format whose
+extension lies is read for what it really is.
 
 ```
 view notes.md             # open a file from a terminal
@@ -15,6 +15,9 @@ view                      # then Ctrl+O, or drop a file on the window
 | `c` | the content (what it opens with) |
 | `s` | the source: its text, or a hexdump of a binary's first 64 KB |
 | `m` | the metadata: format, detection, what its reader found, path, times, permissions |
+| `←` `→` | the previous / next file in this file's folder (names in natural order, wrapping) |
+| `Enter` | the next file, in the content (in source or metadata it stays) |
+| `f` | fullscreen, or back |
 | `Esc` | hides the window to the tray; the app keeps running |
 | `Ctrl+O` | the open dialog (the tray's Open… too) |
 
@@ -26,9 +29,14 @@ Closing the window hides it to the tray (a desktop without a tray
 minimizes it): the app stays up, so the next `view <file>` hands its path
 to it and the file shows at once.
 
+Every known format opens: when its reader has no picture of it (a DWG
+without its vendor's libraries, an exFAT image, a font with no `head`
+table), the window says why and shows the file's own bytes as text or a
+hexdump under it. Nothing dead-ends.
+
 ## How it is put together
 
-The window does no parsing at all. For each file it starts two small
+The window does no parsing of its own. For each file it starts two small
 processes and draws their answers:
 
 ```
@@ -38,11 +46,17 @@ view (aio-rs + Electron)
             └─ JSON: { meta, body: { kind, … } }
 ```
 
+When those utils are not beside the app (a fresh `ax dev` builds the
+window alone) or one fails, the same readers run inside the window, so
+the file still opens — the window then reads it in-process (the metadata
+says so). A browser tab and Android always read in-process: neither has
+utils.
+
 | crate | what it is |
 |---|---|
 | `src/`, `app/` | the window: the file in one of three modes, one view per content kind; the tray |
-| `doc/` | `view-doc`: the one document shape (`Doc`, `Body`, …), the format registry (201 formats) and the source view's text helpers. No I/O, no heavy dependency |
-| `readers/` | `view-readers`: the detector and 18 utils, one binary each |
+| `doc/` | `view-doc`: the one document shape (`Doc`, `Body`, …), the format registry (239 formats) and the source view's text helpers. No I/O, no heavy dependency |
+| `readers/` | `view-readers`: the detector and 19 utils, one binary each |
 
 **Why one process per file.** A reader that linked every decoder would be
 large and slow to start, and 10 000 formats would make it enormous. Here
@@ -61,6 +75,17 @@ itself, and only when asked: the file's first 2 MB, shown as text or as
 a hexdump (`view-doc`'s `source`). Every util's metadata ends with what
 the file system says (path, times, permissions, owner), added once in
 `run()`.
+
+**Drawings and documents.** DXF is drawn from its own 2D entities (blocks
+and inserts expanded); STL, OBJ and PLY meshes are drawn as a wireframe.
+DWG, 3DS, FBX and the other vendor binaries are named by their headers.
+Office 97's compound files (`.doc`, `.xls`, `.ppt`) are read by their own
+streams and piece tables; OOXML and OpenDocument by their XML parts; RTF
+keeps its text. PDF pages and PostScript/EPS pages are drawn through
+Poppler and Ghostscript when those are installed, and read as text when
+they are not. ZIP, TAR, gzip, xz, bzip2, zstd, cpio, ar, deb and ISO 9660
+list their members; 7z, RAR and CAB list theirs through the 7-Zip tool
+when it is installed.
 
 **The browser does the easy half.** HTML opens in a sandboxed frame;
 pictures, audio and video are served over the window's own
@@ -85,14 +110,16 @@ new process.
 
 ## The utils' binaries
 
-`ax dev` and `ax test` build them beside the app (they are bins of the
-launcher package, which is what makes `ax` build them). The window finds
-them next to its own executable, or in `$VIEW_READERS`.
+A release puts them beside the app; `$VIEW_READERS` points the window at
+another folder of them. `ax dev` builds the window alone, so a fresh clone
+reads every file in-process (the same readers' code, the same views) until
+a release build — or `cargo build -p view-app --bins` — puts the utils in
+the folder the window looks in.
 
-Two builds start no util: a browser tab (it holds a file's bytes, never a
-path) and Android (an APK holds the library, no utils). Both read in the
-page/app through the readers' own code (`readers/src/inline.rs`), so the
-same document and the same views come out.
+A browser tab (it holds a file's bytes, never a path) and Android (an APK
+holds the library, no utils) always read in the page/app through the
+readers' own code (`readers/src/inline.rs`), so the same document and the
+same views come out.
 
 `ax build` packs the window alone (its `stage`/`mac_app` copy one binary),
 so the release artifact is one `sh pack.sh` away: it runs `ax build`, then
@@ -101,7 +128,7 @@ Linux sizes of what that makes:
 
 | | release |
 |---|---|
-| the window | 6.7 MB |
+| the window (readers linked for the in-process fallback) | 9.7 MB |
 | all 19 utils together | 10.3 MB |
 | `view-read-text` (code, config, logs) | 473 KB |
 
@@ -115,11 +142,11 @@ looked in when one is missing.
 
 ```sh
 ax dev view       # the window; a Rust edit hot-patches, CSS shows at once
-ax test view      # 65 tests: schema, registry, every util, the window
+ax test view      # 94 tests: schema, registry, every util, the window
 ax lint view      # hooks, a11y, contrast, clippy
 ```
 
-A fresh clone builds as it is: Cargo.toml takes aio-rs from git (v0.6.1),
+A fresh clone builds as it is: Cargo.toml takes aio-rs from git (v0.6.3),
 Cargo.lock pins its commit. Needs `ax`
 (`cargo install --locked --git https://github.com/riagentic/aio-rs aio-rs-cli`),
 then `ax setup` once per machine.

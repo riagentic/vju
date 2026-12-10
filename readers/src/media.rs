@@ -7,7 +7,8 @@ use crate::util;
 use std::path::Path;
 
 /// Formats the window's engine plays directly.
-const PLAYABLE: &[&str] = &["mp3", "wav", "ogg", "opus", "flac", "m4a", "aac", "mp4", "webm", "mov", "mpeg"];
+const PLAYABLE: &[&str] =
+    &["mp3", "wav", "ogg", "opus", "flac", "m4a", "aac", "mp4", "webm", "matroska", "mov", "mpeg"];
 
 /// The audio formats (the rest of the family are video).
 #[cfg_attr(target_os = "android", allow(dead_code))]
@@ -38,12 +39,10 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         // player there has nothing to load, so the details stand alone.
         #[cfg(target_os = "android")]
         return Ok(doc.summary(format!("{} · a player needs the desktop window", fmt.label())).body(
-            Body::Unsupported {
-                why: format!(
-                    "{}: the phone's page plays no audio or video; the file's own details are above",
-                    fmt.label()
-                ),
-            },
+            Body::unsupported(format!(
+                "{}: the phone's page plays no audio or video; the file's own details are above",
+                fmt.label()
+            )),
         ));
         #[cfg(not(target_os = "android"))]
         {
@@ -58,12 +57,10 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         }
     }
     // Not playable here: the metadata above is what the person gets.
-    Ok(doc.summary(format!("{} · the window has no player for it", fmt.label())).body(Body::Unsupported {
-        why: format!(
-            "{}: Chromium's player does not decode this container; the file's own details are above",
-            fmt.label()
-        ),
-    }))
+    Ok(doc.summary(format!("{} · the window has no player for it", fmt.label())).body(Body::unsupported(format!(
+        "{}: Chromium's player does not decode this container; the file's own details are above",
+        fmt.label()
+    ))))
 }
 
 fn meta_size(path: &Path) -> u64 {
@@ -130,11 +127,11 @@ fn riff_wav(b: &[u8]) -> (u32, u32, u64, String) {
 
 fn riff_avi(b: &[u8]) -> (u32, u32, u64, String) {
     let (mut w, mut h) = (0u32, 0u32);
-    if let Some(at) = find(b, b"avih") {
-        if at + 8 + 40 <= b.len() {
-            w = u32::from_le_bytes([b[at + 8 + 32], b[at + 8 + 33], b[at + 8 + 34], b[at + 8 + 35]]);
-            h = u32::from_le_bytes([b[at + 8 + 36], b[at + 8 + 37], b[at + 8 + 38], b[at + 8 + 39]]);
-        }
+    if let Some(at) = find(b, b"avih")
+        && at + 8 + 40 <= b.len()
+    {
+        w = u32::from_le_bytes([b[at + 8 + 32], b[at + 8 + 33], b[at + 8 + 34], b[at + 8 + 35]]);
+        h = u32::from_le_bytes([b[at + 8 + 36], b[at + 8 + 37], b[at + 8 + 38], b[at + 8 + 39]]);
     }
     (w, h, 0, String::new())
 }

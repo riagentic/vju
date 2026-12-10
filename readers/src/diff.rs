@@ -43,16 +43,16 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
             cur = Some(Hunk { header: line.to_string(), lines: Vec::new() });
             continue;
         }
-        if let Some(h) = cur.as_mut() {
-            if let Some(sign) = line.chars().next() {
-                match sign {
-                    '+' => added += 1,
-                    '-' => removed += 1,
-                    ' ' | '\\' => {}
-                    _ => continue,
-                }
-                h.lines.push(DiffLine { sign: sign.to_string(), text: line[1..].to_string() });
+        if let Some(h) = cur.as_mut()
+            && let Some(sign) = line.chars().next()
+        {
+            match sign {
+                '+' => added += 1,
+                '-' => removed += 1,
+                ' ' | '\\' => {}
+                _ => continue,
             }
+            h.lines.push(DiffLine { sign: sign.to_string(), text: line[1..].to_string() });
         }
     }
     if let Some(h) = cur {

@@ -30,10 +30,10 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         match name.as_str() {
             "BEGIN" => cur = Some(Vec::new()),
             "END" => {
-                if let Some(fields) = cur.take() {
-                    if !fields.is_empty() || value.trim().eq_ignore_ascii_case("VCARD") {
-                        cards.push(card(fields));
-                    }
+                if let Some(fields) = cur.take()
+                    && (!fields.is_empty() || value.trim().eq_ignore_ascii_case("VCARD"))
+                {
+                    cards.push(card(fields));
                 }
             }
             _ => {

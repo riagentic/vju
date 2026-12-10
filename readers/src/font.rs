@@ -46,21 +46,21 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let mut glyphs = 0u32;
     let mut families = Vec::new();
     let mut style = String::new();
-    if let Some(offset) = table_offset(&bytes, num_tables, b"head", base) {
-        if offset + 18 <= bytes.len() {
-            upem = u16::from_be_bytes([bytes[offset + 18], bytes[offset + 19]]);
-        }
+    if let Some(offset) = table_offset(&bytes, num_tables, b"head", base)
+        && offset + 18 <= bytes.len()
+    {
+        upem = u16::from_be_bytes([bytes[offset + 18], bytes[offset + 19]]);
     }
-    if let Some(offset) = table_offset(&bytes, num_tables, b"maxp", base) {
-        if offset + 6 <= bytes.len() {
-            glyphs = u16::from_be_bytes([bytes[offset + 4], bytes[offset + 5]]) as u32;
-        }
+    if let Some(offset) = table_offset(&bytes, num_tables, b"maxp", base)
+        && offset + 6 <= bytes.len()
+    {
+        glyphs = u16::from_be_bytes([bytes[offset + 4], bytes[offset + 5]]) as u32;
     }
-    if let Some(offset) = table_offset(&bytes, num_tables, b"name", base) {
-        if let Some(names) = name_table(&bytes, offset) {
-            families = names.0;
-            style = names.1;
-        }
+    if let Some(offset) = table_offset(&bytes, num_tables, b"name", base)
+        && let Some(names) = name_table(&bytes, offset)
+    {
+        families = names.0;
+        style = names.1;
     }
     let summary =
         if families.is_empty() { fmt.label().to_string() } else { format!("{} · {}", families.join(", "), style) };
@@ -109,7 +109,7 @@ fn name_table(bytes: &[u8], at: usize) -> Option<(Vec<String>, String)> {
         let raw = &bytes[start..start + len];
         let text = if platform == 0 || platform == 3 {
             let mut s = String::new();
-            for c in raw.chunks_exact(2) {
+            for c in raw.as_chunks::<2>().0 {
                 s.push(char::from_u32(u16::from_be_bytes([c[0], c[1]]) as u32).unwrap_or('?'));
             }
             s

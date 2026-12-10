@@ -190,10 +190,20 @@ pub enum Body {
     /// Nothing to show beyond the metadata.
     #[default]
     None,
-    /// Read, but the window has no way to show it.
+    /// Read, but the window has no way to show it: the reason, and
+    /// whatever of the file's own bytes can still be shown.
     Unsupported {
         why: String,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        preview: Option<Box<Body>>,
     },
+}
+
+impl Body {
+    /// A refusal with no preview yet (the window fills in the bytes).
+    pub fn unsupported(why: impl Into<String>) -> Self {
+        Self::Unsupported { why: why.into(), preview: None }
+    }
 }
 
 /// One row of a tree, at `depth` (0 is a root).
@@ -236,6 +246,9 @@ pub struct Peek {
 pub struct Page {
     pub index: usize,
     pub text: String,
+    /// A picture of the page the window serves (a PDF or PostScript page).
+    #[serde(default)]
+    pub image: String,
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]

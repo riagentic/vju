@@ -10,6 +10,7 @@ pub use view_doc::{registry, schema};
 
 pub mod archive;
 pub mod bin;
+pub mod cad;
 pub mod cert;
 pub mod data;
 pub mod detect;
@@ -20,6 +21,7 @@ pub mod img;
 pub mod inline;
 pub mod media;
 pub mod office;
+pub mod ole;
 pub mod pdf;
 pub mod sqlite;
 pub mod sub;

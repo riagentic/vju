@@ -1,0 +1,200 @@
+//! OLE2 compound files (Word 97, Excel 97, PowerPoint 97): their streams,
+//! read directly from the file's sectors. Enough of MS-CFB to get a
+//! document's text, not a general compound-file library.
+
+/// A stream in a compound file: its name, its size and where it starts.
+pub struct Stream {
+    pub name: String,
+    pub size: u64,
+    start: u32,
+}
+
+/// A compound file's directory and its sector tables.
+pub struct Ole<'a> {
+    bytes: &'a [u8],
+    sector: usize,
+    mini_sector: usize,
+    cutoff: u32,
+    fat: Vec<u32>,
+    mini_fat: Vec<u32>,
+    mini: Vec<u8>,
+    streams: Vec<Stream>,
+}
+
+const END: u32 = 0xFFFF_FFFE;
+
+impl<'a> Ole<'a> {
+    /// Read `bytes` as a compound file: its streams' names and data.
+    pub fn open(bytes: &'a [u8]) -> Option<Self> {
+        if bytes.len() < 512 || !bytes.starts_with(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1") {
+            return None;
+        }
+        let u16_at = |at: usize| Some(u16::from_le_bytes([*bytes.get(at)?, *bytes.get(at + 1)?]));
+        let u32_at = |at: usize| {
+            let b = bytes.get(at..at + 4)?;
+            Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+        };
+        let sector = 1usize << u16_at(30)?;
+        let mini_sector = 1usize << u16_at(32)?;
+        if !(512..=4096).contains(&sector) || !(16..=sector).contains(&mini_sector) {
+            return None;
+        }
+        let cutoff = u32_at(56)?;
+        // The DIFAT: 109 entries in the header, then its own sectors.
+        let mut fat_ids: Vec<u32> = (0..109).filter_map(|i| u32_at(76 + i * 4)).filter(|s| *s < END).collect();
+        let mut difat = u32_at(68)?;
+        let difat_count = u32_at(72)?;
+        let mut guard = 0usize;
+        while difat < END && guard < 1000 && (guard as u32) < difat_count.max(1) {
+            guard += 1;
+            let at = sector_at(difat, sector)?;
+            let count = sector / 4 - 1;
+            for i in 0..count {
+                if let Some(s) = u32_at(at + i * 4)
+                    && s < END
+                {
+                    fat_ids.push(s);
+                }
+            }
+            difat = u32_at(at + count * 4)?;
+        }
+        // The FAT: each sector's 4-byte entries, joined.
+        let mut fat = Vec::new();
+        for id in fat_ids {
+            let at = sector_at(id, sector)?;
+            for i in 0..sector / 4 {
+                fat.push(u32_at(at + i * 4)?);
+            }
+        }
+        // The directory: a chain of sectors of 128-byte entries.
+        let first_dir = u32_at(48)?;
+        let dir_bytes = chain(bytes, first_dir, sector, &fat, 64 << 20)?;
+        let mut entries: Vec<Raw> = Vec::new();
+        for chunk in dir_bytes.as_chunks::<128>().0 {
+            let len = u16::from_le_bytes([chunk[64], chunk[65]]) as usize;
+            let kind = chunk[66];
+            if kind == 0 {
+                continue;
+            }
+            let name = if len >= 2 {
+                let raw = &chunk[..(len.min(64)) - 2];
+                let units: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
+                String::from_utf16_lossy(&units)
+            } else {
+                String::new()
+            };
+            let start = u32::from_le_bytes([chunk[116], chunk[117], chunk[118], chunk[119]]);
+            let size = u64::from_le_bytes([
+                chunk[120], chunk[121], chunk[122], chunk[123], chunk[124], chunk[125], chunk[126], chunk[127],
+            ]);
+            entries.push(Raw { name, kind, start, size });
+        }
+        let root = entries.iter().find(|e| e.kind == 5)?;
+        // The root's own chain is the mini stream (it is never mini itself).
+        let mini = chain(bytes, root.start, sector, &fat, root.size as usize)?;
+        // The mini FAT: a chain of sectors, then its 4-byte entries.
+        let mut mini_fat = Vec::new();
+        let mut next = u32_at(60)?;
+        let mut guard = 0usize;
+        while next < END && guard < 100_000 {
+            guard += 1;
+            let at = sector_at(next, sector)?;
+            for i in 0..sector / 4 {
+                mini_fat.push(u32_at(at + i * 4)?);
+            }
+            next = *fat.get(next as usize).unwrap_or(&END);
+        }
+        let streams = entries
+            .into_iter()
+            .filter(|e| e.kind == 2)
+            .map(|e| Stream { name: e.name, size: e.size, start: e.start })
+            .collect();
+        Some(Self { bytes, sector, mini_sector, cutoff, fat, mini_fat, mini, streams })
+    }
+
+    /// Every stream, in directory order.
+    pub fn streams(&self) -> &[Stream] {
+        &self.streams
+    }
+
+    /// The bytes of the stream named `name` (otherwise the first stream
+    /// whose name holds it), if it is one of this file's.
+    pub fn stream(&self, name: &str) -> Option<Vec<u8>> {
+        let entry = self.streams.iter().find(|s| s.name.eq_ignore_ascii_case(name)).or_else(|| {
+            self.streams.iter().find(|s| s.name.to_ascii_lowercase().contains(&name.to_ascii_lowercase()))
+        })?;
+        self.data(entry)
+    }
+
+    fn data(&self, s: &Stream) -> Option<Vec<u8>> {
+        let want = usize::try_from(s.size).ok()?;
+        if s.size < u64::from(self.cutoff) {
+            // A mini stream: mini sectors, inside the root's stream.
+            let mut out = Vec::with_capacity(want);
+            let mut at = s.start;
+            let mut guard = 0usize;
+            while at < END && out.len() < want && guard < 1_000_000 {
+                guard += 1;
+                let start = at as usize * self.mini_sector;
+                let end = (start + self.mini_sector).min(self.mini.len());
+                if start >= self.mini.len() {
+                    break;
+                }
+                out.extend_from_slice(&self.mini[start..end]);
+                at = *self.mini_fat.get(at as usize).unwrap_or(&END);
+            }
+            out.truncate(want);
+            return Some(out);
+        }
+        let mut out = chain(self.bytes, s.start, self.sector, &self.fat, want)?;
+        out.truncate(want);
+        Some(out)
+    }
+}
+
+struct Raw {
+    name: String,
+    kind: u8,
+    start: u32,
+    size: u64,
+}
+
+fn sector_at(sector: u32, size: usize) -> Option<usize> {
+    (sector as usize + 1).checked_mul(size)
+}
+
+/// A stream's bytes, following its FAT chain (never more than `limit`).
+fn chain(bytes: &[u8], first: u32, sector: usize, fat: &[u32], limit: usize) -> Option<Vec<u8>> {
+    let mut out = Vec::new();
+    let mut at = first;
+    let mut guard = 0usize;
+    while at < END && out.len() < limit && guard < 2_000_000 {
+        guard += 1;
+        let start = sector_at(at, sector)?;
+        let end = (start + sector).min(bytes.len());
+        if start >= bytes.len() {
+            break;
+        }
+        out.extend_from_slice(&bytes[start..end]);
+        at = *fat.get(at as usize).unwrap_or(&END);
+    }
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_non_compound_file_is_refused() {
+        assert!(Ole::open(b"not an OLE2 file at all").is_none());
+        assert!(Ole::open(&[0u8; 512]).is_none());
+    }
+
+    #[test]
+    fn a_sector_starts_after_the_header() {
+        assert_eq!(sector_at(0, 512), Some(512));
+        assert_eq!(sector_at(1, 512), Some(1024));
+        assert_eq!(sector_at(0, 4096), Some(4096));
+    }
+}

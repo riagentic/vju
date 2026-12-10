@@ -102,8 +102,8 @@ fn parse_ass(text: &str) -> Vec<Cue> {
             format = rest.split(',').map(|s| s.trim().to_ascii_lowercase()).collect();
         } else if let Some(rest) = t.strip_prefix("Dialogue:") {
             let fields: Vec<&str> = rest.splitn(format.len().max(10), ',').collect();
-            let at = format.iter().position(|f| f == "start").map_or(1, |i| i);
-            let to_i = format.iter().position(|f| f == "end").map_or(2, |i| i);
+            let at = format.iter().position(|f| f == "start").unwrap_or(1);
+            let to_i = format.iter().position(|f| f == "end").unwrap_or(2);
             let text_i = fields.len().saturating_sub(1);
             let text = fields.get(text_i).copied().unwrap_or("").replace("\\N", "\n").replace("{\\an8}", "");
             out.push(Cue {
@@ -124,10 +124,10 @@ fn parse_lrc(text: &str) -> Vec<Cue> {
         while let Some(stripped) = rest.strip_prefix('[') {
             let Some(end) = stripped.find(']') else { break };
             let inside = &stripped[..end];
-            if let Some((m, s)) = inside.split_once(':') {
-                if let (Ok(m), Ok(s)) = (m.trim().parse::<f64>(), s.trim().parse::<f64>()) {
-                    times.push(format!("{m:.0}:{s:06.3}"));
-                }
+            if let Some((m, s)) = inside.split_once(':')
+                && let (Ok(m), Ok(s)) = (m.trim().parse::<f64>(), s.trim().parse::<f64>())
+            {
+                times.push(format!("{m:.0}:{s:06.3}"));
             }
             rest = &stripped[end + 1..];
         }

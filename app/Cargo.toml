@@ -35,6 +35,10 @@ name = "view-read-img"
 path = "../readers/src/bin/img.rs"
 
 [[bin]]
+name = "view-read-cad"
+path = "../readers/src/bin/cad.rs"
+
+[[bin]]
 name = "view-read-media"
 path = "../readers/src/bin/media.rs"
 

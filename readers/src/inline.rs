@@ -34,27 +34,52 @@ pub fn read_path(path: &str) -> Result<Doc, String> {
     let p = std::path::Path::new(path);
     let guess = crate::detect::detect(p)?;
     let fmt = guess.format;
-    let doc = match fmt.family {
-        registry::Family::Text => crate::text::read(p, Some(fmt.id))?,
-        registry::Family::Img => crate::img::read(p, Some(fmt.id))?,
-        registry::Family::Media => crate::media::read(p, Some(fmt.id))?,
-        registry::Family::Data => crate::data::read(p, Some(fmt.id))?,
-        registry::Family::Table => crate::table::read(p, Some(fmt.id))?,
-        registry::Family::Archive => crate::archive::read(p, Some(fmt.id))?,
-        registry::Family::Office => crate::office::read(p, Some(fmt.id))?,
-        registry::Family::Font => crate::font::read(p, Some(fmt.id))?,
-        registry::Family::Cert => crate::cert::read(p, Some(fmt.id))?,
-        registry::Family::Sqlite => crate::sqlite::read(p, Some(fmt.id))?,
-        registry::Family::Sub => crate::sub::read(p, Some(fmt.id))?,
-        registry::Family::Bin => crate::bin::read(p, Some(fmt.id))?,
-        registry::Family::Wasm => crate::wasm::read(p, Some(fmt.id))?,
-        registry::Family::Torrent => crate::torrent::read(p, Some(fmt.id))?,
-        registry::Family::Diff => crate::diff::read(p, Some(fmt.id))?,
-        registry::Family::Ical => crate::ical::read(p, Some(fmt.id))?,
-        registry::Family::Vcard => crate::vcard::read(p, Some(fmt.id))?,
-        registry::Family::Pdf => crate::pdf::read(p, Some(fmt.id))?,
+    let read = || -> Result<Doc, String> {
+        Ok(match fmt.family {
+            registry::Family::Text => crate::text::read(p, Some(fmt.id))?,
+            registry::Family::Img => crate::img::read(p, Some(fmt.id))?,
+            registry::Family::Cad => crate::cad::read(p, Some(fmt.id))?,
+            registry::Family::Media => crate::media::read(p, Some(fmt.id))?,
+            registry::Family::Data => crate::data::read(p, Some(fmt.id))?,
+            registry::Family::Table => crate::table::read(p, Some(fmt.id))?,
+            registry::Family::Archive => crate::archive::read(p, Some(fmt.id))?,
+            registry::Family::Office => crate::office::read(p, Some(fmt.id))?,
+            registry::Family::Font => crate::font::read(p, Some(fmt.id))?,
+            registry::Family::Cert => crate::cert::read(p, Some(fmt.id))?,
+            registry::Family::Sqlite => crate::sqlite::read(p, Some(fmt.id))?,
+            registry::Family::Sub => crate::sub::read(p, Some(fmt.id))?,
+            registry::Family::Bin => crate::bin::read(p, Some(fmt.id))?,
+            registry::Family::Wasm => crate::wasm::read(p, Some(fmt.id))?,
+            registry::Family::Torrent => crate::torrent::read(p, Some(fmt.id))?,
+            registry::Family::Diff => crate::diff::read(p, Some(fmt.id))?,
+            registry::Family::Ical => crate::ical::read(p, Some(fmt.id))?,
+            registry::Family::Vcard => crate::vcard::read(p, Some(fmt.id))?,
+            registry::Family::Pdf => crate::pdf::read(p, Some(fmt.id))?,
+        })
     };
-    let mut doc = doc;
+    // Nothing dead-ends: a reader's refusal still opens the file, its text
+    // or hexdump under the reason.
+    let mut doc = match read() {
+        Ok(doc) => doc,
+        Err(why) => {
+            let bytes = std::fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
+            let mut doc = fmt.for_file(path.to_string(), name_of(p), bytes.len() as u64);
+            doc.notes.push(format!("its reader could not show it: {why}"));
+            doc.body = Body::Unsupported {
+                why,
+                preview: Some(Box::new(view_doc::source::source(&bytes, bytes.len() as u64))),
+            };
+            doc
+        }
+    };
+    // A reader that refuses on purpose (an encrypted PDF) still shows the
+    // file's own bytes under its reason.
+    if let Body::Unsupported { preview, .. } = &mut doc.body
+        && preview.is_none()
+        && let Some(body) = source_preview(p)
+    {
+        *preview = Some(Box::new(body));
+    }
     if let Some(m) = guess.mismatch() {
         doc.notes.insert(0, m);
     }
@@ -81,10 +106,16 @@ pub fn read_bytes(name: &str, bytes: &[u8]) -> Result<Doc, String> {
         crate::registry::Family::Img => picture(&core, fmt.id, bytes),
         // A page's blob is the file itself: audio, video and HTML are
         // the browser's own to show.
-        _ => core.note(format!(
-            "a browser tab reads text, code, tables, data and pictures; {} needs the desktop window",
-            fmt.label()
-        )),
+        _ => {
+            let why = format!(
+                "a browser tab reads text, code, tables, data and pictures; {} needs the desktop window",
+                fmt.label()
+            );
+            core.note(why.clone()).body(Body::Unsupported {
+                why,
+                preview: Some(Box::new(view_doc::source::source(bytes, bytes.len() as u64))),
+            })
+        }
     };
     let mut doc = doc;
     if let Some(m) = guess.mismatch() {
@@ -93,6 +124,21 @@ pub fn read_bytes(name: &str, bytes: &[u8]) -> Result<Doc, String> {
     doc.meta.insert(0, crate::schema::Meta::new("detected", format!("{} ({})", fmt.label(), guess.why)));
     doc.meta.insert(1, crate::schema::Meta::new("confidence", guess.sure.as_str()));
     Ok(doc)
+}
+
+/// A file's name, for a document made without its path.
+fn name_of(p: &std::path::Path) -> String {
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
+}
+
+/// The head of a file as the source view shows it (text, else a hexdump).
+fn source_preview(p: &std::path::Path) -> Option<Body> {
+    use std::io::Read as _;
+    let f = std::fs::File::open(p).ok()?;
+    let total = f.metadata().ok().map(|m| m.len()).unwrap_or(0);
+    let mut head = Vec::new();
+    f.take(view_doc::schema::TEXT_CAP as u64).read_to_end(&mut head).ok()?;
+    Some(view_doc::source::source(&head, total))
 }
 
 /// The picture as a `data:` URL of its own bytes (no decode: the browser
@@ -159,6 +205,16 @@ mod tests {
     }
 
     #[test]
+    fn a_refusal_still_shows_the_files_own_bytes() {
+        let pdf = b"%PDF-1.7\n1 0 obj\n<< /Type /Pages /Count 2 >>\nendobj\n2 0 obj\n<< /Encrypt 3 0 R >>\nendobj\n";
+        let p = crate::scratch::file("locked.pdf", pdf);
+        let doc = read_path(&p.to_string_lossy()).unwrap();
+        let Body::Unsupported { why, preview } = doc.body else { panic!("not unsupported") };
+        assert_eq!(why, "encrypted PDF");
+        assert!(preview.is_some(), "the source still shows");
+    }
+
+    #[test]
     fn a_page_shows_a_table_and_a_picture_from_the_bytes_it_holds() {
         let t = read_bytes("people.csv", b"name,age\nAda,36\nBob,40\n").unwrap();
         assert!(matches!(t.body, Body::Table { ref rows, .. } if rows.len() == 2));
@@ -176,5 +232,24 @@ mod tests {
     fn a_page_says_what_needs_the_desktop_window() {
         let zip = read_bytes("box.zip", b"PK\x03\x04rest").unwrap();
         assert!(zip.notes.iter().any(|n| n.contains("desktop window")), "{:?}", zip.notes);
+    }
+
+    /// The audit: every extension the registry knows opens, through its
+    /// reader or the source fallback — no known format dead-ends.
+    #[test]
+    fn every_known_extension_opens() {
+        let dir = std::env::temp_dir().join(format!("view-audit-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for f in registry::FORMATS {
+            for ext in f.exts {
+                let p = dir.join(format!("a.{ext}"));
+                std::fs::write(&p, b"hello\n").unwrap();
+                let doc =
+                    read_path(&p.to_string_lossy()).unwrap_or_else(|e| panic!(".{ext} ({}) did not open: {e}", f.id));
+                assert_eq!(doc.format, f.id, ".{ext} opened as {}", doc.format);
+            }
+        }
+        _ = std::fs::remove_dir_all(&dir);
     }
 }

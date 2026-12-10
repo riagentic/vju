@@ -14,4 +14,22 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # Decoding for the formats the window cannot show by itself.
-image = { version = "0.25", default-features = false, features = ["png", "jpeg", "gif", "webp", "bmp", "ico", "tiff"] }
+image = { version = "0.25", default-features = false, features = [
+    "png",
+    "jpeg",
+    "gif",
+    "webp",
+    "bmp",
+    "ico",
+    "tiff",
+    "tga",
+    "dds",
+    "pnm",
+    "hdr",
+    "exr",
+    "qoi",
+] }
+# Decompression for the compressed archives a person opens (pure Rust).
+lzma-rs = "0.3.0"
+bzip2-rs = "0.1.2"
+ruzstd = "0.9.1"

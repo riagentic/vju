@@ -32,7 +32,25 @@ pub fn core(doc: &Doc, id: &str, bytes: &[u8]) -> Result<Doc, String> {
     let (nodes, note) = match id {
         "json" | "geojson" | "ipynb" | "hjson" | "json5" => match serde_json::from_str::<serde_json::Value>(&text) {
             Ok(v) => json_tree(&v),
-            Err(e) => return Err(format!("not JSON: {e}")),
+            // Not the JSON its name promised: its text still opens, with
+            // the parser's reason beside it.
+            Err(e) => {
+                let (shown, cut) = util::cap_text(&text);
+                let mut doc = doc
+                    .clone()
+                    .summary(format!("{} · its text", fmt.label()))
+                    .note(format!("it does not parse as JSON: {e}"))
+                    .body(Body::Text {
+                        text: shown,
+                        lang: Some("json".into()),
+                        mono: true,
+                        lines: text.lines().count(),
+                    });
+                if cut {
+                    doc = doc.note("only the first 2 MB are shown");
+                }
+                return Ok(doc);
+            }
         },
         "jsonl" | "ndjson" => {
             let mut nodes = Vec::new();

@@ -57,7 +57,7 @@ impl Guess {
 
 fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
     // (format id, mime, why)
-    const SIGS: &[(&'static [u8], &'static str, &'static str, &'static str)] = &[
+    const SIGS: &[(&[u8], &str, &str, &str)] = &[
         (b"\x89PNG\r\n\x1a\n", "png", "image/png", "PNG signature"),
         (b"\xff\xd8\xff", "jpeg", "image/jpeg", "JPEG start-of-image"),
         (b"GIF87a", "gif", "image/gif", "GIF87a header"),
@@ -86,8 +86,14 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         (b"MSCF", "cab", "application/vnd.ms-cab-compressed", "Cabinet header"),
         (b"\x04\x22\x4d\x18", "lz4", "application/x-lz4", "LZ4 header"),
         (b"!<arch>\n", "ar", "application/x-archive", "ar header"),
+        (b"070701", "cpio", "application/x-cpio", "cpio newc header"),
+        (b"070702", "cpio", "application/x-cpio", "cpio newc header"),
+        (b"070707", "cpio", "application/x-cpio", "cpio odc header"),
         (b"\xed\xab\xee\xdb", "rpm", "application/x-rpm", "RPM header"),
         (b"\x00asm", "wasm", "application/wasm", "WebAssembly header"),
+        (b"AC10", "dwg", "image/vnd.dwg", "DWG version header"),
+        (b"\xff\x0a", "jxl", "image/jxl", "JPEG XL codestream"),
+        (b"\x00\x00\x00\x0cJXL \r\n\x87\n", "jxl", "image/jxl", "JPEG XL container"),
         (
             b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1",
             "doc",
@@ -106,7 +112,6 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         (b"wOFF", "woff", "font/woff", "WOFF header"),
         (b"wOF2", "woff2", "font/woff2", "WOFF2 header"),
         (b"\x80\x01", "pfb", "application/x-font-type1", "PostScript font header"),
-        (b"\x25\x21PS", "pfb", "application/x-font-type1", "PostScript header"),
         (b"\x1aE\xdf\xa3", "matroska", "video/x-matroska", "Matroska header"),
         (b"fLaC", "flac", "audio/flac", "FLAC header"),
         (b"ID3", "mp3", "audio/mpeg", "ID3 header"),
@@ -124,14 +129,14 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         (b"\xff\xfe", "txt", "text/plain", "UTF-16 little-endian byte order mark"),
         (b"\xfe\xff", "txt", "text/plain", "UTF-16 big-endian byte order mark"),
     ];
-    // The longest signatures first: "PK\x03\x04" before "MZ" (a zip may
+    // The longest signature first: "PK\x03\x04" before "MZ" (a zip may
     // start with anything; a false early match is worse than a late one).
     let mut best: Option<(&'static str, &'static str, &'static str)> = None;
+    let mut best_len = 0usize;
     for (sig, id, mime, why) in SIGS {
-        if m.len() >= sig.len() && &m[..sig.len()] == *sig {
-            if best.is_none_or(|(_, _, w)| why.len() > w.len()) {
-                best = Some((id, mime, why));
-            }
+        if m.len() >= sig.len() && &m[..sig.len()] == *sig && sig.len() > best_len {
+            best = Some((id, mime, why));
+            best_len = sig.len();
         }
     }
     // `#!` names an interpreter only when it really is one; a `#` comment
@@ -178,6 +183,32 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
     // An OLE2 file's kind is in its directory names, further in.
     if best.map(|(id, ..)| id) == Some("doc") {
         best = ole_kind(m).or(best);
+    }
+    if best.is_none() {
+        // ISO BMFF: the brand at bytes 8..12 names MP4's family.
+        if m.len() >= 12 && &m[4..8] == b"ftyp" {
+            best = match &m[8..12] {
+                b"heic" | b"heix" | b"hevc" | b"hevx" | b"mif1" | b"msf1" => Some(("heic", "image/heic", "HEIC brand")),
+                b"avif" | b"avis" => Some(("avif", "image/avif", "AVIF brand")),
+                b"qt  " => Some(("mov", "video/quicktime", "QuickTime brand")),
+                b"M4A " | b"M4B " => Some(("m4a", "audio/mp4", "M4A brand")),
+                b"3gp4" | b"3gp5" | b"3gp6" | b"3gp7" | b"3ge6" | b"3ge7" | b"3gg6" => {
+                    Some(("3gp", "video/3gpp", "3GPP brand"))
+                }
+                b"isom" | b"iso2" | b"mp41" | b"mp42" | b"avc1" | b"dash" | b"M4V " | b"M4VH" => {
+                    Some(("mp4", "video/mp4", "ISO media container"))
+                }
+                _ => best,
+            };
+        }
+        // ISO 9660: `CD001` at the primary volume descriptor (sector 16).
+        if m.len() >= 0x8006 && &m[0x8001..0x8006] == b"CD001" {
+            best = Some(("iso", "application/x-iso9660-image", "ISO 9660 volume"));
+        }
+        // A TAR: `ustar` at byte 257 (no other header bytes).
+        if m.len() >= 262 && &m[257..262] == b"ustar" {
+            best = Some(("tar", "application/x-tar", "TAR header"));
+        }
     }
     best
 }
@@ -237,16 +268,25 @@ fn zip_kind(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
 }
 
 /// An OLE2 (Compound File) kind, from the names of its entries (a
-/// `WordDocument` stream, an `Workbook` one).
+/// `WordDocument` stream, a `Workbook` one). The directory stores them as
+/// UTF-16, so the bytes are read both ways.
 fn ole_kind(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
     let text = String::from_utf8_lossy(head).to_ascii_lowercase();
+    let wide: String = head
+        .as_chunks::<2>()
+        .0
+        .iter()
+        .map(|c| u16::from_le_bytes([c[0], c[1]]))
+        .filter_map(|u| char::from_u32(u32::from(u)))
+        .collect::<String>()
+        .to_ascii_lowercase();
     for (needle, id, mime, why) in [
         ("worddocument", "doc", "application/msword", "Word 97 container"),
         ("workbook", "xls", "application/vnd.ms-excel", "Excel 97 container"),
         ("powerpoint", "ppt", "application/vnd.ms-powerpoint", "PowerPoint 97 container"),
         ("encryptedpackage", "doc", "application/msword", "encrypted Office container"),
     ] {
-        if text.contains(needle) {
+        if text.contains(needle) || wide.contains(needle) {
             return Some((id, mime, why));
         }
     }
@@ -254,53 +294,65 @@ fn ole_kind(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
 }
 
 /// The text formats detection can recognize by content when the name
-/// says nothing (or lies).
-fn textual(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
+/// says nothing (or lies). The flag says a lead is weak: a line a named
+/// text format may begin with too (markdown's `---` front matter is no
+/// YAML).
+fn textual(head: &[u8]) -> Option<(&'static str, &'static str, &'static str, bool)> {
     let t = String::from_utf8_lossy(&head[..head.len().min(64 * 1024)]);
     let s = t.trim_start();
     let lower = s.get(..512).unwrap_or(s).to_ascii_lowercase();
     // Ordered: the more specific first.
-    let pairs: &[(&str, &str, &str)] = &[
-        ("%pdf", "pdf", "application/pdf"),
-        ("<!doctype html", "html", "text/html"),
-        ("<html", "html", "text/html"),
-        ("<?xml", "xml", "application/xml"),
-        ("<svg", "svg", "image/svg+xml"),
-        ("<?php", "php", "text/x-php"),
-        ("#!", "shell", "text/x-sh"),
-        ("{\\rtf", "rtf", "application/rtf"),
-        ("---\n", "yaml", "application/yaml"),
-        ("---\r\n", "yaml", "application/yaml"),
-        ("diff --git", "diff", "text/x-diff"),
-        ("--- ", "diff", "text/x-diff"),
-        ("+++ ", "diff", "text/x-diff"),
-        ("-----begin ", "key", "application/x-pem-file"),
-        ("BEGIN:VCALENDAR", "ical", "text/calendar"),
-        ("BEGIN:VCARD", "vcard", "text/vcard"),
-        ("WEBVTT", "vtt", "text/vtt"),
-        ("#EXTM3U", "txt", "text/plain"),
-        ("#EXTINF", "txt", "text/plain"),
-        ("[core]", "ini", "text/plain"),
-        ("[settings]", "ini", "text/plain"),
-        ("[package]", "toml", "application/toml"),
+    let pairs: &[(&str, &str, &str, bool)] = &[
+        ("%pdf", "pdf", "application/pdf", false),
+        ("%!ps-adobefont", "pfb", "application/x-font-type1", false),
+        ("%!ps", "ps", "application/postscript", false),
+        ("0\nsection", "dxf", "image/vnd.dxf", false),
+        ("0\r\nsection", "dxf", "image/vnd.dxf", false),
+        ("<!doctype html", "html", "text/html", false),
+        ("<html", "html", "text/html", false),
+        ("<?xml", "xml", "application/xml", false),
+        ("<svg", "svg", "image/svg+xml", false),
+        ("<?php", "php", "text/x-php", false),
+        ("#!", "shell", "text/x-sh", false),
+        ("{\\rtf", "rtf", "application/rtf", false),
+        ("---\n", "yaml", "application/yaml", true),
+        ("---\r\n", "yaml", "application/yaml", true),
+        ("diff --git", "diff", "text/x-diff", false),
+        ("--- ", "diff", "text/x-diff", true),
+        ("+++ ", "diff", "text/x-diff", true),
+        ("-----begin ", "key", "application/x-pem-file", false),
+        ("BEGIN:VCALENDAR", "ical", "text/calendar", false),
+        ("BEGIN:VCARD", "vcard", "text/vcard", false),
+        ("WEBVTT", "vtt", "text/vtt", false),
+        ("#EXTM3U", "m3u", "audio/x-mpegurl", true),
+        ("#EXTINF", "txt", "text/plain", true),
+        ("[core]", "ini", "text/plain", true),
+        ("[settings]", "ini", "text/plain", true),
+        ("[playlist]", "ini", "text/plain", true),
+        ("[package]", "toml", "application/toml", true),
     ];
-    for (prefix, id, mime) in pairs {
+    for (prefix, id, mime, weak) in pairs {
         if lower.starts_with(&prefix.to_ascii_lowercase()) {
             let format = registry::by_id(id)?;
-            return Some((format.id, mime, "its first line says so"));
+            return Some((format.id, mime, "its first line says so", *weak));
         }
+    }
+    // An ASCII STL names its triangles (`facet normal …`).
+    if lower.starts_with("solid") && lower.contains("facet") {
+        let format = registry::by_id("stl")?;
+        return Some((format.id, "model/stl", "its outer loop says so", false));
     }
     // A JSON document: starts a `{` or `[` and parses.
     let first = s.as_bytes().first().copied()?;
     if (first == b'{' || first == b'[') && serde_json::from_str::<serde_json::Value>(s).is_ok() {
-        return Some(("json", "application/json", "parses as JSON"));
+        return Some(("json", "application/json", "parses as JSON", false));
     }
     // A CSV: two or more lines with the same comma count, each with a comma.
     let mut lines = s.lines().filter(|l| !l.trim().is_empty()).take(6);
     if let Some(h) = lines.next() {
         let commas = h.matches(',').count();
         if commas > 0 && lines.clone().take(3).all(|l| l.matches(',').count() == commas) {
-            return Some(("csv", "text/csv", "comma-separated rows"));
+            return Some(("csv", "text/csv", "comma-separated rows", false));
         }
     }
     None
@@ -328,7 +380,33 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
     let named = ext.as_deref().and_then(registry::by_ext);
     // 1. Magic bytes decide: a PNG named .txt is a PNG.
     if let Some((id, mime, why)) = magic(head) {
+        // Every OLE2 file opens the same way; when its streams did not say
+        // which (an old `Book` instead of `Workbook`), its name still does.
+        if id == "doc"
+            && why.starts_with("OLE2")
+            && let Some(n) = named.filter(|n| matches!(n.id, "doc" | "xls" | "ppt"))
+        {
+            return Guess {
+                format: n,
+                mime: n.mime,
+                sure: Sure::Guess,
+                why: "an OLE2 document, by its name".into(),
+                ext,
+            };
+        }
         if let Some(format) = registry::by_id(id) {
+            // A gzipped SVG is an SVG, not an archive: the window unzips it.
+            if id == "gzip"
+                && let Some(n) = named.filter(|n| n.id == "svg")
+            {
+                return Guess {
+                    format: n,
+                    mime: n.mime,
+                    sure: Sure::Guess,
+                    why: "a gzipped SVG, by its name".into(),
+                    ext,
+                };
+            }
             // A text file that starts with a BOM or a shebang, named as
             // something else, is still named by its bytes; but a `.md`
             // whose first line is `# Title` is no shell script.
@@ -347,14 +425,26 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
     }
     // 2. The content, for a text file.
     if is_text(head) {
-        if let Some((id, mime, why)) = textual(head) {
+        if let Some((id, mime, why, weak)) = textual(head) {
+            // A named text format outranks a weak lead (markdown's `---` is
+            // no YAML), not a real signature (`<svg>`, a JSON body).
+            if weak && let Some(n) = named.filter(|n| n.family == Family::Text && n.id != "txt") {
+                return Guess { format: n, mime: n.mime, sure: Sure::Guess, why: "its name".into(), ext };
+            }
             let format = registry::by_id(id).expect("a textual detection names a known format");
             // An SVG usually opens with the XML declaration: a file named
             // `.svg` whose content is XML is that SVG, not a plain XML.
-            if id == "xml" {
-                if let Some(n) = named.filter(|n| n.id == "svg" && ext_names(n, name)) {
-                    return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: "its XML is an SVG".into(), ext };
-                }
+            if id == "xml"
+                && let Some(n) = named.filter(|n| n.id == "svg" && ext_names(n, name))
+            {
+                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: "its XML is an SVG".into(), ext };
+            }
+            // An ISO media container with no brand of its own: the name
+            // says whether it is a video, a sound or a book.
+            if id == "mp4"
+                && let Some(n) = named.filter(|n| n.family == Family::Media && n.id != "mp4")
+            {
+                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: why.into(), ext };
             }
             // A picture named .txt whose bytes are SVG text is an SVG; a JSON
             // named .txt is JSON. Either way the content wins.
@@ -452,8 +542,40 @@ mod tests {
     }
 
     #[test]
+    fn markdown_front_matter_is_markdown_not_yaml() {
+        let p = temp("post.md", b"---\ntitle: A post\n---\n\n# A post\n");
+        assert_eq!(detect(&p).unwrap().format.id, "markdown");
+    }
+
+    #[test]
+    fn a_gzipped_svg_is_an_svg() {
+        let svg = b"<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"4\" height=\"3\"/>";
+        let mut gz = Vec::new();
+        {
+            use std::io::Write as _;
+            let mut w = flate2::write::GzEncoder::new(&mut gz, flate2::Compression::fast());
+            w.write_all(svg).unwrap();
+            w.finish().unwrap();
+        }
+        let g = detect_bytes(&gz, Some("svgz"));
+        assert_eq!(g.format.id, "svg");
+    }
+
+    #[test]
     fn a_script_with_a_shebang_is_named_by_it() {
         let p = temp("run", b"#!/usr/bin/env python3\nprint(1)\n");
         assert_eq!(detect(&p).unwrap().format.id, "python");
+    }
+
+    /// Every extension in the registry detects as its own format when the
+    /// content is plain text (no signature, no textual lead).
+    #[test]
+    fn every_extension_names_its_format() {
+        for f in registry::FORMATS {
+            for ext in f.exts {
+                let g = detect_bytes(b"hello\n", Some(ext));
+                assert_eq!(g.format.id, f.id, ".{ext} detected as {}", g.format.id);
+            }
+        }
     }
 }

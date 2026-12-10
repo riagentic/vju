@@ -2,7 +2,7 @@
 //! peek inside the one that explains the file (a package's manifest).
 
 use crate::registry;
-use crate::schema::{Body, Doc, Peek};
+use crate::schema::{Body, Doc, Entry, Peek};
 use crate::util;
 use crate::zip;
 use std::path::Path;
@@ -19,22 +19,68 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let bytes = match id.as_str() {
         // Only these are read whole; a 4 GB ISO is described, not loaded.
         "zip" | "jar" | "whl" | "nupkg" | "vsix" | "ipa" | "epub" | "apk" | "docx" | "xlsx" | "pptx" | "odt"
-        | "ods" | "odp" | "pages" | "numbers" | "keynote" | "crx" | "xpi" => zip::slurp(path)?,
-        "tar" | "gzip" | "bzip2" | "xz" | "zstd" | "deb" => zip::slurp(path)?,
+        | "ods" | "odp" | "pages" | "numbers" | "keynote" | "crx" | "xpi" | "xps" | "3mf" | "dwf" => zip::slurp(path)?,
+        "tar" | "gzip" | "bzip2" | "xz" | "zstd" | "deb" | "cpio" | "ar" => zip::slurp(path)?,
         _ => Vec::new(),
     };
     let entries = match id.as_str() {
         "zip" | "jar" | "whl" | "nupkg" | "vsix" | "ipa" | "epub" | "apk" | "docx" | "xlsx" | "pptx" | "odt"
-        | "ods" | "odp" | "pages" | "numbers" | "keynote" | "crx" | "xpi" => match zip::zip_entries(&bytes) {
-            Ok(e) => e,
-            Err(e) => {
-                return Ok(doc.note(e).body(Body::Unsupported { why: "the ZIP directory could not be read".into() }));
+        | "ods" | "odp" | "pages" | "numbers" | "keynote" | "crx" | "xpi" | "xps" | "3mf" | "dwf" => {
+            match zip::zip_entries(&bytes) {
+                Ok(e) => e,
+                Err(e) => {
+                    return Ok(doc.note(e).body(Body::unsupported("the ZIP directory could not be read")));
+                }
             }
-        },
+        }
         "tar" => zip::tar_entries(&bytes)?,
+        "cpio" => cpio_entries(&bytes)?,
+        "ar" => ar_entries(&bytes).0,
+        "bzip2" | "xz" | "zstd" => {
+            let (inner, method) = match id.as_str() {
+                "bzip2" => (bunzip2(&bytes)?, "bzip2"),
+                "xz" => (unxz(&bytes)?, "xz"),
+                _ => (unzstd(&bytes)?, "zstd"),
+            };
+            let files = zip::tar_entries(&inner).unwrap_or_default();
+            if inner.len() > 512 && !files.is_empty() {
+                doc = doc.note(format!("the {method} holds a TAR archive"));
+                files
+            } else {
+                let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                vec![Entry { name, size: inner.len() as u64, packed: size, method: method.into(), note: String::new() }]
+            }
+        }
+        "deb" => {
+            // A Debian package is an ar holding control.tar.* and data.tar.*:
+            // when the data can be opened, its files are the archive a person
+            // wants, not the package's wrapper.
+            let (members, data) = ar_entries(&bytes);
+            let files = data.and_then(|(name, raw)| {
+                if name.ends_with(".tar.gz") {
+                    zip::gunzip(&raw).ok().and_then(|tar| zip::tar_entries(&tar).ok())
+                } else if name.ends_with(".tar.xz") {
+                    unxz(&raw).ok().and_then(|tar| zip::tar_entries(&tar).ok())
+                } else if name.ends_with(".tar.zst") {
+                    unzstd(&raw).ok().and_then(|tar| zip::tar_entries(&tar).ok())
+                } else if name.ends_with(".tar.bz2") {
+                    bunzip2(&raw).ok().and_then(|tar| zip::tar_entries(&tar).ok())
+                } else {
+                    None
+                }
+            });
+            match files {
+                Some(files) if !files.is_empty() => {
+                    doc = doc.note("the package's data files (its ar wrapper is not listed)");
+                    files
+                }
+                _ => members,
+            }
+        }
+        "iso" => iso_entries(path)?,
         "gzip" => {
             // A .tar.gz holds a TAR; anything else holds one stream.
-            let inner = zip::gunzip(&bytes).map_err(|e| format!("{e}"))?;
+            let inner = zip::gunzip(&bytes).map_err(|e| e.to_string())?;
             if inner.len() > 512 && zip::tar_entries(&inner).is_ok_and(|e| !e.is_empty()) {
                 doc = doc.note("the gzip holds a TAR archive");
                 zip::tar_entries(&inner)?
@@ -50,13 +96,20 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
             }
         }
         _ => {
-            // bzip2, xz, zstd, 7z, rar, ISO, RPM, LZ4…: a header-only summary.
-            return Ok(doc
-                .summary(format!("{} · {} · a compressed archive", fmt.label(), util::size(size)))
-                .note("its contents need a decoder this reader does not carry; the compression is named by the header")
-                .body(Body::Unsupported {
-                    why: format!("{}: compressed; this reader reads ZIP, TAR and gzip contents", fmt.label()),
-                }));
+            // bzip2, xz, zstd, 7z, RAR, ISO, RPM, LZ4…: a header-only summary.
+            // 7-Zip (when installed) can still list 7z, RAR and CAB names.
+            if let Some(entries) = seven_entries(path) {
+                doc = doc.note("listed by 7-Zip");
+                entries
+            } else {
+                return Ok(doc
+                    .summary(format!("{} · {} · a compressed archive", fmt.label(), util::size(size)))
+                    .note("its contents need a decoder this reader does not carry; the compression is named by the header")
+                    .body(Body::unsupported(format!(
+                        "{}: compressed; this reader reads ZIP, TAR, gzip, xz, bzip2, zstd and cpio contents",
+                        fmt.label()
+                    ))));
+            }
         }
     };
     let total: u64 = entries.iter().map(|e| e.size).sum();
@@ -106,10 +159,305 @@ fn peek(bytes: &[u8], entries: &[crate::schema::Entry], id: &str) -> Option<(Str
     None
 }
 
+/// An archive a ZIP reader cannot open (7z, RAR, CAB…): its members from
+/// the 7-Zip tool, when it is installed. Listing only; nothing is extracted.
+fn seven_entries(path: &Path) -> Option<Vec<Entry>> {
+    let out = std::process::Command::new("7z").args(["l", "-slt", "-p", "--"]).arg(path).output().ok()?;
+    if !out.status.success() {
+        return None;
+    }
+    let entries = seven_list(&String::from_utf8_lossy(&out.stdout));
+    (!entries.is_empty()).then_some(entries)
+}
+
+/// `7z l -slt`'s entry blocks as archive members.
+fn seven_list(text: &str) -> Vec<Entry> {
+    #[derive(Default)]
+    struct Fields {
+        path: String,
+        size: u64,
+        packed: u64,
+        method: String,
+        folder: bool,
+    }
+    fn flush(out: &mut Vec<Entry>, f: &mut Fields) {
+        if !f.path.is_empty() {
+            out.push(Entry {
+                name: std::mem::take(&mut f.path),
+                size: if f.folder { 0 } else { f.size },
+                packed: f.packed,
+                method: if f.folder {
+                    "folder".to_string()
+                } else if f.method.is_empty() {
+                    "stored".to_string()
+                } else {
+                    std::mem::take(&mut f.method)
+                },
+                note: String::new(),
+            });
+        }
+        *f = Fields::default();
+    }
+    let mut out = Vec::new();
+    let mut f = Fields::default();
+    let mut started = false;
+    for line in text.lines() {
+        if line.trim_start().starts_with("----------") {
+            started = true;
+            continue;
+        }
+        if !started {
+            continue;
+        }
+        if line.trim().is_empty() {
+            flush(&mut out, &mut f);
+            continue;
+        }
+        let Some((key, value)) = line.split_once(" = ") else { continue };
+        match key.trim() {
+            "Path" => f.path = value.trim().to_string(),
+            "Size" => f.size = value.trim().parse().unwrap_or(0),
+            "Packed Size" => f.packed = value.trim().parse().unwrap_or(0),
+            "Method" => f.method = value.trim().to_string(),
+            "Folder" => f.folder = value.trim() == "+",
+            _ => {}
+        }
+    }
+    flush(&mut out, &mut f);
+    out
+}
+
+/// An xz stream's bytes (one file or a TAR).
+fn unxz(b: &[u8]) -> Result<Vec<u8>, String> {
+    let mut out = Vec::new();
+    lzma_rs::xz_decompress(&mut std::io::Cursor::new(b), &mut out).map_err(|e| format!("xz: {e}"))?;
+    Ok(out)
+}
+
+/// A bzip2 stream's bytes.
+fn bunzip2(b: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let mut out = Vec::new();
+    bzip2_rs::DecoderReader::new(b).read_to_end(&mut out).map_err(|e| format!("bzip2: {e}"))?;
+    Ok(out)
+}
+
+/// A zstd frame's bytes.
+fn unzstd(b: &[u8]) -> Result<Vec<u8>, String> {
+    use std::io::Read as _;
+    let mut decoder = ruzstd::decoding::StreamingDecoder::new(b).map_err(|e| format!("zstd: {e}"))?;
+    let mut out = Vec::new();
+    decoder.read_to_end(&mut out).map_err(|e| format!("zstd: {e}"))?;
+    Ok(out)
+}
+
+/// A cpio archive's members: the `newc`/`crc` and `odc` text headers.
+fn cpio_entries(b: &[u8]) -> Result<Vec<Entry>, String> {
+    let mut out = Vec::new();
+    let mut at = 0usize;
+    while at + 6 <= b.len() && out.len() < 20_000 {
+        let magic = &b[at..at + 6];
+        let (name, size, hdr, pad, dir) = if magic == b"070701" || magic == b"070702" {
+            let field = |i: usize| -> Option<usize> {
+                let s = b.get(at + 6 + i * 8..at + 6 + i * 8 + 8)?;
+                usize::from_str_radix(std::str::from_utf8(s).ok()?.trim(), 16).ok()
+            };
+            let mode = field(1).ok_or("a cpio header is cut")?;
+            let size = field(6).ok_or("a cpio header is cut")?;
+            let namesize = field(11).ok_or("a cpio header is cut")?;
+            let name_at = at + 110;
+            let name = String::from_utf8_lossy(b.get(name_at..name_at + namesize).unwrap_or_default())
+                .trim_end_matches('\0')
+                .to_string();
+            let data = name_at + namesize;
+            let hdr = (data + 3) & !3;
+            (name, size, hdr, 4, mode & 0o170000 == 0o040000)
+        } else if magic == b"070707" {
+            let field = |at: usize, len: usize| -> Option<usize> {
+                usize::from_str_radix(std::str::from_utf8(b.get(at..at + len)?).ok()?.trim(), 8).ok()
+            };
+            let mode = field(at + 18, 6).ok_or("a cpio header is cut")?;
+            let namesize = field(at + 59, 6).ok_or("a cpio header is cut")?;
+            let size = field(at + 65, 11).ok_or("a cpio header is cut")?;
+            let name = String::from_utf8_lossy(b.get(at + 76..at + 76 + namesize).unwrap_or_default())
+                .trim_end_matches('\0')
+                .to_string();
+            (name, size, at + 76 + namesize, 2, mode & 0o170000 == 0o040000)
+        } else {
+            return Err("not a cpio archive: the header is missing".into());
+        };
+        if name == "TRAILER!!!" {
+            break;
+        }
+        if !name.is_empty() {
+            out.push(Entry {
+                name,
+                size: if dir { 0 } else { size as u64 },
+                packed: size as u64,
+                method: "cpio".into(),
+                note: if dir { "folder".into() } else { String::new() },
+            });
+        }
+        at = hdr + size;
+        at = (at + pad - 1) & !(pad - 1);
+    }
+    Ok(out)
+}
+
+/// An `ar` archive's members (`!<arch>`), and the `data.tar.*` many `.deb`
+/// files hold.
+fn ar_entries(b: &[u8]) -> (Vec<Entry>, Option<(String, Vec<u8>)>) {
+    let mut out = Vec::new();
+    let mut data = None;
+    if !b.starts_with(b"!<arch>\n") {
+        return (out, data);
+    }
+    let mut at = 8usize;
+    while at + 60 <= b.len() {
+        let h = &b[at..at + 60];
+        if &h[58..60] != b"`\n" {
+            break;
+        }
+        let raw = String::from_utf8_lossy(&h[0..16]).trim().to_string();
+        let Some(raw_size) = std::str::from_utf8(&h[48..58]).ok().and_then(|s| s.trim().parse::<usize>().ok()) else {
+            break;
+        };
+        let body = &b[at + 60..(at + 60 + raw_size).min(b.len())];
+        // GNU names end with `/` (or `/` for the symbol table); BSD's
+        // `#1/<n>` puts the name at the body's start.
+        let (name, size) = match raw.trim_end_matches('/').strip_prefix("#1/") {
+            Some(n) => {
+                let n = n.parse::<usize>().unwrap_or(0);
+                (String::from_utf8_lossy(&body[..n.min(body.len())]).to_string(), raw_size.saturating_sub(n))
+            }
+            None => (raw.trim_end_matches('/').to_string(), raw_size),
+        };
+        if !name.is_empty() && name != "//" {
+            out.push(Entry {
+                name: name.clone(),
+                size: size as u64,
+                packed: size as u64,
+                method: "stored".into(),
+                note: String::new(),
+            });
+        }
+        if name.starts_with("data.tar") {
+            data = Some((name, body.to_vec()));
+        }
+        at += 60 + raw_size + (raw_size & 1);
+    }
+    (out, data)
+}
+
+const ISO_SECTOR: usize = 2048;
+
+/// An ISO 9660 image's files, from its volume descriptor and directories
+/// (Joliet's UTF-16 names when it has them). Only the parts read are
+/// loaded: an image can be larger than memory.
+fn iso_entries(path: &Path) -> Result<Vec<Entry>, String> {
+    let pvd = read_at(path, 16 * ISO_SECTOR as u64, ISO_SECTOR)?;
+    if pvd.len() < ISO_SECTOR || pvd[0] != 1 || &pvd[1..6] != b"CD001" {
+        return Err("not an ISO 9660 image: its volume descriptor is missing".into());
+    }
+    let mut descriptor = pvd;
+    let mut wide = false;
+    for sector in 17..32u64 {
+        let d = read_at(path, sector * ISO_SECTOR as u64, ISO_SECTOR)?;
+        if d.is_empty() || d[0] == 255 {
+            break;
+        }
+        if d[0] == 2 && d.get(88..91) == Some(b"%/E") {
+            descriptor = d;
+            wide = true;
+            break;
+        }
+    }
+    let root = descriptor.get(156..190).ok_or("the ISO's root directory is missing")?;
+    let extent = u32::from_le_bytes([root[2], root[3], root[4], root[5]]);
+    let size = u32::from_le_bytes([root[10], root[11], root[12], root[13]]);
+    let mut out = Vec::new();
+    walk_iso(path, extent, size, "", wide, 0, &mut out)?;
+    Ok(out)
+}
+
+fn walk_iso(
+    path: &Path,
+    extent: u32,
+    size: u32,
+    prefix: &str,
+    wide: bool,
+    depth: usize,
+    out: &mut Vec<Entry>,
+) -> Result<(), String> {
+    if depth > 4 || out.len() >= 20_000 {
+        return Ok(());
+    }
+    let data = read_at(path, u64::from(extent) * ISO_SECTOR as u64, (size as usize).min(1 << 20))?;
+    let mut at = 0usize;
+    while at + 34 <= data.len() {
+        let len = data[at] as usize;
+        if len == 0 {
+            at = (at / ISO_SECTOR + 1) * ISO_SECTOR;
+            continue;
+        }
+        if at + len > data.len() {
+            break;
+        }
+        let rec = &data[at..at + len];
+        at += len;
+        let name_len = rec[32] as usize;
+        if 33 + name_len > rec.len() {
+            continue;
+        }
+        let raw = &rec[33..33 + name_len];
+        if raw == [0] || raw == [1] {
+            continue;
+        }
+        let name = if wide { utf16be(raw) } else { String::from_utf8_lossy(raw).into_owned() };
+        let name = name.trim_matches('\u{0}').trim_end_matches(";1").to_string();
+        let extent = u32::from_le_bytes([rec[2], rec[3], rec[4], rec[5]]);
+        let size = u32::from_le_bytes([rec[10], rec[11], rec[12], rec[13]]);
+        let dir = rec[25] & 0x02 != 0;
+        let full = if prefix.is_empty() { name.clone() } else { format!("{prefix}/{name}") };
+        out.push(Entry {
+            name: full.clone(),
+            size: if dir { 0 } else { u64::from(size) },
+            packed: 0,
+            method: "ISO 9660".into(),
+            note: if dir { "folder".into() } else { String::new() },
+        });
+        if dir {
+            walk_iso(path, extent, size, &full, wide, depth + 1, out)?;
+        }
+    }
+    Ok(())
+}
+
+fn read_at(path: &Path, offset: u64, len: usize) -> Result<Vec<u8>, String> {
+    use std::io::{Read, Seek, SeekFrom};
+    let mut f = std::fs::File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    f.seek(SeekFrom::Start(offset)).map_err(|e| format!("cannot seek {}: {e}", path.display()))?;
+    let mut buf = vec![0u8; len];
+    let mut got = 0usize;
+    while got < len {
+        match f.read(&mut buf[got..]) {
+            Ok(0) => break,
+            Ok(n) => got += n,
+            Err(e) => return Err(format!("cannot read {}: {e}", path.display())),
+        }
+    }
+    buf.truncate(got);
+    Ok(buf)
+}
+
+fn utf16be(raw: &[u8]) -> String {
+    let units: Vec<u16> = raw.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes([c[0], c[1]])).collect();
+    String::from_utf16_lossy(&units)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-
     fn temp(name: &str, bytes: &[u8]) -> crate::scratch::File {
         crate::scratch::file(name, bytes)
     }
@@ -130,5 +478,110 @@ mod tests {
         let p = temp("a.7z", b"7z\xbc\xaf\x27\x1cand then bytes");
         let doc = read(&p, Some("sevenz")).unwrap();
         assert!(matches!(doc.body, Body::Unsupported { .. }));
+    }
+
+    #[test]
+    fn an_xz_stream_opens_and_names_its_member() {
+        let mut compressed = Vec::new();
+        lzma_rs::xz_compress(&mut std::io::Cursor::new(b"hello"), &mut compressed).unwrap();
+        let p = temp("a.xz", &compressed);
+        let doc = read(&p, Some("xz")).unwrap();
+        let Body::Archive { entries, .. } = doc.body else { panic!("not an archive") };
+        assert_eq!((entries[0].name.as_str(), entries[0].size), ("a", 5));
+    }
+
+    #[test]
+    fn a_zstd_stream_opens_and_names_its_member() {
+        let compressed = ruzstd::encoding::compress_to_vec(&b"hello"[..], ruzstd::encoding::CompressionLevel::Fastest);
+        let p = temp("a.zst", &compressed);
+        let doc = read(&p, Some("zstd")).unwrap();
+        let Body::Archive { entries, .. } = doc.body else { panic!("not an archive") };
+        assert_eq!((entries[0].name.as_str(), entries[0].size), ("a", 5));
+    }
+
+    #[test]
+    fn a_7z_listing_reads_its_entry_blocks() {
+        let text = "7-Zip\n\n--\nPath = t.7z\nType = 7z\n\n----------\n\
+                    Path = one.txt\nSize = 6\nPacked Size = 16\nMethod = LZMA2:12\n\n\
+                    Path = dir\nSize = 0\nPacked Size = \nFolder = +\n";
+        let entries = seven_list(text);
+        assert_eq!(entries.len(), 2);
+        assert_eq!((entries[0].name.as_str(), entries[0].size, entries[0].method.as_str()), ("one.txt", 6, "LZMA2:12"));
+        assert!(entries[1].name == "dir" && entries[1].method == "folder");
+    }
+
+    fn cpio_newc(name: &str, data: &[u8]) -> Vec<u8> {
+        let mut out = Vec::new();
+        out.extend_from_slice(b"070701");
+        let fields = [1, 0o100644, 0, 0, 1, 0, data.len() as u32, 0, 0, 0, 0, name.len() as u32 + 1, 0];
+        for f in fields {
+            out.extend_from_slice(format!("{f:08x}").as_bytes());
+        }
+        out.extend_from_slice(name.as_bytes());
+        out.push(0);
+        while out.len() % 4 != 0 {
+            out.push(0);
+        }
+        out.extend_from_slice(data);
+        while out.len() % 4 != 0 {
+            out.push(0);
+        }
+        out
+    }
+
+    #[test]
+    fn a_cpio_lists_its_files() {
+        let p = temp("a.cpio", &cpio_newc("docs/a.txt", b"hello"));
+        let doc = read(&p, Some("cpio")).unwrap();
+        let Body::Archive { entries, .. } = doc.body else { panic!("not an archive") };
+        assert_eq!((entries[0].name.as_str(), entries[0].size), ("docs/a.txt", 5));
+    }
+
+    #[test]
+    fn an_ar_lists_its_members() {
+        let mut b = b"!<arch>\n".to_vec();
+        let data = b"hi";
+        b.extend_from_slice(
+            format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", "a.txt/", 0, 0, 0, "100644", data.len()).as_bytes(),
+        );
+        b.extend_from_slice(data);
+        b.push(b'\n');
+        let p = temp("a.a", &b);
+        let doc = read(&p, Some("ar")).unwrap();
+        let Body::Archive { entries, .. } = doc.body else { panic!("not an archive") };
+        assert_eq!((entries[0].name.as_str(), entries[0].size), ("a.txt", 2));
+    }
+
+    #[test]
+    fn an_iso_9660_image_lists_its_root() {
+        const S: usize = ISO_SECTOR;
+        let mut img = vec![0u8; 20 * S];
+        // Primary volume descriptor at sector 16.
+        img[16 * S] = 1;
+        img[16 * S + 1..16 * S + 6].copy_from_slice(b"CD001");
+        img[16 * S + 6] = 1;
+        let mut root = vec![0u8; 34];
+        root[0] = 34;
+        root[2..6].copy_from_slice(&18u32.to_le_bytes());
+        root[10..14].copy_from_slice(&(S as u32).to_le_bytes());
+        root[25] = 2;
+        root[32] = 1;
+        root[33] = 0;
+        img[16 * S + 156..16 * S + 190].copy_from_slice(&root);
+        // The root directory at sector 18: one file record.
+        let name = b"HELLO.TXT;1";
+        let len = 33 + name.len() + usize::from(name.len() % 2 == 0);
+        let d = 18 * S;
+        img[d] = len as u8;
+        img[d + 2..d + 6].copy_from_slice(&19u32.to_le_bytes());
+        img[d + 10..d + 14].copy_from_slice(&5u32.to_le_bytes());
+        img[d + 25] = 0;
+        img[d + 32] = name.len() as u8;
+        img[d + 33..d + 33 + name.len()].copy_from_slice(name);
+        img[19 * S..19 * S + 5].copy_from_slice(b"hello");
+        let p = temp("a.iso", &img);
+        let doc = read(&p, Some("iso")).unwrap();
+        let Body::Archive { entries, .. } = doc.body else { panic!("not an archive") };
+        assert_eq!((entries[0].name.as_str(), entries[0].size), ("HELLO.TXT", 5));
     }
 }

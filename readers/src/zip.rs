@@ -5,9 +5,19 @@
 use crate::schema::Entry;
 use std::io::Read;
 
-/// A ZIP's central directory: every member's name, sizes and method.
-pub fn zip_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
-    // The end-of-central-directory record is within the last 64 KiB + 22.
+/// One member as the central directory describes it.
+pub struct Member {
+    pub name: String,
+    pub size: u64,
+    pub packed: u64,
+    pub method: u16,
+    /// The local header's position in the file.
+    pub offset: usize,
+}
+
+/// A ZIP's central directory: every member, as it is stored (local header
+/// sizes may be zero for a streamed entry; the directory's are not).
+pub fn zip_members(bytes: &[u8]) -> Result<Vec<Member>, String> {
     let tail_at = bytes.len().saturating_sub(66_000);
     let tail = &bytes[tail_at..];
     let eocd = tail
@@ -16,7 +26,13 @@ pub fn zip_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
         .ok_or("no ZIP central directory: the file is cut or not a ZIP")?;
     let e = &tail[eocd..];
     let count = u16::from_le_bytes([e[10], e[11]]) as usize;
-    let cd = u32::from_le_bytes([e[16], e[17], e[18], e[19]]) as usize + tail_at;
+    let mut cd = u32::from_le_bytes([e[16], e[17], e[18], e[19]]) as usize;
+    // A self-extracting ZIP or a CRX has a prefix before the archive; the
+    // directory's own offset is from the archive's first local header.
+    let prefix = bytes.windows(4).position(|w| w == b"PK\x03\x04").unwrap_or(0);
+    if bytes.get(cd..cd + 4) != Some(b"PK\x01\x02") && bytes.get(prefix + cd..prefix + cd + 4) == Some(b"PK\x01\x02") {
+        cd += prefix;
+    }
     if cd >= bytes.len() {
         return Err("the ZIP's central directory is past the file: it is cut".into());
     }
@@ -34,11 +50,23 @@ pub fn zip_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
             return Err("the ZIP's names run past the file: it is cut".into());
         }
         let name = String::from_utf8_lossy(&bytes[name_at..name_at + name_len]).into_owned();
-        out.push(Entry {
-            name,
-            size,
-            packed,
-            method: match method {
+        let offset =
+            u32::from_le_bytes([bytes[at + 42], bytes[at + 43], bytes[at + 44], bytes[at + 45]]) as usize + prefix;
+        out.push(Member { name, size, packed, method, offset });
+        at = name_at + name_len + extra + comment;
+    }
+    Ok(out)
+}
+
+/// A ZIP's members: their names, sizes and methods.
+pub fn zip_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
+    Ok(zip_members(bytes)?
+        .into_iter()
+        .map(|m| Entry {
+            name: m.name,
+            size: m.size,
+            packed: m.packed,
+            method: match m.method {
                 0 => "stored",
                 8 => "deflate",
                 9 => "deflate64",
@@ -49,38 +77,31 @@ pub fn zip_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
             }
             .into(),
             note: String::new(),
-        });
-        at = name_at + name_len + extra + comment;
-    }
-    Ok(out)
+        })
+        .collect())
 }
 
-/// One ZIP member's bytes (stored or deflated).
+/// One ZIP member's bytes (stored or deflated), read by the central
+/// directory's sizes (a streamed local header carries none).
 pub fn zip_read(bytes: &[u8], name: &str) -> Result<Vec<u8>, String> {
-    let at = bytes.windows(4).position(|w| w == b"PK\x03\x04").ok_or("not a ZIP")?;
-    let mut at = at;
-    while at + 30 <= bytes.len() && &bytes[at..at + 4] == b"PK\x03\x04" {
-        let method = u16::from_le_bytes([bytes[at + 8], bytes[at + 9]]);
-        let packed = u32::from_le_bytes([bytes[at + 18], bytes[at + 19], bytes[at + 20], bytes[at + 21]]) as usize;
-        let name_len = u16::from_le_bytes([bytes[at + 26], bytes[at + 27]]) as usize;
-        let extra = u16::from_le_bytes([bytes[at + 28], bytes[at + 29]]) as usize;
-        let name_at = at + 30;
-        let got = String::from_utf8_lossy(&bytes[name_at..(name_at + name_len).min(bytes.len())]).into_owned();
-        let data_at = name_at + name_len + extra;
-        if data_at + packed > bytes.len() {
-            return Err(format!("{name}: its bytes run past the file: it is cut"));
-        }
-        if got == name || got.trim_end_matches('/') == name {
-            let raw = &bytes[data_at..data_at + packed];
-            return match method {
-                0 => Ok(raw.to_vec()),
-                8 => inflate(raw),
-                m => Err(format!("{name}: compressed with method {m}, which this reader does not open")),
-            };
-        }
-        at = data_at + packed;
+    let member = zip_members(bytes)?
+        .into_iter()
+        .find(|m| m.name == name || m.name.trim_end_matches('/') == name)
+        .ok_or_else(|| format!("{name}: no such member"))?;
+    let at = member.offset;
+    if at + 30 > bytes.len() {
+        return Err(format!("{name}: its local header is past the file"));
     }
-    Err(format!("{name}: no such member"))
+    let name_len = u16::from_le_bytes([bytes[at + 26], bytes[at + 27]]) as usize;
+    let extra = u16::from_le_bytes([bytes[at + 28], bytes[at + 29]]) as usize;
+    let data_at = at + 30 + name_len + extra;
+    let end = data_at + member.packed as usize;
+    let raw = bytes.get(data_at..end).ok_or_else(|| format!("{name}: its bytes run past the file: it is cut"))?;
+    match member.method {
+        0 => Ok(raw.to_vec()),
+        8 => inflate(raw),
+        m => Err(format!("{name}: compressed with method {m}, which this reader does not open")),
+    }
 }
 
 /// Raw DEFLATE (RFC 1951), for ZIP members and PDF streams.
@@ -210,5 +231,14 @@ pub(crate) mod tests {
         assert_eq!(entries.len(), 1);
         assert_eq!((entries[0].name.as_str(), entries[0].size), ("hello.txt", 8));
         assert_eq!(zip_read(&zip, "hello.txt").unwrap(), b"hi there");
+    }
+
+    #[test]
+    fn a_streamed_entry_reads_by_its_central_sizes() {
+        let mut zip = stored_zip("streamed.txt", b"hello");
+        zip[6..8].copy_from_slice(&8u16.to_le_bytes()); // bit 3: sizes follow
+        zip[18..22].copy_from_slice(&0u32.to_le_bytes());
+        zip[22..26].copy_from_slice(&0u32.to_le_bytes());
+        assert_eq!(zip_read(&zip, "streamed.txt").unwrap(), b"hello");
     }
 }
