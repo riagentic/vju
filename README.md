@@ -87,6 +87,13 @@ they are not. ZIP, TAR, gzip, xz, bzip2, zstd, cpio, ar, deb and ISO 9660
 list their members; 7z, RAR and CAB list theirs through the 7-Zip tool
 when it is installed.
 
+AVI, WMV/WMA, FLV, 3GP, M2TS, AIFF and AMR play through ffmpeg when it is
+installed: each is converted once (WebM with VP8 and Opus for a film, Ogg
+Opus for sound) into `$XDG_CACHE_HOME/view-media`, kept under a gigabyte.
+Without ffmpeg they open with their container, codec and duration, and say
+so. `$VIEW_FFMPEG` names another ffmpeg; `$VIEW_MEDIA_CACHE` another
+folder.
+
 **The browser does the easy half.** HTML opens in a sandboxed frame;
 pictures, audio and video are served over the window's own
 `aio://app/file/…` route. Only what a browser cannot show (PDF text,
@@ -142,7 +149,7 @@ looked in when one is missing.
 
 ```sh
 ax dev view       # the window; a Rust edit hot-patches, CSS shows at once
-ax test view      # 94 tests: schema, registry, every util, the window
+ax test view      # 119 tests: schema, registry, every util, the window
 ax lint view      # hooks, a11y, contrast, clippy
 ```
 

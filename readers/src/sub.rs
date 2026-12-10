@@ -147,16 +147,17 @@ fn parse_microdvd(text: &str) -> Vec<Cue> {
     let mut out = Vec::new();
     for line in text.lines() {
         let t = line.trim();
-        let Some(close) = t.find('}') else { continue };
-        let start = t[1..close].parse::<u64>().unwrap_or(0);
-        let rest = &t[close + 1..];
-        let Some(close2) = rest.find('}') else { continue };
-        let end = rest[1..close2].parse::<u64>().unwrap_or(0);
-        out.push(Cue {
-            at: format!("{:.3}", start as f64 / 25.0),
-            to: format!("{:.3}", end as f64 / 25.0),
-            text: rest[close2 + 1..].replace('|', "\n"),
-        });
+        let Some(first) = t.strip_prefix('{') else { continue };
+        let Some(close) = first.find('}') else { continue };
+        let start = first[..close].parse::<u64>().unwrap_or(0);
+        let Some(second) = first.get(close + 1..).and_then(|r| r.strip_prefix('{')) else { continue };
+        let Some(close2) = second.find('}') else { continue };
+        let end = second[..close2].parse::<u64>().unwrap_or(0);
+        let text = second[close2 + 1..].replace('|', "\n");
+        if text.trim().is_empty() {
+            continue;
+        }
+        out.push(Cue { at: format!("{:.3}", start as f64 / 25.0), to: format!("{:.3}", end as f64 / 25.0), text });
     }
     out
 }
@@ -188,6 +189,14 @@ mod tests {
         let cues = parse_ass(s);
         assert_eq!(cues.len(), 1);
         assert_eq!(cues[0].text, "Hi\nthere");
+    }
+
+    #[test]
+    fn malformed_microdvd_text_is_skipped_not_sliced() {
+        // A two-byte letter before `}` used to cut inside the character.
+        let cues = parse_microdvd("Þ}\n{1}{2}Hi\n{}{}\n");
+        assert_eq!(cues.len(), 1);
+        assert_eq!(cues[0].text, "Hi");
     }
 
     #[test]

@@ -6,6 +6,47 @@ SemVer tags that match the version the built app reports.
 
 ## [Unreleased]
 
+## [0.1.29] - 2026-12-10
+
+The containers the window could not play now play, when ffmpeg is there.
+
+### Added
+
+- AVI, WMV/WMA, FLV, 3GP, M2TS, AIFF and AMR are converted once with
+  ffmpeg to WebM (VP8 and Opus) or Ogg Opus, cached per version of the
+  file, and played by the window. A conversion has 40 s; the cache is
+  pruned to a gigabyte. Without ffmpeg the details stay and name what to
+  install.
+
+### Fixed
+
+- A conversion that fails keeps ffmpeg's last line as its reason, and is
+  not retried for ten minutes. A `.wma` is named Windows Media audio, not
+  video.
+
+## [0.1.26] - 2026-12-10
+
+An audit of real files, not just their names: every format that could be
+made here was made, read, truncated and mangled.
+
+### Fixed
+
+- A ZIP or OLE2 container whose members name no kind keeps the name it
+  was given: wheel, nupkg, vsix, ipa, xps, 3mf, dwf, Pages, Numbers,
+  Keynote, xlsb, MSI, MDB. A PEM block is a certificate, request, key or
+  CRL by its label, not always a private key. A notebook, GeoJSON or
+  JSON5 keeps its own view over bare JSON or CSV.
+- CSV rows are a lead, not a signature: `.swift`, `.r`, `.awk`, `.nim`
+  and `.json5` stay themselves instead of opening as a table.
+- TGA is told from ICO, AppImage from ELF, NES from a bare binary and
+  Ogg Opus from Ogg by their own headers.
+- PowerPoint 97 text reads: a slide's atoms live inside container
+  records, which the walker skipped.
+- DDS pictures decode: `image` ships the decoder but disables its
+  loader, so the DXT kinds are decoded directly and an uncompressed
+  surface from its channel masks.
+- A cut SQLite header and a malformed MicroDVD line no longer panic.
+
 ## [0.1.21] - 2026-12-10
 
 Every known file opens, a folder walks with the arrow keys, and `f` fills

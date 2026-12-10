@@ -31,6 +31,24 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         let doc = if gzipped { doc.note("unzipped for the window") } else { doc };
         return Ok(doc.body(Body::Image { src, width: w, height: h, frames: 1 }));
     }
+    // `image` 0.25 ships a DDS decoder but turns its loader off; call the
+    // decoder directly. A DDS neither it nor the header can read still
+    // says what it is, and shows its bytes under that.
+    if id == "dds"
+        && let Some((w, h)) = dims_of(path, &id)
+    {
+        doc = doc.meta("dimensions", format!("{w} × {h}"));
+        return Ok(match decoded(path) {
+            Ok(png) => doc
+                .summary(format!("{} · {w} × {h} · decoded", fmt.label()))
+                .note("decoded to PNG for the window")
+                .body(Body::Image { src: aio_local(&png), width: w, height: h, frames: 1 }),
+            Err(e) => doc.note(format!("cannot read its pixels: {e}")).body(Body::unsupported(format!(
+                "{}: no preview is available ({e})",
+                fmt.label()
+            ))),
+        });
+    }
     // AVIF is the browser's to decode: the window serves the file as it is.
     if id == "avif" {
         let (w, h) = dims_of(path, &id).unwrap_or((0, 0));
@@ -111,13 +129,65 @@ fn decoded(path: &Path) -> Result<std::path::PathBuf, String> {
     Ok(out)
 }
 
+/// A DirectDraw surface: `image`'s decoder for the DXT kinds (its loader
+/// skips DDS), and the masks for an uncompressed one.
+fn dds_image(path: &Path) -> Result<image::DynamicImage, String> {
+    let b = std::fs::read(path).map_err(|e| e.to_string())?;
+    if b.len() < 128 || &b[..4] != b"DDS " {
+        return Err("not a DDS file".into());
+    }
+    let at = |at: usize| -> u32 { b.get(at..at + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]])).unwrap_or(0) };
+    let fourcc = &b[84..88];
+    if matches!(fourcc, b"DXT1" | b"DXT3" | b"DXT5" | b"DX10") {
+        let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
+        let decoder = image::codecs::dds::DdsDecoder::new(std::io::BufReader::new(file)).map_err(|e| e.to_string())?;
+        return image::DynamicImage::from_decoder(decoder).map_err(|e| e.to_string());
+    }
+    let (width, height, bpp) = (at(16), at(12), at(88) as usize);
+    if width == 0 || height == 0 || !(bpp == 24 || bpp == 32) {
+        return Err(format!("its pixels are {bpp}-bit with no readable mask"));
+    }
+    let bytes = bpp / 8;
+    let masks = [at(92), at(96), at(100), at(104)];
+    let pitch = (at(20) as usize).max(width as usize * bytes);
+    let mut img = image::RgbaImage::new(width, height);
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let base = 128 + y * pitch + x * bytes;
+            let Some(px) = b.get(base..base + bytes) else { continue };
+            let mut v = 0u32;
+            for (i, byte) in px.iter().enumerate() {
+                v |= (*byte as u32) << (8 * i);
+            }
+            let mut out = [0u8; 4];
+            for (c, mask) in masks.iter().enumerate() {
+                if *mask == 0 {
+                    out[c] = 255;
+                    continue;
+                }
+                let shift = mask.trailing_zeros();
+                let max = mask >> shift;
+                let val = (v & mask) >> shift;
+                out[c] = ((val as u64 * 255 + max as u64 / 2) / max as u64) as u8;
+            }
+            img.put_pixel(x as u32, y as u32, image::Rgba(out));
+        }
+    }
+    Ok(image::DynamicImage::ImageRgba8(img))
+}
+
 fn decode_png(path: &Path) -> Result<Vec<u8>, String> {
-    let img = image::ImageReader::open(path)
-        .map_err(|e| e.to_string())?
-        .with_guessed_format()
-        .map_err(|e| e.to_string())?
-        .decode()
-        .map_err(|e| e.to_string())?;
+    let dds = path.extension().is_some_and(|e| e.eq_ignore_ascii_case("dds"));
+    let img = if dds {
+        dds_image(path)?
+    } else {
+        image::ImageReader::open(path)
+            .map_err(|e| e.to_string())?
+            .with_guessed_format()
+            .map_err(|e| e.to_string())?
+            .decode()
+            .map_err(|e| e.to_string())?
+    };
     // A very large picture is shown smaller: the view scales it anyway, and
     // a 100 MP PNG as a data URL would weigh more than the file.
     let img = if img.width() > 4096 || img.height() > 4096 { img.thumbnail(4096, 4096) } else { img };
@@ -191,7 +261,9 @@ fn svg_size(text: &str) -> Option<(u32, u32)> {
 fn dims_of(path: &Path, id: &str) -> Option<(u32, u32)> {
     let head = crate::detect::read_head(path, 1 << 20).ok()?;
     let be = |at: usize| -> Option<u32> { head.get(at..at + 4).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]])) };
+    let le = |at: usize| -> Option<u32> { head.get(at..at + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]])) };
     match id {
+        "dds" if head.len() >= 20 => Some((le(16)?, le(12)?)),
         "psd" if head.len() >= 22 => Some((be(18)?, be(14)?)),
         "xcf" if head.len() >= 22 => Some((be(14)?, be(18)?)),
         "heic" | "avif" | "jxl" => ispe(&head),
@@ -213,6 +285,11 @@ fn doc_size(path: &Path) -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::sync::Mutex;
+
+    /// The two tests below decode into the one shared cache folder and then
+    /// remove it; a lock keeps one from deleting it under the other.
+    static CACHE: Mutex<()> = Mutex::new(());
 
     #[test]
     fn a_path_becomes_a_file_url_with_escapes() {
@@ -237,6 +314,7 @@ mod tests {
 
     #[test]
     fn a_format_the_window_lacks_is_decoded_once_to_a_file() {
+        let _cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
         let p = crate::scratch::file("dot.tiff", b"");
         image::RgbImage::new(2, 3).save(&*p).unwrap();
         let src = |d: Doc| match d.body {
@@ -252,6 +330,34 @@ mod tests {
         let copy = decoded(&p).unwrap();
         std::fs::remove_file(&copy).unwrap();
         // The shared cache folder goes too, when nothing else is in it.
+        _ = std::fs::remove_dir(copy.parent().unwrap());
+    }
+
+    #[test]
+    fn an_uncompressed_dds_is_decoded_from_its_masks() {
+        let _cache = CACHE.lock().unwrap_or_else(|e| e.into_inner());
+        let dds = |w: u32, h: u32, px: &[u8]| -> Vec<u8> {
+            let mut b = b"DDS ".to_vec();
+            for n in [124u32, 0x100f, h, w, w * 3, 0, 0] {
+                b.extend(n.to_le_bytes());
+            }
+            b.extend([0u8; 44]); // reserved
+            for n in [32u32, 0x40, 0, 24, 0xff0000, 0x00ff00, 0x0000ff, 0] {
+                b.extend(n.to_le_bytes());
+            }
+            b.extend(0x1000u32.to_le_bytes()); // caps
+            b.extend([0u8; 12]); // caps 2..4
+            b.extend(0u32.to_le_bytes()); // reserved 2
+            b.extend(px);
+            b
+        };
+        let p = crate::scratch::file("dot.dds", &dds(2, 1, &[0, 0, 255, 0, 255, 0]));
+        let doc = read(&p, Some("dds")).unwrap();
+        let Body::Image { width, height, src, .. } = doc.body else { panic!("{:?}", doc.body) };
+        assert_eq!((width, height), (2, 1));
+        assert!(src.ends_with(".png"), "{src}");
+        let copy = decoded(&p).unwrap();
+        std::fs::remove_file(&copy).unwrap();
         _ = std::fs::remove_dir(copy.parent().unwrap());
     }
 

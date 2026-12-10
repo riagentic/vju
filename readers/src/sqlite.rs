@@ -16,13 +16,20 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     if !bytes.starts_with(b"SQLite format 3\x00") {
         return Err("not a SQLite database: its header is missing".into());
     }
-    let page_size = u16::from_be_bytes([bytes[16], bytes[17]]) as usize;
-    let write_version = bytes[18];
-    let read_version = bytes[19];
-    let change_counter = u32::from_be_bytes([bytes[24], bytes[25], bytes[26], bytes[27]]);
-    let pages = u32::from_be_bytes([bytes[28], bytes[29], bytes[30], bytes[31]]);
-    let user_version = u32::from_be_bytes([bytes[60], bytes[61], bytes[62], bytes[63]]);
-    let encoding = match u32::from_be_bytes([bytes[56], bytes[57], bytes[58], bytes[59]]) as u16 {
+    // The 100-byte header holds every field below: a file cut inside it is
+    // named, never indexed past its end.
+    let head = bytes.get(..100).ok_or("its header is cut: the database is shorter than 100 bytes")?;
+    let page_size = match u16::from_be_bytes([head[16], head[17]]) {
+        1 => 65536,
+        n if n.is_power_of_two() => n as usize,
+        _ => return Err("its header has no valid page size".into()),
+    };
+    let write_version = head[18];
+    let read_version = head[19];
+    let change_counter = u32::from_be_bytes([head[24], head[25], head[26], head[27]]);
+    let pages = u32::from_be_bytes([head[28], head[29], head[30], head[31]]);
+    let user_version = u32::from_be_bytes([head[60], head[61], head[62], head[63]]);
+    let encoding = match u32::from_be_bytes([head[56], head[57], head[58], head[59]]) as u16 {
         1 => "UTF-8",
         2 => "UTF-16 LE",
         3 => "UTF-16 BE",
@@ -248,4 +255,25 @@ fn btree_page(bytes: &[u8], page_size: usize, page: usize) -> Option<(bool, usiz
     let right = u32::from_be_bytes([head[8], head[9], head[10], head[11]]) as usize;
     kids.push(right);
     Some((false, 0, kids))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn a_header_cut_before_its_fields_is_named_not_indexed_past() {
+        let p = crate::scratch::file("cut.sqlite", b"SQLite format 3\x00");
+        let e = read(&p, Some("sqlite")).unwrap_err();
+        assert!(e.contains("header is cut"), "{e}");
+    }
+
+    #[test]
+    fn a_header_with_no_page_size_is_refused() {
+        let mut b = b"SQLite format 3\x00".to_vec();
+        b.resize(100, 0);
+        let p = crate::scratch::file("zero.sqlite", &b);
+        let e = read(&p, Some("sqlite")).unwrap_err();
+        assert!(e.contains("page size"), "{e}");
+    }
 }

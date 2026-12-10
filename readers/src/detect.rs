@@ -122,6 +122,7 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         (b"FORM", "aiff", "audio/aiff", "AIFF header"),
         (b"MThd", "midi", "audio/midi", "MIDI header"),
         (b"#!AMR", "amr", "audio/amr", "AMR header"),
+        (b"NES\x1a", "rom", "application/x-nes-rom", "NES header"),
         (b"\x00\x00\x01\xba", "mpeg", "video/mpeg", "MPEG program stream"),
         (b"\x00\x00\x01\xb3", "mpeg", "video/mpeg", "MPEG video stream"),
         (b"#!", "shell", "text/x-sh", "shebang line"),
@@ -162,6 +163,23 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
             return None;
         };
         best = Some((id, "text/x-sh", "interpreter line"));
+    }
+    // A TGA's header starts as an ICO's: `00 00 01 00` or `02 00`, with
+    // zeros where an icon keeps its count. A count is never zero.
+    if best.map(|(id, ..)| id) == Some("ico") && m.len() >= 18 && m[4] == 0 && m[5] == 0 {
+        best = Some(("tga", "image/x-tga", "TGA header"));
+    }
+    // An AppImage is an ELF whose header carries its own magic at 8.
+    if best.map(|(id, ..)| id) == Some("elf")
+        && m.len() >= 11
+        && &m[8..10] == b"AI"
+        && matches!(m[10], 1 | 2)
+    {
+        best = Some(("appimage", "application/x-appimage", "AppImage header"));
+    }
+    // Ogg carries Vorbis, Opus and others; `OpusHead` names one.
+    if best.map(|(id, ..)| id) == Some("ogg") && m.windows(8).any(|w| w == b"OpusHead") {
+        best = Some(("opus", "audio/opus", "Ogg Opus header"));
     }
     // RIFF holds WAV and AVI (and WebP).
     if best.map(|(id, ..)| id) == Some("wav") && m.len() >= 12 {
@@ -237,6 +255,12 @@ fn zip_kind(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
             "odp",
             "application/vnd.oasis.opendocument.presentation",
             "OpenDocument deck",
+        ),
+        (
+            "xl/workbook.bin",
+            "xlsb",
+            "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
+            "Excel binary container",
         ),
         (
             "word/",
@@ -320,7 +344,6 @@ fn textual(head: &[u8]) -> Option<(&'static str, &'static str, &'static str, boo
         ("diff --git", "diff", "text/x-diff", false),
         ("--- ", "diff", "text/x-diff", true),
         ("+++ ", "diff", "text/x-diff", true),
-        ("-----begin ", "key", "application/x-pem-file", false),
         ("BEGIN:VCALENDAR", "ical", "text/calendar", false),
         ("BEGIN:VCARD", "vcard", "text/vcard", false),
         ("WEBVTT", "vtt", "text/vtt", false),
@@ -337,6 +360,21 @@ fn textual(head: &[u8]) -> Option<(&'static str, &'static str, &'static str, boo
             return Some((format.id, mime, "its first line says so", *weak));
         }
     }
+    // A PEM block's label is its kind: a certificate is no private key.
+    if lower.starts_with("-----begin ") {
+        let label = lower.lines().next().unwrap_or("");
+        let (id, why) = if label.contains("certificate request") {
+            ("csr", "a certificate request")
+        } else if label.contains("certificate") {
+            ("pem", "a PEM certificate")
+        } else if label.contains("crl") {
+            ("crl", "a certificate revocation list")
+        } else {
+            ("key", "a PEM private key")
+        };
+        let format = registry::by_id(id)?;
+        return Some((format.id, format.mime, why, false));
+    }
     // An ASCII STL names its triangles (`facet normal …`).
     if lower.starts_with("solid") && lower.contains("facet") {
         let format = registry::by_id("stl")?;
@@ -352,7 +390,9 @@ fn textual(head: &[u8]) -> Option<(&'static str, &'static str, &'static str, boo
     if let Some(h) = lines.next() {
         let commas = h.matches(',').count();
         if commas > 0 && lines.clone().take(3).all(|l| l.matches(',').count() == commas) {
-            return Some(("csv", "text/csv", "comma-separated rows", false));
+            // Rows with commas are a lead, not a signature: a `.r` or
+            // `.swift` file has them too, and its name is the better word.
+            return Some(("csv", "text/csv", "comma-separated rows", true));
         }
     }
     None
@@ -382,10 +422,7 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
     if let Some((id, mime, why)) = magic(head) {
         // Every OLE2 file opens the same way; when its streams did not say
         // which (an old `Book` instead of `Workbook`), its name still does.
-        if id == "doc"
-            && why.starts_with("OLE2")
-            && let Some(n) = named.filter(|n| matches!(n.id, "doc" | "xls" | "ppt"))
-        {
+        if id == "doc" && why.starts_with("OLE2") && let Some(n) = named.filter(|n| ole_named(n)) {
             return Guess {
                 format: n,
                 mime: n.mime,
@@ -404,6 +441,17 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
                     mime: n.mime,
                     sure: Sure::Guess,
                     why: "a gzipped SVG, by its name".into(),
+                    ext,
+                };
+            }
+            // A ZIP whose members did not name its kind (an Excel binary
+            // workbook, an Apple package, a wheel): its name does.
+            if id == "zip" && let Some(n) = named.filter(|n| zip_named(n)) {
+                return Guess {
+                    format: n,
+                    mime: n.mime,
+                    sure: Sure::Guess,
+                    why: "an archive, by its name".into(),
                     ext,
                 };
             }
@@ -428,8 +476,24 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
         if let Some((id, mime, why, weak)) = textual(head) {
             // A named text format outranks a weak lead (markdown's `---` is
             // no YAML), not a real signature (`<svg>`, a JSON body).
-            if weak && let Some(n) = named.filter(|n| n.family == Family::Text && n.id != "txt") {
+            if weak
+                && let Some(n) = named.filter(|n| {
+                    matches!(n.family, Family::Text | Family::Data | Family::Table) && n.id != "txt"
+                })
+            {
                 return Guess { format: n, mime: n.mime, sure: Sure::Guess, why: "its name".into(), ext };
+            }
+            // A certificate body named `.crt` is a CRT; its label already
+            // said it is no private key.
+            if let Some(n) = named.filter(|n| n.family == Family::Cert && pem_fits(id, n)) {
+                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: why.into(), ext };
+            }
+            // A notebook or a GeoJSON file is JSON, and its name says
+            // which: the reader has a better view than a bare tree.
+            if id == "json"
+                && let Some(n) = named.filter(|n| matches!(n.id, "ipynb" | "geojson" | "jsonl" | "hjson" | "json5"))
+            {
+                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: "its name, a JSON document".into(), ext };
             }
             let format = registry::by_id(id).expect("a textual detection names a known format");
             // An SVG usually opens with the XML declaration: a file named
@@ -478,6 +542,52 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
 fn ext_names(format: &registry::Format, name: &str) -> bool {
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     format.exts.contains(&ext)
+}
+
+/// A format a ZIP's name may name when its members named no other: an
+/// Office document, a package, or an Excel binary workbook.
+fn zip_named(f: &Format) -> bool {
+    matches!(
+        f.id,
+        "docx"
+            | "xlsx"
+            | "pptx"
+            | "odt"
+            | "ods"
+            | "odp"
+            | "epub"
+            | "pages"
+            | "numbers"
+            | "keynote"
+            | "jar"
+            | "apk"
+            | "crx"
+            | "whl"
+            | "nupkg"
+            | "vsix"
+            | "ipa"
+            | "xps"
+            | "3mf"
+            | "dwf"
+            | "xlsb"
+    )
+}
+
+/// A format an OLE2 container's name may name when its streams named no
+/// Word, Excel or PowerPoint document of their own.
+fn ole_named(f: &Format) -> bool {
+    matches!(f.id, "doc" | "xls" | "ppt" | "msi" | "mdb" | "vsd" | "pub" | "one")
+}
+
+/// Whether a PEM block of kind `id` may carry the name `n`.
+fn pem_fits(id: &str, n: &Format) -> bool {
+    match id {
+        "pem" => matches!(n.id, "pem" | "crt"),
+        "csr" => n.id == "csr",
+        "crl" => n.id == "crl",
+        "key" => n.id == "key",
+        _ => false,
+    }
 }
 
 /// The first `n` bytes of `path` (fewer if it is shorter).
@@ -559,6 +669,104 @@ mod tests {
         }
         let g = detect_bytes(&gz, Some("svgz"));
         assert_eq!(g.format.id, "svg");
+    }
+
+    #[test]
+    fn a_name_keeps_its_text_format_over_a_comma_lead() {
+        for (name, body, id) in [
+            ("a.swift", "func add(_ a: Int, _ b: Int) -> Int { a + b }\nprint(add(1, 2))\n", "swift"),
+            ("a.r", "add <- function(a, b) a + b\nprint(add(1, 2))\n", "r"),
+            ("a.awk", "BEGIN { FS = \",\" }\n{ print $1, $2 }\n", "awk"),
+            ("a.nim", "proc add(a, b: int): int = a + b\necho add(1, 2)\n", "nim"),
+            ("a.jsonl", "{\"a\": 1}\n{\"a\": 2}\n", "jsonl"),
+            ("a.json5", "{name: \"Ada\", age: 36,}\n", "json5"),
+        ] {
+            let ext = name.rsplit('.').next().unwrap();
+            let g = detect_bytes(body.as_bytes(), Some(ext));
+            assert_eq!(g.format.id, id, "{name} detected as {} ({})", g.format.id, g.why);
+        }
+    }
+
+    #[test]
+    fn a_notebook_and_a_geojson_keep_their_own_view() {
+        let nb = br#"{"cells": [], "metadata": {}, "nbformat": 4}"#;
+        assert_eq!(detect_bytes(nb, Some("ipynb")).format.id, "ipynb");
+        let geo = br#"{"type": "FeatureCollection", "features": []}"#;
+        assert_eq!(detect_bytes(geo, Some("geojson")).format.id, "geojson");
+        assert_eq!(detect_bytes(nb, Some("txt")).format.id, "json");
+    }
+
+    fn zip_head() -> Vec<u8> {
+        let mut b = b"PK\x03\x04".to_vec();
+        b.extend([0u8; 26]);
+        b.extend_from_slice(b"data.txt");
+        b
+    }
+
+    #[test]
+    fn a_zip_whose_members_say_nothing_takes_its_name() {
+        for (ext, id) in [
+            ("whl", "whl"),
+            ("nupkg", "nupkg"),
+            ("vsix", "vsix"),
+            ("ipa", "ipa"),
+            ("xps", "xps"),
+            ("3mf", "3mf"),
+            ("dwf", "dwf"),
+            ("pages", "pages"),
+            ("numbers", "numbers"),
+            ("key", "keynote"),
+            ("xlsb", "xlsb"),
+        ] {
+            assert_eq!(detect_bytes(&zip_head(), Some(ext)).format.id, id, ".{ext}");
+        }
+        let mut docx = zip_head();
+        docx.truncate(30);
+        docx.extend_from_slice(b"word/document.xml");
+        assert_eq!(detect_bytes(&docx, Some("zip")).format.id, "docx");
+    }
+
+    #[test]
+    fn an_ole2_container_without_its_streams_takes_its_name() {
+        let mut b = b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1".to_vec();
+        b.extend([0u8; 504]);
+        for (ext, id) in [("msi", "msi"), ("mdb", "mdb"), ("doc", "doc")] {
+            assert_eq!(detect_bytes(&b, Some(ext)).format.id, id, ".{ext}");
+        }
+    }
+
+    #[test]
+    fn a_pem_block_is_named_by_its_label_and_its_name() {
+        let cert = b"-----BEGIN CERTIFICATE-----\nMIIB\n-----END CERTIFICATE-----\n";
+        assert_eq!(detect_bytes(cert, Some("pem")).format.id, "pem");
+        assert_eq!(detect_bytes(cert, Some("crt")).format.id, "crt");
+        assert_eq!(detect_bytes(cert, Some("txt")).format.id, "pem");
+        let csr = b"-----BEGIN CERTIFICATE REQUEST-----\nMIIB\n-----END CERTIFICATE REQUEST-----\n";
+        assert_eq!(detect_bytes(csr, Some("csr")).format.id, "csr");
+        let key = b"-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n";
+        assert_eq!(detect_bytes(key, None).format.id, "key");
+    }
+
+    #[test]
+    fn an_appimage_a_nes_a_tga_and_opus_are_named_by_their_headers() {
+        let mut elf = b"\x7fELF\x02\x01\x01".to_vec();
+        elf.extend([0u8; 1]);
+        elf.extend_from_slice(b"AI\x02");
+        elf.extend([0u8; 32]);
+        assert_eq!(detect_bytes(&elf, None).format.id, "appimage");
+        let mut plain = b"\x7fELF\x02\x01\x01".to_vec();
+        plain.extend([0u8; 32]);
+        assert_eq!(detect_bytes(&plain, None).format.id, "elf");
+        assert_eq!(detect_bytes(b"NES\x1a\x01\x02", Some("nes")).format.id, "rom");
+        let mut tga = vec![0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 6, 0, 24, 0];
+        tga.extend([0u8; 4]);
+        assert_eq!(detect_bytes(&tga, Some("tga")).format.id, "tga");
+        let ico = b"\x00\x00\x01\x00\x01\x00\x10\x10\x00\x00\x01\x00\x20\x00";
+        assert_eq!(detect_bytes(ico, Some("ico")).format.id, "ico");
+        let mut opus = b"OggS\x00\x02".to_vec();
+        opus.extend([0u8; 9]);
+        opus.extend_from_slice(b"OpusHead");
+        assert_eq!(detect_bytes(&opus, Some("ogg")).format.id, "opus");
     }
 
     #[test]

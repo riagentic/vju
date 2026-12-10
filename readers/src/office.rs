@@ -734,34 +734,45 @@ fn sst_strings(d: &[u8]) -> Vec<String> {
 }
 
 /// A PowerPoint 97 stream's text atoms, in reading order, once each.
+///
+/// The stream is a tree: a slide's text lives inside its container record,
+/// so a walk that skips a container's body finds nothing. Descend, and
+/// read the atoms at every level.
 fn ppt_text(b: &[u8]) -> String {
     use std::collections::HashSet;
-    let mut seen = HashSet::new();
-    let mut lines = Vec::new();
-    let mut at = 0usize;
-    let mut guard = 0usize;
-    while at + 8 <= b.len() && guard < 1_000_000 {
-        guard += 1;
-        let kind = u16le(b, at + 2).unwrap_or(0);
-        let len = u32le(b, at + 4).unwrap_or(0) as usize;
-        let Some(data) = b.get(at + 8..at + 8 + len) else { break };
-        let text = match kind {
-            0x0FA0 => utf16le(data), // TextCharsAtom
-            0x0FA8 => cp1252(data),  // TextBytesAtom
-            0x0FBA => cp1252(data),  // CString
-            _ => String::new(),
-        };
-        for line in text.split(['\r', '\n', '\u{0b}']) {
-            let line = line.trim();
-            if line.len() > 1 && seen.insert(line.to_string()) {
-                lines.push(line.to_string());
+    fn walk(b: &[u8], depth: u32, lines: &mut Vec<String>, seen: &mut HashSet<String>) {
+        let mut at = 0usize;
+        while at + 8 <= b.len() && lines.len() < 2000 {
+            let ver = u16le(b, at).unwrap_or(0);
+            let kind = u16le(b, at + 2).unwrap_or(0);
+            let len = u32le(b, at + 4).unwrap_or(0) as usize;
+            let Some(data) = b.get(at + 8..at + 8 + len) else { break };
+            if ver & 0x000F == 0x000F {
+                // A container: its records are the body, not padding.
+                if depth < 32 {
+                    walk(data, depth + 1, lines, seen);
+                }
+            } else {
+                let text = match kind {
+                    0x0FA0 => utf16le(data), // TextCharsAtom
+                    0x0FA8 => cp1252(data),  // TextBytesAtom
+                    0x0FBA => cp1252(data),  // CString
+                    _ => String::new(),
+                };
+                for line in text.split(['\r', '\n', '\u{0b}']) {
+                    let line = line.trim();
+                    if line.len() > 1 && seen.insert(line.to_string()) {
+                        lines.push(line.to_string());
+                    }
+                }
             }
+            // Records are packed exactly: a 4-byte pad would step into the
+            // next record's header.
+            at += 8 + len;
         }
-        if lines.len() > 2000 {
-            break;
-        }
-        at += 8 + ((len + 3) & !3);
     }
+    let mut lines = Vec::new();
+    walk(b, 0, &mut lines, &mut HashSet::new());
     lines.join("\n")
 }
 
@@ -975,6 +986,24 @@ mod tests {
         assert_eq!(doc.summary, "Encrypted Excel workbook");
         let Body::Unsupported { why, .. } = doc.body else { panic!("{:?}", doc.body) };
         assert_eq!(why, "password-protected Excel workbook");
+    }
+
+    #[test]
+    fn a_powerpoint_slide_container_is_read_through() {
+        // A slide container (recVer 0xF) holding one TextCharsAtom: the
+        // text lives inside the body, not beside it.
+        let text: Vec<u8> = "Hello slide".encode_utf16().flat_map(|u| u.to_le_bytes()).collect();
+        let mut atom = Vec::new();
+        atom.extend(0u16.to_le_bytes()); // recVer
+        atom.extend(0x0FA0u16.to_le_bytes()); // TextCharsAtom
+        atom.extend((text.len() as u32).to_le_bytes());
+        atom.extend(text);
+        let mut slide = Vec::new();
+        slide.extend(0x000Fu16.to_le_bytes()); // recVer 0xF: a container
+        slide.extend(0x03E8u16.to_le_bytes()); // Slide
+        slide.extend((atom.len() as u32).to_le_bytes());
+        slide.extend(atom);
+        assert_eq!(ppt_text(&slide), "Hello slide");
     }
 
     #[test]
