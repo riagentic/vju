@@ -1,6 +1,6 @@
 # Formats
 
-view opens **1076 formats** (1754 extensions, 138 file names) in 23 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+view opens **1107 formats** (1781 extensions, 144 file names) in 23 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
 
@@ -898,15 +898,15 @@ As timed cues: each with its start, its end and its text, markup dropped and a s
 | GPAC timed text | `.ttxt` |
 | MPlayer subtitles | `.sub` by its content |
 
-## Executables and binary containers (27)
+## Executables and binary containers (58)
 
 The header's own facts (machine, version, sizes, counts), sections or streams where the format has them, else a hexdump of its first bytes.
 
 | format | extensions |
 |---|---|
-| ELF binary | `.elf` `.so` `.o` `.ko` `.dylib` |
-| Windows executable | `.exe` `.dll` `.sys` `.scr` `.ocx` `.cpl` `.drv` `.efi` `.com` |
-| Mach-O binary | `.macho` |
+| ELF binary | `.elf` `.so` `.o` `.ko` `.axf` |
+| Windows executable | `.exe` `.dll` `.sys` `.scr` `.ocx` `.cpl` `.drv` `.efi` `.com` `.mui` `.pyd` |
+| Mach-O binary | `.macho` `.dylib` |
 | Java class | `.class` |
 | Python bytecode | `.pyc` `.pyo` |
 | Lua bytecode | `.luac` |
@@ -914,7 +914,7 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | Windows installer | `.msi` |
 | macOS disk image | `.dmg` |
 | AppImage | `.appimage` |
-| Binary data | `.bin` `.dat` `.img` `.raw` `.dump` `.mem` `.hex` |
+| Binary data | `.bin` `.dat` `.img` `.raw` `.dump` `.mem` |
 | Rhino model | `.3dm` |
 | 3ds Max scene | `.max` |
 | Microsoft Reader book | `.lit` |
@@ -931,6 +931,37 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | Flash movie | `.swf` |
 | Windows shortcut | `.lnk` |
 | HDF5 data | `.h5` `.hdf5` `.he5` `.nc` |
+| Static library | `.a` `.lib` by its content |
+| COFF object | `.obj` `.o` by its content |
+| Git object | `.bin` by its content |
+| Git pack | `.pack` |
+| Git pack index | `.idx` by its content |
+| Git index | `.bin` by its content |
+| Intel HEX firmware | `.hex` `.ihex` `.ihx` |
+| Motorola S-record | `.srec` `.s19` `.s28` `.s37` `.mot` |
+| TI-TXT firmware | `.txt` by its content |
+| UF2 firmware | `.uf2` |
+| U-Boot image | `.uimage` |
+| Device tree blob | `.dtb` `.dtbo` |
+| FIT image | `.itb` |
+| Android boot image | `.img` by its content |
+| Windows minidump | `.mdmp` |
+| Windows crash dump | `.dmp` by its content |
+| Program database (PDB) | `.pdb` by its content |
+| Java heap dump | `.hprof` |
+| Windows event log | `.evtx` |
+| Windows event log (legacy) | `.evt` |
+| Windows Prefetch | `.pf` by its content |
+| Apple crash report | `.crash`, and `.ips` by its content |
+| systemd journal | `.journal` |
+| Login records | by its name or content |
+| perf profile | by its name or content |
+| gcov coverage data | `.gcda` `.gcno` |
+| LLVM profile data | `.profdata` `.profraw` |
+| Windows thumbnail cache | by its name or content |
+| Recycle Bin record | `.dat` by its content |
+| Windows Help | `.hlp` |
+| Windows resources | `.res` by its content |
 
 ## WebAssembly (1)
 
@@ -1366,6 +1397,12 @@ Names that are a format by themselves, whatever their extension.
 | `feed.json` | JSON Feed |
 | `sitemap.xml` | Sitemap |
 | `strings.xml` | Android string resources |
+| `utmp` | Login records |
+| `wtmp` | Login records |
+| `btmp` | Login records |
+| `perf.data` | perf profile |
+| `thumbs.db` | Windows thumbnail cache |
+| `ehthumbs.db` | Windows thumbnail cache |
 | `game.unx` | GameMaker data |
 | `game.ios` | GameMaker data |
 | `game.droid` | GameMaker data |

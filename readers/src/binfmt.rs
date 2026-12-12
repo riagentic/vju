@@ -98,12 +98,6 @@ pub fn text(b: &[u8]) -> String {
     s.trim().to_string()
 }
 
-/// UTF-16LE text up to its first NUL.
-fn utf16(b: &[u8]) -> String {
-    let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|u| *u != 0).collect();
-    String::from_utf16_lossy(&units).chars().filter(|c| !c.is_control()).collect()
-}
-
 pub fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
     hay.windows(needle.len()).position(|w| w == needle)
 }
@@ -116,11 +110,6 @@ pub fn named(table: &[(u64, &'static str)], k: u64) -> Option<&'static str> {
 /// The name `k` has in `table`, or `what` and its number.
 pub fn pick(table: &[(u64, &'static str)], k: u64, what: &str) -> String {
     named(table, k).map_or_else(|| format!("{what} {k}"), str::to_string)
-}
-
-/// `1 << bits` bytes as a size, when the shift is one a real file has.
-fn pow2(bits: u64) -> String {
-    if bits < 48 { util::size(1 << bits) } else { format!("2^{bits} bytes") }
 }
 
 /// A base-128 varint (protobuf, Avro), advancing `at`.
@@ -138,27 +127,14 @@ fn varint(b: &[u8], at: &mut usize) -> Option<u64> {
 }
 
 /// The facts of a file of format `id` (extension `ext`, lowercase).
-pub fn facts(id: &str, f: Bytes, ext: &str) -> Facts {
+pub fn facts(id: &str, f: Bytes) -> Facts {
     let (b, mut o) = (f.head, Facts::default());
     let _ = match id {
-        "pyc" => pyc(b, &mut o),
         "luac" => luac(b, &mut o),
-        "dex" => dex(b, &mut o),
-        "msi" | "mdb" | "vsd" | "pub" | "one" | "max" | "xlsb" => office(id, b, f.tail, &mut o),
-        "dmg" => dmg(f.tail, &mut o),
-        "pkg" => xar(b, &mut o),
-        "snap" => squashfs(b, &mut o),
-        "wim" => wim(b, &mut o),
-        "vhd" => disk(b, f.tail, &mut o),
-        "rom" => rom(b, f.size, ext, &mut o),
-        "blend" => blend(b, &mut o),
-        "fbx" => fbx(b, &mut o),
-        "glb" => glb(b, &mut o),
-        "skp" => skp(b, f.tail, &mut o),
+        "mdb" | "vsd" | "pub" | "one" | "max" => office(b, f.tail, &mut o),
         "3dm" => rhino(b, &mut o),
         "djvu" => djvu(b, &mut o),
         "chm" => chm(b, &mut o),
-        "mobi" => mobi(b, &mut o),
         "lit" => lit(b, &mut o),
         "parquet" => parquet(b, f.tail, &mut o),
         "avro" => avro(b, &mut o),
@@ -193,41 +169,6 @@ pub fn hint(b: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Python bytecode: the magic number names the interpreter, and the header
-/// after it says how the cache is checked against its source.
-fn pyc(b: &[u8], f: &mut Facts) -> Option<()> {
-    // The last magic number of each 3.x release, 3.0 first.
-    const LAST: [u64; 15] = [3131, 3151, 3180, 3230, 3310, 3351, 3379, 3394, 3413, 3425, 3439, 3495, 3531, 3571, 3649];
-    let magic = le(b, 0, 2)?;
-    if b.get(2..4)? != b"\r\n" {
-        return None;
-    }
-    let version = match magic {
-        62171..=62211 => (2, 7),
-        3000..=3649 => (3, LAST.iter().position(|last| magic <= *last)?),
-        _ => {
-            f.kv("magic number", format!("{magic} (not a Python this reader knows)"));
-            return None;
-        }
-    };
-    f.both("python", format!("Python {}.{}", version.0, version.1));
-    f.kv("magic number", magic.to_string());
-    let (modified, size) = if version >= (3, 7) {
-        let flags = le(b, 4, 4)?;
-        if flags & 1 != 0 {
-            f.kv("checked by", if flags & 2 != 0 { "source hash" } else { "source hash (never checked)" });
-            return Some(());
-        }
-        f.kv("checked by", "source timestamp");
-        (8, Some(12))
-    } else {
-        (4, (version >= (3, 3)).then_some(8))
-    };
-    f.kv("source modified", utc(le(b, modified, 4)? as i64));
-    f.kv("source size", util::size(le(b, size?, 4)?));
-    Some(())
-}
-
 /// Lua bytecode: the version byte, and 5.1/5.2's own description of the
 /// machine it was compiled for.
 fn luac(b: &[u8], f: &mut Facts) -> Option<()> {
@@ -249,37 +190,6 @@ fn luac(b: &[u8], f: &mut Facts) -> Option<()> {
     Some(())
 }
 
-/// A Dalvik executable: its version, and the tables its header counts.
-fn dex(b: &[u8], f: &mut Facts) -> Option<()> {
-    // Meta key, section name, the count's offset, bytes per entry.
-    const TABLES: [(&str, &str, usize, u64); 6] = [
-        ("strings", "string ids", 56, 4),
-        ("types", "type ids", 64, 4),
-        ("prototypes", "proto ids", 72, 12),
-        ("fields", "field ids", 80, 8),
-        ("methods", "method ids", 88, 8),
-        ("classes", "class defs", 96, 32),
-    ];
-    let version = text(b.strip_prefix(b"dex\n")?.get(..3)?);
-    f.both("dex version", format!("version {version}"));
-    f.kv("declared size", util::size(le(b, 32, 4)?));
-    f.kv("byte order", if le(b, 40, 4)? == 0x1234_5678 { "little-endian" } else { "big-endian" });
-    for (key, name, at, each) in TABLES {
-        let (n, off) = (le(b, at, 4)?, le(b, at + 4, 4)?);
-        f.kv(key, n.to_string());
-        if n > 0 {
-            f.part(name, off, n * each, format!("{n} entries"));
-        }
-    }
-    f.lead(util::counted(le(b, 96, 4)? as usize, "class", "classes"));
-    f.lead(util::counted(le(b, 88, 4)? as usize, "method", "methods"));
-    let (size, off) = (le(b, 104, 4)?, le(b, 108, 4)?);
-    if size > 0 {
-        f.part("data", off, size, "");
-    }
-    Some(())
-}
-
 /// A ZIP package: only that it is one, and how many members its end says.
 fn zip(tail: &[u8], f: &mut Facts) {
     f.both("container", "a ZIP package");
@@ -289,28 +199,9 @@ fn zip(tail: &[u8], f: &mut Facts) {
     }
 }
 
-/// An MSI stream's name: the installer packs two of its 64 name characters
-/// into one code unit, and marks a table's stream with U+4840.
-fn msi_name(name: &str) -> String {
-    const SET: &[u8; 64] = b"0123456789ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz._";
-    let mut out = String::new();
-    for c in name.chars() {
-        match c as u32 {
-            u @ 0x3800..0x4800 => {
-                out.push(char::from(SET[((u - 0x3800) & 63) as usize]));
-                out.push(char::from(SET[((u - 0x3800) >> 6) as usize]));
-            }
-            u @ 0x4800..0x4840 => out.push(char::from(SET[(u - 0x4800) as usize])),
-            0x4840 => {}
-            _ => out.push(c),
-        }
-    }
-    out
-}
-
 /// The Office family's own containers: an OLE2 compound file's streams, a
 /// ZIP package, an Access database's engine, a OneNote file's kind.
-fn office(id: &str, b: &[u8], tail: &[u8], f: &mut Facts) -> Option<()> {
+fn office(b: &[u8], tail: &[u8], f: &mut Facts) -> Option<()> {
     const ONE: [u8; 16] =
         [0xe4, 0x52, 0x5c, 0x7b, 0x8c, 0xd8, 0xa7, 0x4d, 0xae, 0xb1, 0x53, 0x78, 0xd0, 0x29, 0x96, 0xd3];
     const TOC: [u8; 16] =
@@ -334,9 +225,7 @@ fn office(id: &str, b: &[u8], tail: &[u8], f: &mut Facts) -> Option<()> {
         let ole = crate::ole::Ole::open(b)?;
         for s in ole.streams().iter().take(ROWS) {
             let name: String = s.name.chars().filter(|c| !c.is_control()).collect();
-            let table = id == "msi" && name.starts_with('\u{4840}');
-            let name = if id == "msi" { msi_name(&name) } else { name };
-            f.part(name, 0, s.size, if table { "table" } else { "stream" });
+            f.part(name, 0, s.size, "stream");
         }
         let n = ole.streams().len();
         f.both("streams", util::counted(n, "stream", "streams"));
@@ -351,360 +240,6 @@ fn office(id: &str, b: &[u8], tail: &[u8], f: &mut Facts) -> Option<()> {
         let v = usize::from(*b.get(0x14)?);
         f.both("version", JET.get(v).map_or_else(|| format!("unknown ({v})"), |s| s.to_string()));
     }
-    Some(())
-}
-
-/// A macOS disk image's `koly` trailer: the file's last 512 bytes.
-fn dmg(tail: &[u8], f: &mut Facts) -> Option<()> {
-    let k = tail.get(tail.len().checked_sub(512)?..)?.strip_prefix(b"koly")?;
-    let sectors = be(k, 488, 8)?;
-    f.lead(format!("{} disk", util::size(sectors.saturating_mul(512))));
-    f.kv("disk size", util::size(sectors.saturating_mul(512)));
-    f.kv("sectors", sectors.to_string());
-    f.kv("trailer version", be(k, 0, 4)?.to_string());
-    f.kv("data fork", util::size(be(k, 28, 8)?));
-    f.kv("property list", util::size(be(k, 220, 8)?));
-    Some(())
-}
-
-/// A macOS package: the `xar!` header and its table of contents' sizes.
-fn xar(b: &[u8], f: &mut Facts) -> Option<()> {
-    const SUMS: [(u64, &str); 5] = [(0, "none"), (1, "SHA-1"), (2, "MD5"), (3, "SHA-256"), (4, "SHA-512")];
-    b.strip_prefix(b"xar!")?;
-    f.both("container", format!("xar archive version {}", be(b, 6, 2)?));
-    f.kv("table of contents", format!("{} ({} packed)", util::size(be(b, 16, 8)?), util::size(be(b, 8, 8)?)));
-    f.kv("checksum", pick(&SUMS, be(b, 24, 4)?, "algorithm"));
-    Some(())
-}
-
-/// A snap: the squashfs superblock.
-fn squashfs(b: &[u8], f: &mut Facts) -> Option<()> {
-    const PACK: [(u64, &str); 6] = [(1, "gzip"), (2, "lzma"), (3, "lzo"), (4, "xz"), (5, "lz4"), (6, "zstd")];
-    b.strip_prefix(b"hsqs")?;
-    f.both("filesystem", format!("squashfs {}.{}", le(b, 28, 2)?, le(b, 30, 2)?));
-    f.both("compression", pick(&PACK, le(b, 20, 2)?, "method"));
-    let inodes = le(b, 4, 4)?;
-    f.lead(util::counted(inodes as usize, "inode", "inodes"));
-    f.kv("inodes", inodes.to_string());
-    f.kv("block size", util::size(le(b, 12, 4)?));
-    f.kv("made", utc(le(b, 8, 4)? as i64));
-    f.kv("used", util::size(le(b, 40, 8)?));
-    Some(())
-}
-
-/// A Windows image: the `MSWIM` header.
-fn wim(b: &[u8], f: &mut Facts) -> Option<()> {
-    b.strip_prefix(b"MSWIM\0\0\0")?;
-    let (v, flags) = (le(b, 12, 4)?, le(b, 16, 4)?);
-    f.kv("version", format!("{}.{}", v >> 16, v >> 8 & 0xff));
-    let images = le(b, 44, 4)?;
-    f.both("images", util::counted(images as usize, "image", "images"));
-    let pack = [(0x2_0000, "XPRESS"), (0x4_0000, "LZX"), (0x8_0000, "LZMS")];
-    let pack = match pack.iter().find(|(bit, _)| flags & bit != 0) {
-        Some((_, name)) => name,
-        None if flags & 2 == 0 => "none",
-        None => "unknown",
-    };
-    f.both("compression", pack);
-    if flags & 2 != 0 {
-        f.kv("chunk size", util::size(le(b, 20, 4)?));
-    }
-    f.kv("part", format!("{} of {}", le(b, 40, 2)?, le(b, 42, 2)?));
-    let marks = [(4, "read-only"), (8, "spanned"), (0x40, "write in progress")];
-    let marks: Vec<&str> = marks.iter().filter(|(bit, _)| flags & bit != 0).map(|(_, s)| *s).collect();
-    if !marks.is_empty() {
-        f.kv("flags", marks.join(", "));
-    }
-    Some(())
-}
-
-/// A VMDK descriptor's `createType`, wherever the text holds it.
-fn create_type(desc: &[u8]) -> Option<String> {
-    let rest = &desc[find(desc, b"createType=\"")? + 12..];
-    Some(text(&rest[..rest.iter().position(|c| *c == b'"')?.min(64)]))
-}
-
-/// A virtual disk, told apart by its magic: QCOW, VMDK, VHDX, VDI or VHD.
-fn disk(b: &[u8], tail: &[u8], f: &mut Facts) -> Option<()> {
-    const KINDS: [(u64, &str); 3] = [(2, "fixed"), (3, "dynamic"), (4, "differencing")];
-    let footer = tail.len().checked_sub(512).map(|at| &tail[at..]).filter(|k| k.starts_with(b"conectix"));
-    if b.starts_with(b"QFI\xfb") {
-        let v = be(b, 4, 4)?;
-        f.both("format", if v == 1 { "QCOW".to_string() } else { format!("QCOW2 (version {v})") });
-        f.both("virtual size", util::size(be(b, 24, 8)?));
-        let (bits, crypt) = if v == 1 { (be(b, 32, 1)?, be(b, 36, 4)?) } else { (be(b, 20, 4)?, be(b, 32, 4)?) };
-        f.kv("cluster size", pow2(bits));
-        f.kv("encryption", pick(&[(0, "none"), (1, "AES"), (2, "LUKS")], crypt, "method"));
-        let backing = be(b, 8, 8)?;
-        if backing != 0 {
-            f.kv("backing file", text(span(b, usize::try_from(backing).ok()?, be(b, 16, 4)?.min(1023))?));
-        }
-    } else if b.starts_with(b"KDMV") {
-        f.both("format", format!("VMDK sparse extent (version {})", le(b, 4, 4)?));
-        f.both("virtual size", util::size(le(b, 12, 8)?.saturating_mul(512)));
-        f.kv("grain size", util::size(le(b, 20, 8)?.saturating_mul(512)));
-        let at = usize::try_from(le(b, 28, 8)?.checked_mul(512)?).ok()?;
-        f.kv("kind", create_type(span(b, at, le(b, 36, 8)?.saturating_mul(512).min(1 << 16))?)?);
-    } else if b.starts_with(b"vhdxfile") {
-        f.both("format", "VHDX");
-        f.kv("creator", utf16(b.get(8..520)?));
-    } else if b.get(64..68) == Some(&[0x7f, 0x10, 0xda, 0xbe]) {
-        f.both("format", "VDI");
-        f.kv("creator", text(&b[..64]).trim_matches(['<', '>', ' ']));
-        let v = le(b, 68, 4)?;
-        f.kv("version", format!("{}.{}", v >> 16, v & 0xffff));
-        if v >> 16 == 1 {
-            f.both("virtual size", util::size(le(b, 368, 8)?));
-            f.kv(
-                "kind",
-                pick(&[(1, "dynamic"), (2, "fixed"), (3, "undo"), (4, "differencing")], le(b, 76, 4)?, "type"),
-            );
-        }
-    } else if let Some(k) = footer.or_else(|| b.starts_with(b"conectix").then_some(b)) {
-        f.both("format", "VHD");
-        f.both("virtual size", util::size(be(k, 48, 8)?));
-        f.kv("kind", pick(&KINDS, be(k, 60, 4)?, "type"));
-        f.kv("made", utc(be(k, 24, 4)? as i64 + 946_684_800));
-        let v = be(k, 32, 4)?;
-        f.kv("creator", format!("{} {}.{}", text(k.get(28..32)?), v >> 16, v & 0xffff));
-    } else {
-        let kind = create_type(&b[..b.len().min(4096)])?;
-        f.both("format", "VMDK descriptor (text)");
-        f.kv("kind", kind);
-    }
-    Some(())
-}
-
-/// A SNES ROM's internal header: where its checksum and the checksum's
-/// complement add up, past a copier's 512-byte header when there is one.
-fn snes(b: &[u8], size: u64) -> Option<(usize, &'static str)> {
-    let skip = if size % 1024 == 512 { 512 } else { 0 };
-    [(0x7fc0 + skip, "LoROM"), (0xffc0 + skip, "HiROM")]
-        .into_iter()
-        .find(|(at, _)| le(b, at + 0x1c, 2).zip(le(b, at + 0x1e, 2)).is_some_and(|(not, sum)| not ^ sum == 0xffff))
-}
-
-/// A console ROM, told apart by its header: NES, Nintendo 64, Game Boy,
-/// Game Boy Advance, Nintendo DS, SNES — else only what its name says.
-fn rom(b: &[u8], size: u64, ext: &str, f: &mut Facts) -> Option<()> {
-    const CARTS: [(std::ops::RangeInclusive<u8>, &str); 12] = [
-        (0..=0, "ROM only"),
-        (1..=3, "MBC1"),
-        (5..=6, "MBC2"),
-        (0x0b..=0x0d, "MMM01"),
-        (0x0f..=0x13, "MBC3"),
-        (0x19..=0x1e, "MBC5"),
-        (0x20..=0x20, "MBC6"),
-        (0x22..=0x22, "MBC7"),
-        (0xfc..=0xfc, "Pocket Camera"),
-        (0xfd..=0xfd, "TAMA5"),
-        (0xfe..=0xfe, "HuC3"),
-        (0xff..=0xff, "HuC1"),
-    ];
-    const BY_EXT: [(&str, &str); 9] = [
-        ("nes", "NES"),
-        ("gb", "Game Boy"),
-        ("gbc", "Game Boy Color"),
-        ("gba", "Game Boy Advance"),
-        ("sfc", "SNES"),
-        ("smc", "SNES"),
-        ("n64", "Nintendo 64"),
-        ("z64", "Nintendo 64"),
-        ("nds", "Nintendo DS"),
-    ];
-    let n64 = match b.get(..4) {
-        Some([0x80, 0x37, 0x12, 0x40]) => Some((1, "big-endian (.z64)")),
-        Some([0x37, 0x80, 0x40, 0x12]) => Some((2, "byte-swapped (.v64)")),
-        Some([0x40, 0x12, 0x37, 0x80]) => Some((4, "little-endian (.n64)")),
-        _ => None,
-    };
-    let title = |f: &mut Facts, raw: &[u8]| {
-        let t = text(raw);
-        if !t.is_empty() {
-            f.both("title", t);
-        }
-    };
-    if let Some(h) = b.get(..16).filter(|h| h.starts_with(b"NES\x1a")) {
-        let nes2 = h[7] & 0x0c == 0x08;
-        f.lead("NES");
-        f.kv("system", if nes2 { "NES (NES 2.0 header)" } else { "NES (iNES header)" });
-        // An old dump's bytes 7–15 may hold a ripper's signature: then
-        // only the mapper's low half can be believed.
-        let clean = nes2 || h[12..16] == [0; 4];
-        let mapper = u32::from(h[6] >> 4)
-            | if clean { u32::from(h[7] & 0xf0) } else { 0 }
-            | if nes2 { u32::from(h[8] & 0x0f) << 8 } else { 0 };
-        let (prg, chr) = if nes2 { (h[9] & 0x0f, h[9] >> 4) } else { (0, 0) };
-        // NES 2.0's exponent form (a high nibble of 15) is left unsaid.
-        if prg != 15 {
-            let prg = (u64::from(prg) << 8 | u64::from(h[4])) * 16384;
-            f.lead(format!("{} PRG", util::size(prg)));
-            f.kv("program rom", util::size(prg));
-        }
-        if chr != 15 {
-            let chr = (u64::from(chr) << 8 | u64::from(h[5])) * 8192;
-            f.kv("character rom", if chr == 0 { "none (uses RAM)".to_string() } else { util::size(chr) });
-        }
-        f.lead(format!("mapper {mapper}"));
-        f.kv("mapper", mapper.to_string());
-        f.kv(
-            "mirroring",
-            match h[6] & 9 {
-                0 => "horizontal",
-                1 => "vertical",
-                _ => "four-screen",
-            },
-        );
-        f.kv("battery", if h[6] & 2 != 0 { "yes" } else { "no" });
-        if h[6] & 4 != 0 {
-            f.kv("trainer", "512 bytes");
-        }
-    } else if let Some((unit, order)) = n64 {
-        f.both("system", "Nintendo 64");
-        f.kv("byte order", order);
-        let fixed: Vec<u8> = b.get(0x20..0x40)?.chunks(unit).flat_map(|c| c.iter().rev().copied()).collect();
-        title(f, &fixed[..20]);
-        f.kv("game code", text(&fixed[0x1b..0x1f]));
-    } else if b.get(0x104..0x108) == Some(&[0xce, 0xed, 0x66, 0x66]) {
-        let cgb = *b.get(0x143)?;
-        f.both(
-            "system",
-            match cgb {
-                0xc0 => "Game Boy Color",
-                0x80 => "Game Boy (Color enhanced)",
-                _ => "Game Boy",
-            },
-        );
-        title(f, &b[0x134..if cgb & 0x80 != 0 { 0x13f } else { 0x144 }]);
-        let (cart, rom, ram) = (*b.get(0x147)?, *b.get(0x148)?, *b.get(0x149)?);
-        let cart = CARTS.iter().find(|(r, _)| r.contains(&cart)).map_or_else(|| format!("type {cart}"), |c| c.1.into());
-        f.both("cartridge", cart);
-        if rom <= 8 {
-            f.kv("rom size", util::size(32768 << rom));
-        }
-        if let Some(kb) = [0u64, 0, 8, 32, 128, 64].get(usize::from(ram)) {
-            f.kv("ram size", if *kb == 0 { "none".to_string() } else { util::size(kb * 1024) });
-        }
-    } else if b.get(0xb2) == Some(&0x96) && b.get(4..8) == Some(&[0x24, 0xff, 0xae, 0x51]) {
-        f.both("system", "Game Boy Advance");
-        title(f, &b[0xa0..0xac]);
-        f.kv("game code", text(&b[0xac..0xb0]));
-        f.kv("maker code", text(&b[0xb0..0xb2]));
-    } else if b.get(0x15c..0x15e) == Some(&[0x56, 0xcf]) {
-        f.both("system", if b[0x12] & 2 != 0 { "Nintendo DSi" } else { "Nintendo DS" });
-        title(f, &b[..12]);
-        f.kv("game code", text(&b[12..16]));
-        f.kv("maker code", text(&b[16..18]));
-        if b[0x14] <= 16 {
-            f.kv("capacity", util::size(131_072 << b[0x14]));
-        }
-    } else if let Some((at, map)) = snes(b, size) {
-        f.both("system", "SNES");
-        title(f, b.get(at..at + 21)?);
-        f.kv("mapping", if b[at + 0x15] & 0x10 != 0 { format!("{map}, fast") } else { map.to_string() });
-        if b[at + 0x17] <= 16 {
-            f.kv("rom size", util::size(1024 << b[at + 0x17]));
-        }
-        if (1..=16).contains(&b[at + 0x18]) {
-            f.kv("ram size", util::size(1024 << b[at + 0x18]));
-        }
-        if let Some(region) = ["Japan", "North America", "Europe"].get(usize::from(b[at + 0x19])) {
-            f.kv("region", *region);
-        }
-    } else {
-        let system = BY_EXT.iter().find(|(e, _)| *e == ext)?.1;
-        f.lead(system);
-        f.kv("system", format!("{system}, by its extension: no header found"));
-    }
-    Some(())
-}
-
-/// A Blender scene: pointer size, byte order and the version that saved it.
-fn blend(b: &[u8], f: &mut Facts) -> Option<()> {
-    if b.starts_with(b"\x1f\x8b") || b.starts_with(b"\x28\xb5\x2f\xfd") {
-        let how = if b[0] == 0x1f { "gzip" } else { "zstd" };
-        f.both("compression", format!("{how}-compressed"));
-        return Some(());
-    }
-    let h = b.strip_prefix(b"BLENDER")?;
-    // Blender 5 widened the header: its size and format, then four digits.
-    let (pointer, order, digits) =
-        if h.first()?.is_ascii_digit() { (b'-', *h.get(5)?, h.get(6..10)?) } else { (h[0], *h.get(1)?, h.get(2..5)?) };
-    let v: u32 = std::str::from_utf8(digits).ok()?.parse().ok()?;
-    f.both("saved by", format!("Blender {}.{}", v / 100, v % 100));
-    f.kv("pointers", if pointer == b'_' { "32-bit" } else { "64-bit" });
-    f.kv("byte order", if order == b'V' { "big-endian" } else { "little-endian" });
-    Some(())
-}
-
-/// An FBX model: the binary header's version, or that the file is text.
-fn fbx(b: &[u8], f: &mut Facts) -> Option<()> {
-    let version = |v: u64| format!("FBX {}.{}", v / 1000, v % 1000 / 100);
-    if b.starts_with(b"Kaydara FBX Binary  \0") {
-        f.kv("encoding", "binary");
-        f.both("version", version(le(b, 23, 4)?));
-    } else if b.starts_with(b"; FBX") {
-        f.both("encoding", "ASCII");
-        let head = &b[..b.len().min(4096)];
-        let digits = text(head.get(find(head, b"FBXVersion: ")? + 12..)?.get(..4)?);
-        f.both("version", version(digits.parse().ok()?));
-    }
-    Some(())
-}
-
-/// A binary glTF: its chunks, and what the JSON chunk says of the scene.
-fn glb(b: &[u8], f: &mut Facts) -> Option<()> {
-    b.strip_prefix(b"glTF")?;
-    f.kv("container version", le(b, 4, 4)?.to_string());
-    f.kv("declared length", util::size(le(b, 8, 4)?));
-    let (mut at, mut json) = (12usize, None);
-    for _ in 0..16 {
-        let (Some(len), Some(kind)) = (le(b, at, 4), b.get(at + 4..at + 8)) else { break };
-        let (name, note) = match kind {
-            b"JSON" => ("JSON", "the scene description"),
-            b"BIN\0" => ("BIN", "buffer data"),
-            _ => ("unknown", ""),
-        };
-        f.part(name, at as u64 + 8, len, note);
-        if kind == b"JSON" {
-            json = json.or(span(b, at + 8, len));
-        }
-        at = at.checked_add(8)?.checked_add(len as usize)?;
-    }
-    let v: serde_json::Value = serde_json::from_slice(json?).ok()?;
-    f.both("gltf", format!("glTF {}", v["asset"]["version"].as_str()?));
-    if let Some(g) = v["asset"]["generator"].as_str() {
-        f.kv("generator", g);
-    }
-    for key in ["scenes", "nodes", "meshes", "materials", "textures", "animations"] {
-        let n = v[key].as_array().map_or(0, Vec::len);
-        if n > 0 {
-            f.kv(key, n.to_string());
-        }
-        if key == "meshes" && n > 0 {
-            f.lead(util::counted(n, "mesh", "meshes"));
-        }
-    }
-    Some(())
-}
-
-/// A SketchUp model: two length-prefixed UTF-16 strings, its name and the
-/// version that saved it. A 2021+ model is a ZIP package.
-fn skp(b: &[u8], tail: &[u8], f: &mut Facts) -> Option<()> {
-    if b.starts_with(b"PK\x03\x04") {
-        zip(tail, f);
-        return Some(());
-    }
-    // A marker, a length in code units, the text: the string and its end.
-    let string = |at: usize| {
-        let end = at + 4 + 2 * usize::from(*b.get(at..)?.strip_prefix(b"\xff\xfe\xff")?.first()?);
-        Some((utf16(b.get(at + 4..end)?), end))
-    };
-    let (name, next) = string(0)?;
-    if name != "SketchUp Model" {
-        return None;
-    }
-    f.both("saved by", format!("SketchUp {}", string(next)?.0.trim_matches(['{', '}'])));
     Some(())
 }
 
@@ -787,67 +322,6 @@ fn chm(b: &[u8], f: &mut Facts) -> Option<()> {
     let lang = le(b, 20, 4)?;
     let name = named(&LANGS, lang).map(|n| format!(" ({n})")).unwrap_or_default();
     f.kv("language", format!("0x{lang:04x}{name}"));
-    Some(())
-}
-
-/// A Palm database's date: seconds since 1904 when the top bit is set,
-/// else since 1970.
-fn palm(secs: u64) -> String {
-    utc(if secs & 0x8000_0000 != 0 { secs as i64 - 2_082_844_800 } else { secs as i64 })
-}
-
-/// A Mobipocket book: the Palm database around it, then the book's own
-/// title and author when its first record holds them.
-fn mobi(b: &[u8], f: &mut Facts) -> Option<()> {
-    const PACK: [(u64, &str); 3] = [(1, "none"), (2, "PalmDOC"), (17480, "Huffman")];
-    let kind = b.get(60..68)?;
-    if !matches!(kind, b"BOOKMOBI" | b"TEXtREAd") {
-        return None;
-    }
-    // The database name stands for the title until the book says its own.
-    f.both("title", text(&b[..32]));
-    f.kv("kind", text(kind));
-    f.kv("records", be(b, 76, 2)?.to_string());
-    for (key, at) in [("made", 36), ("changed", 40)] {
-        let secs = be(b, at, 4)?;
-        if secs != 0 {
-            f.kv(key, palm(secs));
-        }
-    }
-    let r = usize::try_from(be(b, 78, 4)?).ok()?;
-    f.kv("compression", pick(&PACK, be(b, r, 2)?, "method"));
-    f.kv("text length", util::size(be(b, r.checked_add(4)?, 4)?));
-    f.kv("encryption", if be(b, r + 12, 2)? == 0 { "none" } else { "encrypted (DRM)" });
-    if b.get(r + 16..r + 20)? != b"MOBI" {
-        return Some(());
-    }
-    let utf8 = be(b, r + 28, 4)? == 65001;
-    let decode = |raw: &[u8]| {
-        if utf8 { text(raw) } else { text(raw.iter().map(|c| char::from(*c)).collect::<String>().as_bytes()) }
-    };
-    let full = span(b, r.checked_add(usize::try_from(be(b, r + 84, 4)?).ok()?)?, be(b, r + 88, 4)?.min(1024));
-    if let Some(full) = full.map(decode).filter(|t| !t.is_empty()) {
-        f.lead[0] = full.clone();
-        f.meta[0].1 = full;
-    }
-    if be(b, r + 128, 4)? & 0x40 == 0 {
-        return Some(());
-    }
-    let x = r.checked_add(16)?.checked_add(usize::try_from(be(b, r + 20, 4)?).ok()?)?;
-    if b.get(x..x.checked_add(4)?)? != b"EXTH" {
-        return None;
-    }
-    let mut at = x + 12;
-    for _ in 0..be(b, x + 8, 4)?.min(ROWS as u64) {
-        let (kind, len) = (be(b, at, 4)?, usize::try_from(be(b, at + 4, 4)?).ok()?);
-        let value = b.get(at + 8..at.checked_add(len)?)?;
-        match kind {
-            100 => f.both("author", decode(value)),
-            101 => f.kv("publisher", decode(value)),
-            _ => {}
-        }
-        at += len;
-    }
     Some(())
 }
 
@@ -1152,7 +626,7 @@ mod tests {
     use super::*;
 
     fn of(id: &str, b: &[u8]) -> Facts {
-        facts(id, Bytes::of(b), id)
+        facts(id, Bytes::of(b))
     }
 
     fn kv<'a>(f: &'a Facts, k: &str) -> &'a str {
@@ -1168,36 +642,6 @@ mod tests {
         b
     }
 
-    fn pyc_sample() -> Vec<u8> {
-        patch(
-            16,
-            &[
-                (0, &3531u16.to_le_bytes()),
-                (2, b"\r\n"),
-                (8, &1_796_376_600u32.to_le_bytes()),
-                (12, &2048u32.to_le_bytes()),
-            ],
-        )
-    }
-
-    #[test]
-    fn a_pyc_names_its_python_and_how_it_is_checked() {
-        let f = of("pyc", &pyc_sample());
-        assert_eq!(f.lead, ["Python 3.12"]);
-        assert_eq!(kv(&f, "source modified"), "2026-12-04 09:30:00 UTC");
-        assert_eq!(kv(&f, "source size"), "2.0 KB");
-        let hashed = patch(16, &[(0, &3627u16.to_le_bytes()), (2, b"\r\n"), (4, &[3])]);
-        let f = of("pyc", &hashed);
-        assert_eq!((f.lead[0].as_str(), kv(&f, "checked by")), ("Python 3.14", "source hash"));
-        let old = patch(8, &[(0, &62211u16.to_le_bytes()), (2, b"\r\n")]);
-        assert_eq!(of("pyc", &old).lead, ["Python 2.7"]);
-        for (magic, v) in [(3131, "3.0"), (3394, "3.7"), (3413, "3.8"), (3495, "3.11"), (3571, "3.13")] {
-            let b = patch(16, &[(0, &(magic as u16).to_le_bytes()), (2, b"\r\n")]);
-            assert_eq!(of("pyc", &b).lead, [format!("Python {v}")]);
-        }
-        assert!(of("pyc", &patch(16, &[(0, &9999u16.to_le_bytes()), (2, b"\r\n")])).lead.is_empty());
-    }
-
     #[test]
     fn lua_bytecode_names_its_version() {
         let f = of("luac", b"\x1bLua\x51\x00\x01\x04\x08\x04\x08\x00");
@@ -1206,24 +650,6 @@ mod tests {
         assert_eq!(kv(&f, "sizes"), "int 4, size_t 8, instruction 4, number 8 bytes");
         assert_eq!(of("luac", b"\x1bLua\x54\x00\x19\x93\r\n\x1a\n").lead, ["Lua 5.4"]);
         assert_eq!(of("luac", b"\x1bLua\x51").meta.len(), 1, "a cut header says its version alone");
-    }
-
-    fn dex_sample() -> Vec<u8> {
-        let mut b = patch(112, &[(0, b"dex\n035\0"), (32, &112u32.to_le_bytes()), (40, &0x1234_5678u32.to_le_bytes())]);
-        for (at, n) in [(56, 9u32), (64, 4), (88, 5), (96, 1)] {
-            b[at..at + 4].copy_from_slice(&n.to_le_bytes());
-            b[at + 4..at + 8].copy_from_slice(&112u32.to_le_bytes());
-        }
-        b
-    }
-
-    #[test]
-    fn a_dex_counts_its_tables() {
-        let f = of("dex", &dex_sample());
-        assert_eq!(f.lead, ["version 035", "1 class", "5 methods"]);
-        assert_eq!((kv(&f, "strings"), kv(&f, "types")), ("9", "4"));
-        assert_eq!(f.sections.len(), 4);
-        assert_eq!((f.sections[0].name.as_str(), f.sections[0].size), ("string ids", 36));
     }
 
     #[test]
@@ -1242,7 +668,7 @@ mod tests {
         // A compound file whose tables lie (a sector shift of 65535) is
         // named and no more: nothing shifts by what the file claims.
         let lying = patch(1024, &[(0, b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"), (30, &[0xff, 0xff])]);
-        let f = of("msi", &lying);
+        let f = of("pub", &lying);
         assert_eq!(f.lead, ["OLE2 compound file"]);
         assert!(f.sections.is_empty());
     }
@@ -1277,189 +703,6 @@ mod tests {
         let f = of("pub", &ole_sample("\u{5}SummaryInformation"));
         assert_eq!(f.lead, ["OLE2 compound file", "1 stream"]);
         assert_eq!((f.sections[0].name.as_str(), f.sections[0].size), ("SummaryInformation", 77));
-        // An installer's table stream: U+4840, then two characters a unit.
-        let packed = char::from_u32(0x3800 + 10 + (11 << 6)).unwrap(); // "AB"
-        let f = of("msi", &ole_sample(&format!("\u{4840}{packed}\u{4800}")));
-        assert_eq!((f.sections[0].name.as_str(), f.sections[0].note.as_str()), ("AB0", "table"));
-    }
-
-    fn dmg_sample() -> Vec<u8> {
-        let mut b = patch(1024, &[(512, b"koly"), (516, &4u32.to_be_bytes())]);
-        b[512 + 32..512 + 40].copy_from_slice(&512u64.to_be_bytes());
-        b[512 + 492..512 + 500].copy_from_slice(&2048u64.to_be_bytes());
-        b
-    }
-
-    #[test]
-    fn the_containers_with_one_header_say_it() {
-        let f = of("dmg", &dmg_sample());
-        assert_eq!(f.lead, ["1.0 MB disk"]);
-        assert_eq!((kv(&f, "trailer version"), kv(&f, "data fork")), ("4", "512 B"));
-        assert!(of("dmg", &[0u8; 1024]).meta.is_empty(), "no trailer, no facts");
-
-        let xar = patch(
-            28,
-            &[(0, b"xar!"), (4, &[0, 28, 0, 1]), (8, &100u64.to_be_bytes()), (16, &4096u64.to_be_bytes()), (27, &[1])],
-        );
-        let f = of("pkg", &xar);
-        assert_eq!(f.lead, ["xar archive version 1"]);
-        assert_eq!((kv(&f, "table of contents"), kv(&f, "checksum")), ("4.0 KB (100 B packed)", "SHA-1"));
-
-        let mut sq = patch(96, &[(0, b"hsqs"), (4, &12u32.to_le_bytes()), (12, &131_072u32.to_le_bytes())]);
-        sq[20..22].copy_from_slice(&4u16.to_le_bytes());
-        sq[28..30].copy_from_slice(&4u16.to_le_bytes());
-        let f = of("snap", &sq);
-        assert_eq!(f.lead, ["squashfs 4.0", "xz", "12 inodes"]);
-        assert_eq!(kv(&f, "block size"), "128.0 KB");
-
-        let mut wim =
-            patch(208, &[(0, b"MSWIM\0\0\0"), (12, &0x10d00u32.to_le_bytes()), (16, &0x4_0002u32.to_le_bytes())]);
-        wim[40] = 1;
-        wim[42] = 1;
-        wim[44] = 2;
-        let f = of("wim", &wim);
-        assert_eq!(f.lead, ["2 images", "LZX"]);
-        assert_eq!((kv(&f, "version"), kv(&f, "part")), ("1.13", "1 of 1"));
-
-        let chm = patch(24, &[(0, b"ITSF"), (4, &[3]), (20, &0x409u32.to_le_bytes())]);
-        let f = of("chm", &chm);
-        assert_eq!((f.lead[0].as_str(), kv(&f, "language")), ("ITSF version 3", "0x0409 (English, United States)"));
-
-        assert_eq!(of("lit", &patch(12, &[(0, b"ITOLITLS"), (8, &[1])])).lead, ["version 1"]);
-        assert_eq!(of("3dm", b"3D Geometry File Format       70\n").lead, ["Rhino 7"]);
-    }
-
-    #[test]
-    fn a_virtual_disk_is_told_apart_by_its_magic() {
-        let mut q = patch(72, &[(0, b"QFI\xfb"), (4, &3u32.to_be_bytes()), (20, &16u32.to_be_bytes())]);
-        q[24..32].copy_from_slice(&(1u64 << 30).to_be_bytes());
-        let f = of("vhd", &q);
-        assert_eq!(f.lead, ["QCOW2 (version 3)", "1.0 GB"]);
-        assert_eq!((kv(&f, "cluster size"), kv(&f, "encryption")), ("64.0 KB", "none"));
-
-        let mut v = patch(1024, &[(0, b"KDMV"), (4, &[1]), (12, &4096u64.to_le_bytes()), (20, &128u64.to_le_bytes())]);
-        v[28..36].copy_from_slice(&1u64.to_le_bytes());
-        v[36..44].copy_from_slice(&1u64.to_le_bytes());
-        v[512..512 + 31].copy_from_slice(b"createType=\"monolithicSparse\"\n\n");
-        let f = of("vhd", &v);
-        assert_eq!(f.lead, ["VMDK sparse extent (version 1)", "2.0 MB"]);
-        assert_eq!(kv(&f, "kind"), "monolithicSparse");
-        let f = of("vhd", b"# Disk DescriptorFile\nversion=1\ncreateType=\"twoGbMaxExtentFlat\"\n");
-        assert_eq!((f.lead[0].as_str(), kv(&f, "kind")), ("VMDK descriptor (text)", "twoGbMaxExtentFlat"));
-
-        let mut x = b"vhdxfile".to_vec();
-        x.extend("QEMU v9".encode_utf16().flat_map(u16::to_le_bytes));
-        x.resize(520, 0);
-        let f = of("vhd", &x);
-        assert_eq!((f.lead[0].as_str(), kv(&f, "creator")), ("VHDX", "QEMU v9"));
-
-        let mut d = patch(
-            400,
-            &[
-                (0, b"<<< Oracle VM VirtualBox Disk Image >>>\n"),
-                (64, &[0x7f, 0x10, 0xda, 0xbe]),
-                (70, &[1]),
-                (76, &[1]),
-            ],
-        );
-        d[368..376].copy_from_slice(&(8u64 << 20).to_le_bytes());
-        let f = of("vhd", &d);
-        assert_eq!(f.lead, ["VDI", "8.0 MB"]);
-        assert_eq!((kv(&f, "creator"), kv(&f, "kind")), ("Oracle VM VirtualBox Disk Image", "dynamic"));
-
-        // A fixed VHD is raw data, then the footer: the file's last 512 bytes.
-        let mut h = patch(1536, &[(1024, b"conectix"), (1024 + 28, b"qemu"), (1024 + 33, &[5, 0, 3])]);
-        h[1024 + 48..1024 + 56].copy_from_slice(&(1u64 << 20).to_be_bytes());
-        h[1024 + 60..1024 + 64].copy_from_slice(&2u32.to_be_bytes());
-        let f = of("vhd", &h);
-        assert_eq!(f.lead, ["VHD", "1.0 MB"]);
-        assert_eq!((kv(&f, "kind"), kv(&f, "made")), ("fixed", "2000-01-01 00:00:00 UTC"));
-        assert!(of("vhd", &[7u8; 2048]).meta.is_empty());
-    }
-
-    #[test]
-    fn a_rom_is_told_apart_by_its_header() {
-        let f = of("rom", b"NES\x1a\x02\x01\x13\x00\0\0\0\0\0\0\0\0rest");
-        assert_eq!(f.lead, ["NES", "32.0 KB PRG", "mapper 1"]);
-        assert_eq!((kv(&f, "mirroring"), kv(&f, "battery"), kv(&f, "character rom")), ("vertical", "yes", "8.0 KB"));
-        // An old dump signed in bytes 7–15: only the mapper's low half counts.
-        assert_eq!(kv(&of("rom", b"NES\x1a\x01\x00\x40DiskDude!"), "mapper"), "4");
-        // NES 2.0: the mapper's third nibble, and the sizes' high bits.
-        let f = of("rom", b"NES\x1a\x00\x01\x10\x08\x01\x01\0\0\0\0\0\0");
-        assert_eq!((kv(&f, "mapper"), kv(&f, "program rom")), ("257", "4.0 MB"));
-
-        let gb = patch(0x150, &[(0x104, &[0xce, 0xed, 0x66, 0x66]), (0x134, b"TETRIS"), (0x147, &[0x13, 2, 3])]);
-        let f = of("rom", &gb);
-        assert_eq!(f.lead, ["Game Boy", "TETRIS", "MBC3"]);
-        assert_eq!((kv(&f, "rom size"), kv(&f, "ram size")), ("128.0 KB", "32.0 KB"));
-
-        let gba =
-            patch(0xc0, &[(4, &[0x24, 0xff, 0xae, 0x51]), (0xa0, b"GAME TITLE"), (0xac, b"ABCE01"), (0xb2, &[0x96])]);
-        let f = of("rom", &gba);
-        assert_eq!(f.lead, ["Game Boy Advance", "GAME TITLE"]);
-        assert_eq!((kv(&f, "game code"), kv(&f, "maker code")), ("ABCE", "01"));
-
-        // A byte-swapped Nintendo 64 dump: the title reads once unswapped.
-        let n64 = patch(0x40, &[(0, &[0x37, 0x80, 0x40, 0x12]), (0x20, b"USEP RAMIR O46"), (0x3a, b"N\0MS\0E")]);
-        let f = of("rom", &n64);
-        assert_eq!(f.lead, ["Nintendo 64", "SUPER MARIO 64"]);
-        assert_eq!(kv(&f, "game code"), "NSME");
-
-        let nds = patch(0x200, &[(0, b"DS GAME"), (12, b"ADSE01"), (0x14, &[7]), (0x15c, &[0x56, 0xcf])]);
-        let f = of("rom", &nds);
-        assert_eq!(f.lead, ["Nintendo DS", "DS GAME"]);
-        assert_eq!(kv(&f, "capacity"), "16.0 MB");
-
-        let snes =
-            patch(0x8000, &[(0x7fc0, b"SUPER GAME"), (0x7fd5, &[0x30, 0, 9]), (0x7fdc, &[0x34, 0x12, 0xcb, 0xed])]);
-        let f = of("rom", &snes);
-        assert_eq!(f.lead, ["SNES", "SUPER GAME"]);
-        assert_eq!((kv(&f, "mapping"), kv(&f, "rom size")), ("LoROM, fast", "512.0 KB"));
-        // No header that validates: only what the name says.
-        let f = facts("rom", Bytes::of(&[0u8; 0x8000]), "sfc");
-        assert_eq!((f.lead[0].as_str(), kv(&f, "system")), ("SNES", "SNES, by its extension: no header found"));
-        assert!(facts("rom", Bytes::of(&[0u8; 64]), "rom").meta.is_empty());
-    }
-
-    fn glb_sample() -> Vec<u8> {
-        let json = br#"{"asset":{"version":"2.0","generator":"test"},"meshes":[{}],"nodes":[{},{}]} "#;
-        let mut b = b"glTF\x02\0\0\0\0\0\0\0".to_vec();
-        b.extend_from_slice(&(json.len() as u32).to_le_bytes());
-        b.extend_from_slice(b"JSON");
-        b.extend_from_slice(json);
-        b.extend_from_slice(b"\x04\0\0\0BIN\0abcd");
-        b
-    }
-
-    #[test]
-    fn the_3d_formats_say_their_version() {
-        let f = of("glb", &glb_sample());
-        assert_eq!(f.lead, ["glTF 2.0", "1 mesh"]);
-        assert_eq!((kv(&f, "generator"), kv(&f, "nodes")), ("test", "2"));
-        assert_eq!(f.sections.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["JSON", "BIN"]);
-
-        let f = of("blend", b"BLENDER-v279REND");
-        assert_eq!(f.lead, ["Blender 2.79"]);
-        assert_eq!((kv(&f, "pointers"), kv(&f, "byte order")), ("64-bit", "little-endian"));
-        assert_eq!(kv(&of("blend", b"BLENDER_V300"), "pointers"), "32-bit");
-        assert_eq!(of("blend", b"BLENDER17-01v0500").lead, ["Blender 5.0"]);
-        assert_eq!(of("blend", b"\x28\xb5\x2f\xfd\0\0").lead, ["zstd-compressed"]);
-
-        let mut fbx = b"Kaydara FBX Binary  \0\x1a\0".to_vec();
-        fbx.extend_from_slice(&7400u32.to_le_bytes());
-        assert_eq!(of("fbx", &fbx).lead, ["FBX 7.4"]);
-        assert_eq!(
-            of("fbx", b"; FBX 7.3.0 project file\nFBXHeaderExtension: {\n FBXVersion: 7300\n").lead,
-            ["ASCII", "FBX 7.3"]
-        );
-
-        let mut skp = Vec::new();
-        for s in ["SketchUp Model", "{8.0.4811}"] {
-            skp.extend_from_slice(&[0xff, 0xfe, 0xff, s.len() as u8]);
-            skp.extend(s.encode_utf16().flat_map(u16::to_le_bytes));
-        }
-        assert_eq!(of("skp", &skp).lead, ["SketchUp 8.0.4811"]);
-        assert_eq!(of("skp", b"PK\x03\x04rest").lead, ["a ZIP package"]);
     }
 
     /// A bundled two-page DjVu: the directory, then each page's form.
@@ -1487,34 +730,6 @@ mod tests {
         let one = b"AT&TFORM\0\0\0\x16DJVUINFO\0\0\0\x0a\0\x64\0\xc8\x18\0\x96\0\x16\x01";
         let f = of("djvu", one);
         assert_eq!((f.lead[0].as_str(), kv(&f, "page size")), ("single page", "100 × 200 px"));
-    }
-
-    fn mobi_sample() -> Vec<u8> {
-        let mut b = patch(86 + 16 + 232, &[(0, b"Short_Name"), (60, b"BOOKMOBI"), (77, &[1]), (81, &[86])]);
-        b[36..40].copy_from_slice(&1_796_376_600u32.to_be_bytes());
-        let r = 86;
-        b[r + 1] = 2;
-        b[r + 16..r + 20].copy_from_slice(b"MOBI");
-        b[r + 20..r + 24].copy_from_slice(&200u32.to_be_bytes());
-        b[r + 28..r + 32].copy_from_slice(&65001u32.to_be_bytes());
-        b[r + 84..r + 88].copy_from_slice(&240u32.to_be_bytes());
-        b[r + 88..r + 92].copy_from_slice(&8u32.to_be_bytes());
-        b[r + 131] = 0x40;
-        b[r + 216..r + 228].copy_from_slice(b"EXTH\0\0\0\x18\0\0\0\x01");
-        b[r + 228..r + 240].copy_from_slice(b"\0\0\0\x64\0\0\0\x0cJane");
-        b[r + 240..r + 248].copy_from_slice(b"The Book");
-        b
-    }
-
-    #[test]
-    fn a_mobi_says_its_title_and_author() {
-        let f = of("mobi", &mobi_sample());
-        assert_eq!(f.lead, ["The Book", "Jane"]);
-        assert_eq!((kv(&f, "title"), kv(&f, "kind"), kv(&f, "records")), ("The Book", "BOOKMOBI", "1"));
-        assert_eq!((kv(&f, "made"), kv(&f, "compression")), ("2026-12-04 09:30:00 UTC", "PalmDOC"));
-        // Cut inside its first record: the database's name is the title.
-        assert_eq!(of("mobi", &mobi_sample()[..100]).lead, ["Short_Name"]);
-        assert!(of("mobi", &[0u8; 100]).meta.is_empty());
     }
 
     fn parquet_sample() -> Vec<u8> {
@@ -1594,7 +809,7 @@ mod tests {
         );
         // A longer file than the bytes read: the count is a floor, and says so.
         let b = pcap_sample();
-        let f = facts("pcap", Bytes { head: &b, tail: &[], size: 1 << 30 }, "pcap");
+        let f = facts("pcap", Bytes { head: &b, tail: &[], size: 1 << 30 });
         assert_eq!(f.lead[0], "2 packets in the first 1.0 MB");
         // A record that claims more than the file holds ends the walk.
         let mut lying = pcap_sample();
@@ -1680,14 +895,9 @@ mod tests {
     #[test]
     fn no_reader_panics_on_a_cut_or_lying_file() {
         let samples: Vec<(&str, Vec<u8>)> = vec![
-            ("pyc", pyc_sample()),
             ("luac", b"\x1bLua\x51\x00\x01\x04\x08\x04\x08\x00".to_vec()),
-            ("dex", dex_sample()),
             ("pub", ole_sample("Contents")),
-            ("dmg", dmg_sample()),
-            ("glb", glb_sample()),
             ("djvu", djvu_sample()),
-            ("mobi", mobi_sample()),
             ("parquet", parquet_sample()),
             ("avro", avro_sample()),
             ("pcap", pcap_sample()),
@@ -1706,27 +916,12 @@ mod tests {
             }
         }
         // Each magic over bytes that say nothing true, at every length.
-        let magics: [(&str, &[u8]); 20] = [
-            ("pkg", b"xar!"),
-            ("snap", b"hsqs"),
-            ("wim", b"MSWIM\0\0\0"),
-            ("vhd", b"QFI\xfb"),
-            ("vhd", b"QFI\xfb\0\0\0\x01"),
-            ("vhd", b"KDMV"),
-            ("vhd", b"vhdxfile"),
-            ("vhd", b"conectix"),
-            ("rom", b"NES\x1a"),
-            ("rom", b"\x80\x37\x12\x40"),
-            ("blend", b"BLENDER"),
-            ("fbx", b"Kaydara FBX Binary  \0"),
-            ("skp", b"\xff\xfe\xff\x0eS\0k\0e\0t\0c\0h\0U\0p\0 \0M\0o\0d\0e\0l\0"),
+        let magics: [(&str, &[u8]); 5] = [
             ("3dm", b"3D Geometry File Format "),
             ("chm", b"ITSF"),
             ("lit", b"ITOLITLS"),
             ("orc", b"ORC"),
             ("mdb", b"\0\x01\0\0Standard Jet DB"),
-            ("msi", b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1"),
-            ("xlsb", b"PK\x03\x04"),
         ];
         for (id, magic) in magics {
             for fill in [0u8, 0xff, 0x41] {
