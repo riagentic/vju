@@ -62,12 +62,16 @@ pub fn read_path(path: &str) -> Result<Doc, String> {
     let mut doc = match read() {
         Ok(doc) => doc,
         Err(why) => {
-            let bytes = std::fs::read(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
-            let mut doc = fmt.for_file(path.to_string(), name_of(p), bytes.len() as u64);
+            // The preview is the file's own first bytes — never the whole
+            // file, however big it is.
+            let md = std::fs::metadata(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
+            let head = crate::detect::read_head(p, view_doc::schema::TEXT_CAP)
+                .map_err(|e| format!("cannot read {}: {e}", p.display()))?;
+            let mut doc = fmt.for_file(path.to_string(), name_of(p), md.len());
             doc.notes.push(format!("its reader could not show it: {why}"));
             doc.body = Body::Unsupported {
                 why,
-                preview: Some(Box::new(view_doc::source::source(&bytes, bytes.len() as u64))),
+                preview: Some(Box::new(view_doc::source::source(&head, md.len()))),
             };
             doc
         }
@@ -102,7 +106,7 @@ pub fn read_bytes(name: &str, bytes: &[u8]) -> Result<Doc, String> {
             crate::text::core(named, fmt.id, String::new(), name.to_string(), bytes.len() as u64, bytes).0
         }
         crate::registry::Family::Data => crate::data::core(&core, fmt.id, bytes)?,
-        crate::registry::Family::Table => crate::table::core(&core, fmt.id, bytes)?,
+        crate::registry::Family::Table => crate::table::core(&core, fmt.id, bytes, bytes.len() as u64)?,
         crate::registry::Family::Img => picture(&core, fmt.id, bytes),
         // A page's blob is the file itself: audio, video and HTML are
         // the browser's own to show.
@@ -214,6 +218,41 @@ mod tests {
         assert!(preview.is_some(), "the source still shows");
     }
 
+    /// A pipe or a device never opens, and never waits: reading one would
+    /// block for a writer that may never come, or read forever.
+    #[cfg(unix)]
+    #[test]
+    fn a_device_does_not_open() {
+        let err = read_path("/dev/null").unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
+    }
+
+    /// A file past the parse cap still opens: its reason, its true size and
+    /// its first bytes — a refusal, never a dead-end and never a giant read.
+    #[test]
+    fn a_huge_file_opens_with_its_first_bytes() {
+        let dir = std::env::temp_dir().join(format!("view-huge-inline-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("big.txt");
+        // A megabyte of text (so detection says text), then sparse air.
+        std::fs::write(&p, "a\n".repeat(512 * 1024)).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&p).unwrap().set_len(crate::PARSE_CAP + 1).unwrap();
+        let doc = read_path(&p.to_string_lossy()).unwrap();
+        let Body::Unsupported { why, preview } = doc.body else { panic!("{:?}", doc.body) };
+        assert!(why.contains("too big"), "{why}");
+        assert_eq!(doc.size, crate::PARSE_CAP + 1, "the file's true size");
+        assert!(preview.is_some(), "its first bytes still show");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// An empty file opens too: nothing to show is not a reason to refuse.
+    #[test]
+    fn an_empty_file_opens() {
+        let p = crate::scratch::file("empty.txt", b"");
+        let doc = read_path(&p.to_string_lossy()).unwrap();
+        assert_eq!(doc.size, 0);
+    }
+
     #[test]
     fn a_page_shows_a_table_and_a_picture_from_the_bytes_it_holds() {
         let t = read_bytes("people.csv", b"name,age\nAda,36\nBob,40\n").unwrap();
@@ -251,5 +290,8 @@ mod tests {
             }
         }
         _ = std::fs::remove_dir_all(&dir);
+        // The convertible extensions converted into media.rs's test-only
+        // cache folder; that goes too, so no test leaves a mark anywhere.
+        _ = std::fs::remove_dir_all(&crate::media::test_cache_dir());
     }
 }

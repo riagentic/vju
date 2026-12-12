@@ -173,7 +173,32 @@ pub fn file(path: &Path) -> Result<(), String> {
     if md.is_dir() {
         return Err(format!("{} is a folder, not a file", path.display()));
     }
+    if !md.is_file() {
+        // A pipe would wait for a writer that may never come; a device
+        // would read forever. Neither holds bytes a reader can show.
+        return Err(format!("{} is not a regular file: a pipe, device or socket holds no bytes", path.display()));
+    }
     Ok(())
+}
+
+/// The most bytes one reader parses whole. Past it a read is refused by
+/// its size alone, before a byte is loaded: the view shows the refusal's
+/// reason and the file's first bytes, and a parse no view can show (text
+/// stops at `TEXT_CAP`, tables at `ROW_CAP`) never spends gigabytes on it.
+pub const PARSE_CAP: u64 = 2 * 1024 * 1024 * 1024;
+
+/// A whole file's bytes for parsing: the one door every whole read goes
+/// through, so no reader can be made to load more than [`PARSE_CAP`].
+pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
+    let md = std::fs::metadata(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    if md.len() > PARSE_CAP {
+        return Err(format!(
+            "{} is {} — too big to parse; its first bytes are shown instead",
+            path.display(),
+            util::size(md.len())
+        ));
+    }
+    std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
 /// The format asked for, else detection's.
@@ -181,4 +206,44 @@ pub fn format_of(path: &Path, asked: Option<&str>) -> String {
     asked
         .map(str::to_string)
         .unwrap_or_else(|| detect::detect(path).map(|g| g.format.id.to_string()).unwrap_or_else(|_| "bin".into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A folder, a pipe, a device, a socket: none is a file to read, and
+    /// each names why instead of waiting or reading forever.
+    #[test]
+    fn only_regular_files_are_files() {
+        let dir = std::env::temp_dir().join(format!("view-file-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let err = file(&dir).unwrap_err();
+        assert!(err.contains("folder"), "{err}");
+        let f = dir.join("a.txt");
+        std::fs::write(&f, b"x").unwrap();
+        file(&f).expect("a regular file is a file");
+        #[cfg(unix)]
+        {
+            let err = file(Path::new("/dev/null")).unwrap_err();
+            assert!(err.contains("not a regular file"), "{err}");
+        }
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A file past the parse cap is refused by its size alone: a sparse
+    /// giant costs one stat, never a gigabyte of memory.
+    #[test]
+    fn a_huge_file_is_refused_by_its_size() {
+        let dir = std::env::temp_dir().join(format!("view-huge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("big.bin");
+        std::fs::File::create(&p).unwrap().set_len(PARSE_CAP + 1).unwrap();
+        let err = read_file(&p).unwrap_err();
+        assert!(err.contains("too big"), "{err}");
+        let small = dir.join("small.bin");
+        std::fs::write(&small, b"x").unwrap();
+        assert_eq!(read_file(&small).unwrap(), b"x");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
 }

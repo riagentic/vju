@@ -11,7 +11,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let id = crate::format_of(path, format);
     let fmt = registry::by_id(&id).unwrap_or_else(|| registry::by_id("ttf").unwrap());
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let bytes = crate::read_file(path)?;
     let mut doc = fmt.doc(path).meta("size", util::size(size));
     if bytes.len() < 12 {
         return Err("too short to be a font".into());

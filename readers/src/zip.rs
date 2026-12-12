@@ -3,7 +3,6 @@
 //! the single-stream compressors' metadata.
 
 use crate::schema::Entry;
-use std::io::Read;
 
 /// One member as the central directory describes it.
 pub struct Member {
@@ -104,20 +103,16 @@ pub fn zip_read(bytes: &[u8], name: &str) -> Result<Vec<u8>, String> {
     }
 }
 
-/// Raw DEFLATE (RFC 1951), for ZIP members and PDF streams.
+/// Raw DEFLATE (RFC 1951), for ZIP members and PDF streams. Bounded by
+/// [`crate::util::EXPAND_CAP`]: a bomb is refused, never loaded.
 pub fn inflate(raw: &[u8]) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let mut out = Vec::new();
-    flate2::read::DeflateDecoder::new(raw).read_to_end(&mut out).map_err(|e| format!("deflate: {e}"))?;
-    Ok(out)
+    crate::util::expand(flate2::read::DeflateDecoder::new(raw), "deflate")
 }
 
-/// Raw DEFLATE wrapped in gzip's header and trailer (RFC 1952).
+/// Raw DEFLATE wrapped in gzip's header and trailer (RFC 1952). Bounded by
+/// [`crate::util::EXPAND_CAP`].
 pub fn gunzip(raw: &[u8]) -> Result<Vec<u8>, String> {
-    use std::io::Read;
-    let mut out = Vec::new();
-    flate2::read::GzDecoder::new(raw).read_to_end(&mut out).map_err(|e| format!("gzip: {e}"))?;
-    Ok(out)
+    crate::util::expand(flate2::read::GzDecoder::new(raw), "gzip")
 }
 
 /// A TAR's members (ustar and the older formats).
@@ -147,12 +142,10 @@ pub fn tar_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
     Ok(out)
 }
 
-/// A whole file's bytes, read once (a reader is one process per file).
+/// A whole file's bytes, read once (a reader is one process per file):
+/// the crate's one door for whole reads, so the parse cap always holds.
 pub fn slurp(path: &std::path::Path) -> Result<Vec<u8>, String> {
-    let mut f = std::fs::File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
-    let mut v = Vec::new();
-    f.read_to_end(&mut v).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    Ok(v)
+    crate::read_file(path)
 }
 
 fn cstr(b: &[u8]) -> String {
@@ -240,5 +233,15 @@ pub(crate) mod tests {
         zip[18..22].copy_from_slice(&0u32.to_le_bytes());
         zip[22..26].copy_from_slice(&0u32.to_le_bytes());
         assert_eq!(zip_read(&zip, "streamed.txt").unwrap(), b"hello");
+    }
+
+    #[test]
+    fn a_deflate_stream_round_trips_through_the_cap() {
+        use std::io::Write as _;
+        let mut packed = Vec::new();
+        let mut enc = flate2::write::DeflateEncoder::new(&mut packed, flate2::Compression::default());
+        enc.write_all(b"hello hello hello").unwrap();
+        enc.finish().unwrap();
+        assert_eq!(inflate(&packed).unwrap(), b"hello hello hello");
     }
 }

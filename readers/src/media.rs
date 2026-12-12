@@ -187,7 +187,7 @@ fn convert_with(path: &Path, id: &str, ffmpeg: &Path, dir: &Path, budget: Durati
     let sound = convertible(path, id).ok_or_else(|| format!("{id} is not converted"))?;
     let key = cache_key(path)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
-    private(dir, true);
+    util::private(dir, true);
     // Every Chromium plays VP8/VP9 and Opus; H.264/AAC covers an ffmpeg
     // built without libvpx or libopus.
     let kinds: &[(&str, bool)] =
@@ -273,9 +273,9 @@ fn convert_with(path: &Path, id: &str, ffmpeg: &Path, dir: &Path, budget: Durati
             Ok(()) => match std::fs::metadata(&part) {
                 Ok(m) if m.len() > 0 => match std::fs::rename(&part, &out) {
                     Ok(()) => {
-                        private(&out, false);
+                        util::private(&out, false);
                         let _ = std::fs::remove_file(&log);
-                        prune(dir, &out);
+                        util::prune_dir(dir, CACHE_MAX, Some(&out));
                         return Ok(out);
                     }
                     Err(e) => format!("cannot keep the converted file: {e}"),
@@ -335,9 +335,16 @@ fn cache_key(path: &Path) -> Result<String, String> {
     Ok(format!("{:016x}", h.finish()))
 }
 
+/// A test build converts into its own per-process folder: the audit opens
+/// every convertible extension, and none of that may touch the person's cache.
+#[cfg(all(test, not(target_arch = "wasm32"), not(target_os = "android")))]
+fn cache_dir() -> PathBuf {
+    test_cache_dir()
+}
+
 /// `$XDG_CACHE_HOME/view-media` (`%LOCALAPPDATA%` on Windows): somewhere a
 /// converted film can live between opens. `VIEW_MEDIA_CACHE` overrides it.
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
 fn cache_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("VIEW_MEDIA_CACHE") {
         return PathBuf::from(dir);
@@ -345,12 +352,18 @@ fn cache_dir() -> PathBuf {
     let base = if cfg!(windows) {
         std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
     } else {
-        // aio-ok(paths): a released util's media cache; tests pass their own folder.
+        // aio-ok(paths): a released util's media cache.
         let xdg = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
         // aio-ok(paths): the same; readers links no aio runtime to ask for a home.
         xdg.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
     };
     base.unwrap_or_else(std::env::temp_dir).join("view-media")
+}
+
+/// The folder test builds convert into; removed once the audit is done.
+#[cfg(test)]
+pub(crate) fn test_cache_dir() -> PathBuf {
+    std::env::temp_dir().join(format!("view-media-test-{}", std::process::id()))
 }
 
 /// ffmpeg: `VIEW_FFMPEG` when set, else beside the app or on `PATH`.
@@ -373,15 +386,10 @@ fn ffmpeg() -> Option<PathBuf> {
     std::env::split_paths(&path).map(|dir| dir.join(name)).find(|p| p.is_file())
 }
 
-/// Keep the cache to its owner: it holds the person's own media.
-#[cfg(all(unix, not(target_arch = "wasm32"), not(target_os = "android")))]
-fn private(path: &Path, dir: bool) {
-    use std::os::unix::fs::PermissionsExt;
-    let _ = std::fs::set_permissions(path, std::fs::Permissions::from_mode(if dir { 0o700 } else { 0o600 }));
-}
-
-#[cfg(all(not(unix), not(target_arch = "wasm32"), not(target_os = "android")))]
-fn private(_path: &Path, _dir: bool) {}
+/// Keep the cache under a gigabyte: the oldest conversions go first, never
+/// the one just made.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+const CACHE_MAX: u64 = 1 << 30;
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn recently_failed(marker: &Path) -> bool {
@@ -391,40 +399,6 @@ fn recently_failed(marker: &Path) -> bool {
         .ok()
         .and_then(|t| SystemTime::now().duration_since(t).ok())
         .is_some_and(|age| age < Duration::from_secs(600))
-}
-
-/// Keep the cache under a gigabyte: the oldest conversions go first, never
-/// the one just made.
-#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-fn prune(dir: &Path, keep: &Path) {
-    const MAX: u64 = 1 << 30;
-    let Ok(entries) = std::fs::read_dir(dir) else { return };
-    let mut files: Vec<(SystemTime, u64, PathBuf)> = entries
-        .flatten()
-        .filter_map(|e| {
-            let md = e.metadata().ok()?;
-            if !md.is_file() {
-                return None;
-            }
-            Some((md.modified().unwrap_or(SystemTime::UNIX_EPOCH), md.len(), e.path()))
-        })
-        .collect();
-    let mut total: u64 = files.iter().map(|(_, n, _)| n).sum();
-    if total <= MAX {
-        return;
-    }
-    files.sort_by_key(|(t, ..)| *t);
-    for (_, n, path) in files {
-        if total <= MAX {
-            break;
-        }
-        if path == keep {
-            continue;
-        }
-        if std::fs::remove_file(&path).is_ok() {
-            total = total.saturating_sub(n);
-        }
-    }
 }
 
 /// The last few kilobytes of a file, for ffmpeg's own last words.

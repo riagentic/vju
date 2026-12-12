@@ -91,6 +91,11 @@ pub async fn read(path: String) -> Result<Read, String> {
     if meta.is_dir() {
         return Err(format!("{path} is a folder: open a file"));
     }
+    if !meta.is_file() {
+        // Before any util is started: one would wait for a pipe's writer or
+        // read a device forever, and the in-process readers refuse too.
+        return Err(format!("{path} is not a regular file: a pipe, device or socket holds no bytes"));
+    }
     let Ok(detect) = tool("view-detect") else {
         return fallback(path, "the detector util is not installed".into(), None).await;
     };
@@ -226,6 +231,16 @@ pub async fn read(path: String) -> Result<Read, String> {
 /// [`view_doc::schema::TEXT_CAP`] bytes, read here (no util: reading bytes
 /// is not parsing them).
 pub async fn source(path: String) -> Result<view_doc::Body, String> {
+    // The same guard as the content read: `s` on a pipe or a device must
+    // say why, not wait for bytes that cannot come.
+    let probe = path.clone();
+    let meta = aio::effect::blocking("view: stat", move |_| std::fs::metadata(&probe))
+        .await
+        .map_err(|e| format!("cannot open {path}: {e}"))?
+        .map_err(|e| format!("cannot open {path}: {e}"))?;
+    if !meta.is_file() {
+        return Err(format!("{path} is not a regular file: a pipe, device or socket holds no bytes"));
+    }
     aio::effect::blocking("view: source", move |_| {
         use std::io::Read as _;
         let f = std::fs::File::open(&path).map_err(|e| format!("cannot open {path}: {e}"))?;
@@ -294,5 +309,24 @@ mod tests {
         assert!(matches!(read.doc.body, view_doc::Body::Image { .. }), "{:?}", read.doc.body);
         assert!(read.doc.notes.iter().any(|n| n.contains("read in this process")), "{:?}", read.doc.notes);
         _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A pipe, a device or a socket never opens — and never waits: the
+    /// window is told why instead of hanging on a read that cannot finish.
+    #[cfg(unix)]
+    #[test]
+    fn a_device_is_refused_not_waited_on() {
+        let err = aio::rt().block_on(read("/dev/null".into())).unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
+        let err = aio::rt().block_on(source("/dev/null".into())).unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
+    }
+
+    /// A folder says so, in the window's own words.
+    #[test]
+    fn a_folder_says_so() {
+        let dir = std::env::temp_dir().to_string_lossy().into_owned();
+        let err = aio::rt().block_on(read(dir)).unwrap_err();
+        assert!(err.contains("folder"), "{err}");
     }
 }

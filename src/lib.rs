@@ -45,6 +45,10 @@ pub struct Viewer {
     /// reads it again (it may have changed).
     pub seq: u64,
     pub mode: Mode,
+    /// Fullscreen or not: window state, never saved — a window comes back
+    /// the way the desktop left it, not the way it was left last time.
+    #[transient]
+    pub fullscreen: bool,
 }
 
 #[aio::methods]
@@ -58,6 +62,12 @@ impl Viewer {
         self.current = path;
         self.seq = self.seq.wrapping_add(1);
         self.mode = Mode::Content;
+    }
+
+    /// Fullscreen on or off (`f`): the window's own fullscreen follows —
+    /// the shell does that part; this is what the views read.
+    pub fn set_fullscreen(&mut self, on: bool) {
+        self.fullscreen = on;
     }
 
     /// Show a file the page holds (a browser tab, which has no path): its
@@ -174,6 +184,21 @@ mod tests {
         h.open("   ".into()).unwrap();
         assert!(h.state().current.is_empty());
         assert_eq!(h.state().seq, 0);
+    }
+
+    /// Fullscreen is window state: `f` sets it, files and modes pass it by.
+    /// It is transient — never saved, so a window comes back as the
+    /// desktop left it.
+    #[test]
+    fn fullscreen_is_set_and_kept_across_files() {
+        let h = aio::Handle::<Viewer>::memory();
+        h.set_fullscreen(true).unwrap();
+        assert!(h.state().fullscreen);
+        h.open("/a.png".into()).unwrap();
+        h.show(Mode::Source).unwrap();
+        assert!(h.state().fullscreen, "opening and modes leave fullscreen alone");
+        h.set_fullscreen(false).unwrap();
+        assert!(!h.state().fullscreen);
     }
 
     /// The next file in the folder, and the previous one: the mode stays.

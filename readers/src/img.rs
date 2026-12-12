@@ -4,10 +4,21 @@
 use crate::registry;
 use crate::schema::{Body, Doc};
 use crate::util;
+use std::io::BufRead;
 use std::path::Path;
 
 /// Formats the shared window serves directly (`file/…`): no copy is made.
 const DIRECT: &[&str] = &["png", "jpeg", "gif", "webp", "bmp", "ico"];
+
+/// The most pixels a picture's are decoded here: past it, the picture is
+/// described by its dimensions and its bytes, but its pixels are not
+/// decoded — a giant decode costs more memory than a preview is worth.
+const PIXEL_CAP: u64 = 64_000_000;
+
+/// The reason a picture past [`PIXEL_CAP`] is not decoded.
+fn past_cap(w: u32, h: u32, label: &str) -> String {
+    format!("{label}: no preview is available ({} × {} is past the {} MP pixel cap)", w, h, PIXEL_CAP / 1_000_000)
+}
 
 /// Read an image: dimensions always, a displayable source when one exists.
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
@@ -17,7 +28,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let mut doc = fmt.doc(path).meta("size", util::size(doc_size(path)));
     // SVG is text the window draws itself (SVGZ: the same, gzipped).
     if id == "svg" {
-        let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+        let bytes = crate::read_file(path)?;
         let (svg, gzipped) = if bytes.starts_with(b"\x1f\x8b") {
             (crate::zip::gunzip(&bytes).map_err(|e| format!("cannot unzip its SVG: {e}"))?, true)
         } else {
@@ -38,6 +49,9 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         && let Some((w, h)) = dims_of(path, &id)
     {
         doc = doc.meta("dimensions", format!("{w} × {h}"));
+        if (w as u64) * (h as u64) > PIXEL_CAP {
+            return Ok(doc.body(Body::unsupported(past_cap(w, h, fmt.label()))));
+        }
         return Ok(match decoded(path) {
             Ok(png) => doc
                 .summary(format!("{} · {w} × {h} · decoded", fmt.label()))
@@ -71,6 +85,9 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                         height: h,
                         frames: frames(path, &id),
                     }));
+                }
+                if (w as u64) * (h as u64) > PIXEL_CAP {
+                    return Ok(doc.body(Body::unsupported(past_cap(w, h, fmt.label()))));
                 }
                 match decoded(path) {
                     Ok(png) => {
@@ -109,9 +126,14 @@ fn aio_local(path: &Path) -> String {
     util::file_url(&path.to_string_lossy())
 }
 
+/// Keep the decoded previews under 512 MB: the oldest go first, never the
+/// one just made.
+const IMG_CACHE_MAX: u64 = 512 * 1024 * 1024;
+
 /// A PNG copy of `path` the window can show, made once per version of the
 /// file: kept in the system's temp folder, named by the file's path, size
-/// and time, so opening it again costs no decode.
+/// and time, so opening it again costs no decode. The folder and its copies
+/// are kept to their owner, and a planted symlink is never taken for a copy.
 fn decoded(path: &Path) -> Result<std::path::PathBuf, String> {
     use std::hash::{Hash, Hasher};
     let md = std::fs::metadata(path).map_err(|e| e.to_string())?;
@@ -119,12 +141,30 @@ fn decoded(path: &Path) -> Result<std::path::PathBuf, String> {
     (std::path::absolute(path).map_err(|e| e.to_string())?, md.len(), md.modified().ok()).hash(&mut h);
     let dir = std::env::temp_dir().join("view-img");
     let out = dir.join(format!("{:016x}.png", h.finish()));
-    if !out.is_file() {
+    // A regular file with data in it is a copy; anything else — a planted
+    // symlink above all — is made afresh.
+    let kept = std::fs::symlink_metadata(&out).map(|m| m.is_file() && m.len() > 0).unwrap_or(false);
+    if !kept {
         std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+        util::private(&dir, true);
         // Written aside, then renamed: a half-written copy is never shown.
+        // Made fresh only, so a planted file is refused, never written through.
         let part = out.with_extension(format!("{}.part", std::process::id()));
-        std::fs::write(&part, decode_png(path)?).map_err(|e| e.to_string())?;
+        let png = decode_png(path)?;
+        let mut made = std::fs::OpenOptions::new().write(true).create_new(true).open(&part);
+        if let Err(e) = &made
+            && e.kind() == std::io::ErrorKind::AlreadyExists
+        {
+            let _ = std::fs::remove_file(&part);
+            made = std::fs::OpenOptions::new().write(true).create_new(true).open(&part);
+        }
+        use std::io::Write as _;
+        let mut f = made.map_err(|e| e.to_string())?;
+        f.write_all(&png).map_err(|e| e.to_string())?;
+        drop(f);
         std::fs::rename(&part, &out).map_err(|e| e.to_string())?;
+        util::private(&out, false);
+        util::prune_dir(&dir, IMG_CACHE_MAX, Some(&out));
     }
     Ok(out)
 }
@@ -132,7 +172,7 @@ fn decoded(path: &Path) -> Result<std::path::PathBuf, String> {
 /// A DirectDraw surface: `image`'s decoder for the DXT kinds (its loader
 /// skips DDS), and the masks for an uncompressed one.
 fn dds_image(path: &Path) -> Result<image::DynamicImage, String> {
-    let b = std::fs::read(path).map_err(|e| e.to_string())?;
+    let b = crate::read_file(path)?;
     if b.len() < 128 || &b[..4] != b"DDS " {
         return Err("not a DDS file".into());
     }
@@ -199,48 +239,77 @@ fn decode_png(path: &Path) -> Result<Vec<u8>, String> {
     Ok(out.into_inner())
 }
 
-/// How many frames a GIF has, else 1.
+/// How many frames a GIF has, else 1. The file streams past: a giant
+/// animation costs no more memory than its largest block.
 fn frames(path: &Path, id: &str) -> u32 {
     if id != "gif" {
         return 1;
     }
-    std::fs::read(path).map(|b| gif_frames(&b)).unwrap_or(1)
+    let Ok(f) = std::fs::File::open(path) else { return 1 };
+    gif_frames(&mut std::io::BufReader::new(f))
 }
 
-/// A GIF's image descriptors, counted by walking its blocks (a `0x2c` byte
-/// inside pixel data is no frame).
-fn gif_frames(b: &[u8]) -> u32 {
+/// Reads and throws away `n` bytes of `r` (a sub-block's pixels, a colour
+/// table): the walk needs their place, not their content.
+fn skip_bytes<R: BufRead>(r: &mut R, n: usize) -> std::io::Result<()> {
+    let mut buf = [0u8; 256];
+    let mut left = n;
+    while left > 0 {
+        let take = left.min(buf.len());
+        r.read_exact(&mut buf[..take])?;
+        left -= take;
+    }
+    Ok(())
+}
+
+/// A GIF's image descriptors, counted by walking its blocks as they stream
+/// past (a `0x2c` byte inside pixel data is no frame). A file that ends
+/// mid-walk counts what it held: the walk stops where the bytes stop.
+fn gif_frames<R: BufRead>(r: &mut R) -> u32 {
     // Skips data sub-blocks (a length byte, then that many bytes) to the
-    // 0 that ends them; the index after it.
-    let skip_blocks = |mut at: usize| {
-        while let Some(&n) = b.get(at) {
-            at += 1 + n as usize;
-            if n == 0 {
-                return Some(at);
+    // 0 that ends them.
+    let skip_blocks = |r: &mut R| -> std::io::Result<()> {
+        loop {
+            let mut len = [0u8; 1];
+            r.read_exact(&mut len)?;
+            skip_bytes(r, len[0] as usize)?;
+            if len[0] == 0 {
+                return Ok(());
             }
         }
-        None
     };
     let table = |flags: u8| if flags & 0x80 != 0 { 3usize << ((flags & 7) + 1) } else { 0 };
-    let Some(&flags) = b.get(10) else { return 1 };
-    let mut at = 13 + table(flags);
-    let mut n = 0;
-    while let Some(&tag) = b.get(at) {
-        let next = match tag {
+    let mut head = [0u8; 13];
+    if r.read_exact(&mut head).is_err() {
+        return 1; // too short to be a GIF: one picture
+    }
+    if skip_bytes(r, table(head[10])).is_err() {
+        return 1; // the global colour table is not whole: one picture
+    }
+    let mut n = 0usize;
+    let mut tag = [0u8; 1];
+    while r.read(&mut tag).unwrap_or(0) == 1 {
+        let stopped = match tag[0] {
             0x2c => {
                 n += 1;
-                let Some(&local) = b.get(at + 9) else { break };
-                skip_blocks(at + 10 + table(local) + 1)
+                let mut desc = [0u8; 9];
+                if r.read_exact(&mut desc).is_err() {
+                    break;
+                }
+                // The local colour table, then the LZW minimum code size,
+                // then the pixels' sub-blocks to their 0.
+                skip_bytes(r, table(desc[8])).is_err()
+                    || skip_bytes(r, 1).is_err()
+                    || skip_blocks(r).is_err()
             }
-            0x21 => skip_blocks(at + 2),
-            _ => None,
+            0x21 => skip_bytes(r, 1).is_err() || skip_blocks(r).is_err(), // the label, then its sub-blocks
+            _ => break,
         };
-        match next {
-            Some(a) => at = a,
-            None => break,
+        if stopped {
+            break;
         }
     }
-    n.max(1)
+    n.max(1) as u32
 }
 
 /// An SVG's width and height from its opening tag, when they are numbers.
@@ -308,8 +377,51 @@ mod tests {
             g.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 3, 0x2c, 0x2c, 0x2c, 0]);
         }
         g.push(0x3b);
-        assert_eq!(gif_frames(&g), 2);
-        assert_eq!(gif_frames(b"GIF"), 1);
+        assert_eq!(gif_frames(&mut std::io::Cursor::new(g)), 2);
+        assert_eq!(gif_frames(&mut std::io::Cursor::new(&b"GIF"[..])), 1);
+    }
+
+    /// A file that ends mid-walk counts what it held: the walk stops where
+    /// the bytes stop, never past them.
+    #[test]
+    fn a_truncated_gif_counts_what_it_held() {
+        let mut g = b"GIF89a\x01\x00\x01\x00\x80\x00\x00".to_vec();
+        g.extend([0, 0, 0, 0x2c, 0x2c, 0x2c]);
+        // One whole frame, then a second whose pixels are cut short.
+        g.extend([0x21, 0xf9, 4, 0, 0, 0, 0, 0]);
+        g.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 3, 0x2c, 0x2c, 0x2c, 0]);
+        g.extend([0x21, 0xf9, 4, 0, 0, 0, 0, 0]);
+        g.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 5, 0x2c]);
+        assert_eq!(gif_frames(&mut std::io::Cursor::new(g)), 2, "the whole frame counts; the cut one is walked to");
+        // A header with no frames at all: one picture.
+        let head = b"GIF89a\x01\x00\x01\x00\x80\x00\x00\x00\x00\x00".to_vec();
+        assert_eq!(gif_frames(&mut std::io::Cursor::new(head)), 1);
+    }
+
+    /// Sub-blocks of the largest length a length byte names (255) walk the
+    /// same: their pixels are skipped, not parsed, and their 0x2c bytes are
+    /// no frames.
+    #[test]
+    fn a_gif_walks_its_largest_sub_blocks() {
+        let mut g = b"GIF89a\x01\x00\x01\x00\x80\x00\x00".to_vec();
+        g.extend([0, 0, 0, 0x2c, 0x2c, 0x2c]);
+        g.extend([0x2c, 0, 0, 0, 0, 1, 0, 1, 0, 0, 2, 0xff]);
+        g.extend(std::iter::repeat(0x2c).take(255));
+        g.push(0); // the sub-block terminator
+        g.push(0x3b);
+        assert_eq!(gif_frames(&mut std::io::Cursor::new(g)), 1);
+    }
+
+    #[test]
+    fn skipping_reads_and_forgets() {
+        let mut r = std::io::Cursor::new(vec![1u8, 2, 3, 4, 5]);
+        skip_bytes(&mut r, 3).unwrap();
+        assert_eq!(r.position(), 3);
+        skip_bytes(&mut r, 300).unwrap_err(); // the file ends: the walk stops
+        assert!(skip_bytes(&mut r, 0).is_ok());
+        let mut r = std::io::Cursor::new(vec![7u8; 600]);
+        skip_bytes(&mut r, 600).unwrap(); // more than one buffer: it chunks
+        assert_eq!(r.position(), 600);
     }
 
     #[test]

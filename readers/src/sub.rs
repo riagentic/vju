@@ -11,7 +11,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
     let id = crate::format_of(path, format);
     let fmt = registry::by_id(&id).unwrap_or_else(|| registry::by_id("srt").unwrap());
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let bytes = crate::read_file(path)?;
     let (text, encoding) = util::decode(&bytes);
     let text = util::lf(&text);
     let cues = match id.as_str() {

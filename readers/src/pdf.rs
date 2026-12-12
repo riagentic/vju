@@ -13,7 +13,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
     let id = crate::format_of(path, format);
     let fmt = registry::by_id(&id).unwrap_or_else(|| registry::by_id("pdf").unwrap());
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let bytes = crate::read_file(path)?;
     if !bytes.starts_with(b"%PDF-") {
         return Err("not a PDF: its header is missing".into());
     }
@@ -99,45 +99,87 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
 /// The most pages one PDF draws (the rest are still counted).
 const RENDER_CAP: usize = 8;
 
+/// Keep the drawn pages under 256 MB: the oldest file's go first, never
+/// the ones just drawn.
+#[cfg(not(test))]
+const PDF_CACHE_MAX: u64 = 256 * 1024 * 1024;
+
+/// The cached pages of one file: regular PNG files only, by page number —
+/// a planted symlink in the cache folder is never a page the window serves.
+#[cfg(not(test))]
+fn cached_pages(dir: &Path) -> Vec<std::path::PathBuf> {
+    let mut images: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
+        .map(|d| {
+            d.filter_map(|e| e.ok())
+                .map(|e| e.path())
+                .filter(|p| p.extension().is_some_and(|e| e == "png"))
+                .filter(|p| std::fs::symlink_metadata(p).map(|m| m.is_file()).unwrap_or(false))
+                .collect()
+        })
+        .unwrap_or_default();
+    images.sort_by_key(|p| page_number(p).unwrap_or(0));
+    images
+}
+
 /// The first pages as PNG files and their text, by Poppler's tools when it
 /// is installed (`pdftoppm`, `pdftotext`). Pages are cached by the file's
 /// path, size and time, so opening it again draws nothing.
 #[cfg(not(test))]
 fn rendered(path: &Path, pages: usize) -> Option<Vec<(Option<String>, String)>> {
     use std::hash::{Hash, Hasher};
+    use std::time::{Duration, Instant};
     let count = pages.clamp(1, RENDER_CAP);
     let md = std::fs::metadata(path).ok()?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (std::path::absolute(path).ok()?, md.len(), md.modified().ok()).hash(&mut h);
-    let dir = std::env::temp_dir().join("view-pdf").join(format!("{:016x}", h.finish()));
-    let mut images: Vec<std::path::PathBuf> = std::fs::read_dir(&dir)
-        .map(|d| {
-            d.filter_map(|e| e.ok()).map(|e| e.path()).filter(|p| p.extension().is_some_and(|e| e == "png")).collect()
-        })
-        .unwrap_or_default();
-    images.sort_by_key(|p| page_number(p).unwrap_or(0));
+    let root = std::env::temp_dir().join("view-pdf");
+    let dir = root.join(format!("{:016x}", h.finish()));
+    let mut images = cached_pages(&dir);
     if images.is_empty() {
         std::fs::create_dir_all(&dir).ok()?;
+        util::private(&dir, true);
+        // Whatever in the folder is not a regular file is cleared: a
+        // planted symlink must not be written through by the renderer.
+        if let Ok(entries) = std::fs::read_dir(&dir) {
+            for e in entries.flatten() {
+                let p = e.path();
+                if !std::fs::symlink_metadata(&p).map(|m| m.is_file()).unwrap_or(false) {
+                    let _ = std::fs::remove_file(&p);
+                }
+            }
+        }
         let prefix = dir.join("page");
-        let out = std::process::Command::new("pdftoppm")
-            .args(["-png", "-r", "80", "-f", "1", "-l", &count.to_string()])
+        let deadline = Instant::now() + Duration::from_secs(20);
+        let budget = Duration::from_secs(20);
+        let mut cmd = std::process::Command::new("pdftoppm");
+        cmd.args(["-png", "-r", "80", "-f", "1", "-l", &count.to_string()])
             .arg(path)
             .arg(&prefix)
-            .output()
-            .ok()?;
-        if !out.status.success() {
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let ok = util::run_with_timeout(cmd, deadline, budget, "pdftoppm").map(|s| s.success()).unwrap_or(false);
+        if !ok {
+            // Pages this run stopped halfway through are not pages: none is
+            // kept, so the next open draws afresh instead of serving a cut.
+            if let Ok(entries) = std::fs::read_dir(&dir) {
+                for entry in entries.flatten() {
+                    let p = entry.path();
+                    if p.extension().is_some_and(|e| e == "png") {
+                        let _ = std::fs::remove_file(&p);
+                    }
+                }
+            }
             return None;
         }
-        images = std::fs::read_dir(&dir)
-            .ok()?
-            .filter_map(|e| e.ok())
-            .map(|e| e.path())
-            .filter(|p| p.extension().is_some_and(|e| e == "png"))
-            .collect();
-        images.sort_by_key(|p| page_number(p).unwrap_or(0));
+        images = cached_pages(&dir);
         if images.is_empty() {
             return None;
         }
+        for p in &images {
+            util::private(p, false);
+        }
+        util::prune_dir(&root, PDF_CACHE_MAX, Some(&dir));
     }
     images.truncate(count);
     let texts = pdftotext(path).unwrap_or_default();
@@ -164,12 +206,19 @@ fn page_number(p: &std::path::Path) -> Option<usize> {
 /// A PDF's text, one string a page (Poppler's layout mode).
 #[cfg(not(test))]
 fn pdftotext(path: &Path) -> Option<Vec<String>> {
-    let out =
-        std::process::Command::new("pdftotext").args(["-layout", "-enc", "UTF-8"]).arg(path).arg("-").output().ok()?;
-    if !out.status.success() {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let budget = Duration::from_secs(10);
+    let log = std::env::temp_dir().join(format!("view-pdftotext-{}.log", std::process::id()));
+    let mut cmd = std::process::Command::new("pdftotext");
+    cmd.args(["-layout", "-enc", "UTF-8"]).arg(path).arg("-").stdin(std::process::Stdio::null());
+    if let Ok(file) = std::fs::File::create(&log) {
+        cmd.stdout(file);
+    } else {
         return None;
     }
-    let text = String::from_utf8_lossy(&out.stdout);
+    cmd.stderr(std::process::Stdio::null());
+    let text = util::run_logged(cmd, deadline, budget, "pdftotext", &log, util::TOOL_CAP).ok()?;
     let mut pages: Vec<String> = text.split('\u{c}').map(|p| p.trim().to_string()).collect();
     // A form feed after the last page is no page.
     while pages.last().is_some_and(String::is_empty) {

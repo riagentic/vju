@@ -80,8 +80,22 @@ pub fn cap_text(text: &str) -> (String, bool) {
 }
 
 /// Line endings made `\n`, so a reader and its tests agree everywhere.
+/// One pass over the text: a `\r` becomes `\n`, and a `\r\n` pair becomes
+/// the one `\n` it stands for.
 pub fn lf(text: &str) -> String {
-    text.replace("\r\n", "\n").replace('\r', "\n")
+    if !text.contains('\r') {
+        return text.to_string();
+    }
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text;
+    while let Some(at) = rest.find('\r') {
+        out.push_str(&rest[..at]);
+        out.push('\n');
+        let after = &rest[at + 1..];
+        rest = after.strip_prefix('\n').unwrap_or(after);
+    }
+    out.push_str(rest);
+    out
 }
 
 /// The classic hexdump: offset, 16 bytes in hex, then their characters.
@@ -153,5 +167,16 @@ mod tests {
         // 😀 is U+1F600: the pair D83D DE00.
         assert_eq!(decode(b"\xff\xfe\x3d\xd8\x00\xde").0, "😀");
         assert_eq!(decode(b"\xfe\xff\xd8\x3d\xde\x00").0, "😀");
+    }
+
+    /// Every `\r` becomes `\n`, and a `\r\n` pair becomes the one `\n` it
+    /// stands for — the same the two-pass replace made, in one pass.
+    #[test]
+    fn lf_makes_line_endings_one_way() {
+        assert_eq!(lf("a\r\nb\nc\r\rd\r"), "a\nb\nc\n\nd\n");
+        assert_eq!(lf("\r\n\r\n"), "\n\n");
+        assert_eq!(lf(""), "");
+        assert_eq!(lf("no endings\n"), "no endings\n");
+        assert_eq!(lf("\r"), "\n");
     }
 }

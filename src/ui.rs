@@ -11,7 +11,7 @@ use view_doc::{Body, Doc, Entry, Node};
 #[component]
 pub fn Shortcuts() -> View {
     let mode = part(|v| &v.mode);
-    let full = signal(|| false);
+    let full = part(|v| &v.fullscreen);
     aio::kit::use_global_keys([
         ("c", Box::new(|_| _ = act!(show(Mode::Content))) as Box<dyn FnMut(_)>),
         ("s", Box::new(|_| _ = act!(show(Mode::Source)))),
@@ -45,7 +45,7 @@ pub fn Shortcuts() -> View {
             "f",
             Box::new(move |_| {
                 let on = !full.get_untracked();
-                full.set(on);
+                _ = act!(set_fullscreen(on));
                 fullscreen(on);
             }),
         ),
@@ -386,21 +386,35 @@ mod document {
     /// (shrunk to fit the screen, never below [`MIN_VIEW`]), then shows it
     /// whole and centred, never enlarged; then zoom and pan. No size known
     /// (an SVG without one): centred by the page alone, the window as it is.
+    ///
+    /// Fullscreen (`f`) is another way of showing it: the picture fills the
+    /// screen, its shape kept — letterboxed and centred by the page itself.
+    /// Zoom and pan wait until the window is back.
     #[component]
     fn Picture(src: String, name: String, width: u32, height: u32) -> View {
+        let full = part(|v| &v.fullscreen);
         let fit = signal(|| None::<aio::kit::ZoomView>);
         let size = (f64::from(width), f64::from(height));
         rsx! {
             div {
+                // The two ways are different mounts: fullscreen fits nothing
+                // (the page fills it), windowed fits the window — so `f`
+                // remounts, and each mount starts clean.
+                key: "{full.get()}",
                 class: "image",
                 "data-t": "image",
                 onmounted: move |_| {
+                    if full.get_untracked() {
+                        return;
+                    }
                     _ = spawn(async move {
                         let view = fit_window(width, height).await;
                         fit.set(Some(aio::kit::fit_view(size, view, 0.0, (0.001, 1.0))));
                     });
                 },
-                if width == 0 || height == 0 {
+                if full.get() {
+                    img { class: "fill", src: "{src}", alt: "{name}" }
+                } else if width == 0 || height == 0 {
                     img { class: "plain", src: "{src}", alt: "{name}" }
                 } else if let Some(v) = fit.get() {
                     aio::kit::ZoomPan { "data-t": "zoom", initial: v, min_scale: 0.01, max_scale: 64.0,

@@ -31,13 +31,20 @@ fn lang_of(format: &str) -> &'static str {
     }
 }
 
+/// How much of a big text file the body reads: enough to fill
+/// [`TEXT_CAP`] after decoding in any encoding, so a huge log opens from its
+/// head instead of being loaded whole. A file this size or smaller is read
+/// whole (and one past the parse cap is still refused by its size).
+const BODY_HEAD: usize = crate::schema::TEXT_CAP * 4;
+
 /// Read a text-family file. `format` is what the detector decided.
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let size = doc_size(path);
+    let bytes = util::head(path, size, BODY_HEAD)?;
     let id = crate::format_of(path, format);
     let named = path.extension().and_then(|e| registry::by_ext(&e.to_string_lossy()));
-    let (doc, _) = core(named, &id, path.to_string_lossy().into_owned(), file_name(path), doc_size(path), &bytes);
+    let (doc, _) = core(named, &id, path.to_string_lossy().into_owned(), file_name(path), size, &bytes);
     #[cfg(not(test))]
     let mut doc = doc;
     #[cfg(test)]
@@ -57,11 +64,19 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     Ok(doc)
 }
 
+/// Keep the drawn first pages under 64 MB: the oldest go first, never the
+/// one just made.
+#[cfg(not(test))]
+const PS_CACHE_MAX: u64 = 64 * 1024 * 1024;
+
 /// The first page of a PostScript/EPS document as a PNG, through
-/// Ghostscript, cached by the file's path, size and time.
+/// Ghostscript, cached by the file's path, size and time. The folder and
+/// its copies are kept to their owner, and a planted symlink is never
+/// taken for a copy.
 #[cfg(not(test))]
 fn postscript_page(path: &Path, head: &[u8]) -> Option<Body> {
     use std::hash::{Hash, Hasher};
+    use std::time::{Duration, Instant};
     // A PostScript program may be any text; EPS/AI is what people preview.
     if !head.starts_with(b"%!PS") && !head.windows(9).take(64).any(|w| w == b"%!PS-Adobe") {
         return None;
@@ -71,21 +86,39 @@ fn postscript_page(path: &Path, head: &[u8]) -> Option<Body> {
     (std::path::absolute(path).ok()?, md.len(), md.modified().ok()).hash(&mut h);
     let dir = std::env::temp_dir().join("view-ps");
     let out = dir.join(format!("{:016x}.png", h.finish()));
-    if !out.is_file() {
+    // A regular file with data in it is a copy; anything else — a planted
+    // symlink above all — is made afresh.
+    let kept = std::fs::symlink_metadata(&out).map(|m| m.is_file() && m.len() > 0).unwrap_or(false);
+    if !kept {
         std::fs::create_dir_all(&dir).ok()?;
+        util::private(&dir, true);
         let part = out.with_extension(format!("{}.part.png", std::process::id()));
-        let status = std::process::Command::new("gs")
-            .args(["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-dEPSCrop", "-sDEVICE=png16m", "-r96"])
+        // Ghostscript writes the part itself: a file planted at its name is
+        // cleared first, so the page is never written through a symlink.
+        if let Ok(m) = std::fs::symlink_metadata(&part)
+            && !m.is_file()
+        {
+            let _ = std::fs::remove_file(&part);
+        }
+        let deadline = Instant::now() + Duration::from_secs(15);
+        let budget = Duration::from_secs(15);
+        let mut cmd = std::process::Command::new("gs");
+        cmd.args(["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-dEPSCrop", "-sDEVICE=png16m", "-r96"])
             .args(["-dFirstPage=1", "-dLastPage=1"])
             .arg(format!("-sOutputFile={}", part.display()))
             .arg(path)
-            .output()
-            .ok()?;
-        if !status.status.success() || !part.is_file() {
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null());
+        let ok = util::run_with_timeout(cmd, deadline, budget, "gs").map(|s| s.success()).unwrap_or(false);
+        if !ok || !part.is_file() {
+            // A stopped or failed page leaves nothing behind, whole or half.
             _ = std::fs::remove_file(&part);
             return None;
         }
         std::fs::rename(&part, &out).ok()?;
+        util::private(&out, false);
+        util::prune_dir(&dir, PS_CACHE_MAX, Some(&out));
     }
     let (width, height) = png_size(&out).unwrap_or((0, 0));
     Some(Body::Image { src: util::file_url(&out.to_string_lossy()), width, height, frames: 1 })
@@ -115,8 +148,7 @@ pub fn core(
     bytes: &[u8],
 ) -> (Doc, String) {
     let fmt = registry::by_id(id).unwrap_or_else(|| registry::by_id("txt").unwrap());
-    let bytes = bytes.to_vec();
-    let (decoded, encoding) = util::decode(&bytes);
+    let (decoded, encoding) = util::decode(bytes);
     let text = util::lf(&decoded);
     let (text, cut) = util::cap_text(&text);
     let lines = text.lines().count();
@@ -401,5 +433,53 @@ mod tests {
         let p = temp("c.txt", b"a\r\nb\r\n");
         let doc = read(&p, Some("txt")).unwrap();
         assert!(matches!(doc.body, Body::Text { ref text, .. } if text == "a\nb\n"));
+    }
+
+    /// A file far bigger than the body's head still opens from its head: its
+    /// true size is reported, only the first part is shown, and it says so.
+    #[test]
+    fn a_big_text_file_opens_from_its_head() {
+        let line = "the quick brown fox jumps over the lazy dog\n";
+        let mut big = String::with_capacity(9 * 1024 * 1024);
+        while big.len() < 9 * 1024 * 1024 {
+            big.push_str(line);
+        }
+        let p = temp("big.txt", big.as_bytes());
+        let size = std::fs::metadata(&*p).unwrap().len();
+        let doc = read(&p, Some("txt")).unwrap();
+        assert_eq!(doc.size, size, "the file's true size is reported");
+        let Body::Text { text, .. } = doc.body else { panic!("{:?}", doc.body) };
+        assert!(text.len() <= crate::schema::TEXT_CAP, "only the head is shown");
+        assert!(doc.notes.iter().any(|n| n.contains("larger than 2 MB")), "{:?}", doc.notes);
+        assert!(doc.meta.iter().any(|m| m.k == "encoding" && m.v == "UTF-8"), "{:?}", doc.meta);
+    }
+
+    /// The head can end mid-character; trimming that tail keeps the file
+    /// reading as UTF-8 instead of falling back to 8-bit.
+    #[test]
+    fn a_cut_character_at_the_head_does_not_make_the_file_eight_bit() {
+        let mut big = vec![b'a'; super::BODY_HEAD - 1];
+        big.extend_from_slice("é".as_bytes()); // straddles the head's end
+        big.extend_from_slice(&[b'b'; 1024]);
+        let p = temp("split.txt", &big);
+        let doc = read(&p, Some("txt")).unwrap();
+        assert!(
+            doc.meta.iter().any(|m| m.k == "encoding" && m.v == "UTF-8"),
+            "the split tail is trimmed, so the encoding stays UTF-8: {:?}",
+            doc.meta
+        );
+    }
+
+    /// A file past the parse cap is still refused by its size, as before.
+    #[test]
+    fn a_file_past_the_parse_cap_is_still_refused() {
+        let dir = std::env::temp_dir().join(format!("view-text-huge-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("big.txt");
+        std::fs::write(&p, "a\n".repeat(512 * 1024)).unwrap();
+        std::fs::OpenOptions::new().write(true).open(&p).unwrap().set_len(crate::PARSE_CAP + 1).unwrap();
+        let err = read(&p, Some("txt")).unwrap_err();
+        assert!(err.contains("too big"), "{err}");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 }

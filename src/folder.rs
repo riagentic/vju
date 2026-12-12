@@ -13,7 +13,9 @@ pub fn siblings(path: &str) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut names: Vec<String> = entries
         .filter_map(|e| e.ok())
-        .filter(|e| e.path().is_file())
+        // A link to a file is a file beside it; a link to a folder, or one
+        // that leads nowhere, is not. Followed, not guessed from the entry.
+        .filter(|e| std::fs::metadata(e.path()).map(|m| m.is_file()).unwrap_or(false))
         .filter_map(|e| e.file_name().to_str().map(str::to_owned))
         .collect();
     names.sort_by(|a, b| natural(a, b).then_with(|| a.cmp(b)));
@@ -99,7 +101,10 @@ mod tests {
 
     impl Folder {
         fn new(it: &[&str]) -> Self {
-            let dir = std::env::temp_dir().join(format!("view-folder-{}-{}", std::process::id(), it.len()));
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static N: AtomicU32 = AtomicU32::new(0);
+            let dir = std::env::temp_dir()
+                .join(format!("view-folder-{}-{}", std::process::id(), N.fetch_add(1, Ordering::Relaxed)));
             _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             for name in it {
@@ -153,5 +158,25 @@ mod tests {
         let bare = siblings("Cargo.toml");
         assert!(bare.iter().any(|n| n == "Cargo.toml"), "{bare:?}");
         assert_eq!(step("/no/such/folder/a.md", 1), None);
+    }
+
+    /// A link to a file stands among the files beside it; a link to a
+    /// folder, or one that leads nowhere, does not.
+    #[cfg(unix)]
+    #[test]
+    fn links_follow_the_file_they_name() {
+        let f = Folder::new(&["one.txt", "two.txt"]);
+        std::fs::create_dir(f.0.join("nest")).unwrap();
+        std::os::unix::fs::symlink(f.0.join("one.txt"), f.0.join("link.txt")).unwrap();
+        std::os::unix::fs::symlink(f.0.join("nest"), f.0.join("nestlink")).unwrap();
+        std::os::unix::fs::symlink("/nowhere", f.0.join("gone.txt")).unwrap();
+        let names = siblings(&f.path("one.txt"));
+        let bases: Vec<&str> = names.iter().map(|n| Path::new(n).file_name().unwrap().to_str().unwrap()).collect();
+        assert!(bases.contains(&"link.txt"), "{names:?}");
+        assert!(!bases.contains(&"nestlink"), "{names:?}");
+        assert!(!bases.contains(&"gone.txt"), "{names:?}");
+        // The link stands where its name sorts: beside `one.txt`.
+        assert_eq!(step(&f.path("link.txt"), 1).as_deref(), Some(f.path("one.txt").as_str()));
+        assert_eq!(step(&f.path("link.txt"), -1).as_deref(), Some(f.path("two.txt").as_str()), "it wraps");
     }
 }

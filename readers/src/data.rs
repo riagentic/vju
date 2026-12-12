@@ -9,18 +9,53 @@ use std::path::Path;
 /// The most nodes one document sends.
 const NODE_CAP: usize = 20_000;
 
+/// The most of a data file the reader parses whole: past it, the file's
+/// head is shown as text instead — a giant JSON's tree costs more memory
+/// than a preview is worth.
+const DATA_CAP: u64 = 64 * 1024 * 1024;
+
+/// How much of a too-big data file is read: enough to fill [`TEXT_CAP`]
+/// after decoding in any encoding.
+const TEXT_HEAD: usize = crate::schema::TEXT_CAP * 4;
+
 /// Read a data-family file into a tree.
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let id = crate::format_of(path, format);
-    let size = bytes.len() as u64;
+    let size = doc_size(path);
     let doc = registry::by_id(&id).unwrap_or_else(|| registry::by_id("bin").unwrap()).for_file(
         path.to_string_lossy().into_owned(),
         path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default(),
         size,
     );
+    if size > DATA_CAP && size <= crate::PARSE_CAP {
+        return too_big(doc, &id, path, size);
+    }
+    let bytes = crate::read_file(path)?;
     core(&doc, &id, &bytes)
+}
+
+/// A data file past [`DATA_CAP`]: its head as text, with the reason. The
+/// parse it would need is skipped — the tree costs more memory than the
+/// preview is worth — and the text says so.
+fn too_big(doc: Doc, id: &str, path: &Path, size: u64) -> Result<Doc, String> {
+    let head = util::head(path, size, TEXT_HEAD)?;
+    let (decoded, _) = util::decode(&head);
+    let (shown, cut) = util::cap_text(&decoded);
+    let lines = shown.lines().count();
+    let fmt = registry::by_id(id).unwrap_or_else(|| registry::by_id("bin").unwrap());
+    let mut doc = doc
+        .summary(format!("{} · its text", fmt.label()))
+        .meta("size", util::size(size))
+        .note(format!(
+            "the file is larger than {} MB: its text is shown, not parsed",
+            DATA_CAP / (1024 * 1024)
+        ))
+        .body(Body::Text { text: shown, lang: Some(id.to_string()), mono: true, lines });
+    if cut {
+        doc = doc.note("only the first 2 MB are shown");
+    }
+    Ok(doc)
 }
 
 /// The data reader's own work, for bytes in hand.
@@ -256,6 +291,10 @@ fn csv_tree(text: &str) -> (Vec<Node>, Option<String>) {
     (nodes, Some("the table reader shows all of it".into()))
 }
 
+fn doc_size(path: &Path) -> u64 {
+    std::fs::metadata(path).map(|m| m.len()).unwrap_or(0)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -306,5 +345,25 @@ mod tests {
         let Body::Tree { nodes } = doc.body else { panic!("not a tree") };
         assert!(nodes.iter().any(|n| n.label == "line 1"));
         assert!(nodes.iter().any(|n| n.label == "line 2"));
+    }
+
+    /// A data file past the parse cap opens as its text, with the reason:
+    /// a giant document's tree is not built for a preview.
+    #[test]
+    fn a_giant_data_file_shows_its_text_noted() {
+        let mut s = String::with_capacity(65 * 1024 * 1024);
+        s.push_str("{\"items\":[");
+        while s.len() < 65 * 1024 * 1024 {
+            s.push_str("{\"id\":1,\"name\":\"x\"},");
+        }
+        s.push_str("{}]}");
+        let p = temp("big.json", s.as_bytes());
+        let size = std::fs::metadata(&*p).unwrap().len();
+        assert!(size > DATA_CAP);
+        let doc = read(&p, Some("json")).unwrap();
+        let Body::Text { text, .. } = doc.body else { panic!("{:?}", doc.body) };
+        assert!(text.len() <= crate::schema::TEXT_CAP, "only the head is shown");
+        assert!(doc.notes.iter().any(|n| n.contains("shown, not parsed")), "{:?}", doc.notes);
+        assert!(doc.meta.iter().any(|m| m.k == "size" && m.v == crate::util::size(size)), "{:?}", doc.meta);
     }
 }

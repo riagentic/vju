@@ -14,7 +14,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
     let id = crate::format_of(path, format);
     let fmt = registry::by_id(&id).unwrap_or_else(|| registry::by_id("pem").unwrap());
-    let bytes = std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    let bytes = crate::read_file(path)?;
     let mut doc = fmt.doc(path).meta("size", util::size(bytes.len() as u64));
     let text = String::from_utf8_lossy(&bytes);
     let mut nodes: Vec<Node> = Vec::new();
@@ -53,10 +53,11 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                     nodes.push(Node::new(0, k, v));
                 }
             }
-        } else if let Ok(raw) = std::fs::read_to_string(path) {
-            // Not PEM, not DER: still a text file worth showing.
+        } else if let Ok(raw) = std::str::from_utf8(&bytes) {
+            // Not PEM, not DER: still a text file worth showing — the bytes
+            // already in hand, read once.
             return Ok(doc.note("no PEM or DER structure was found: shown as text").body(Body::Text {
-                text: raw,
+                text: raw.to_string(),
                 lang: Some("text".into()),
                 mono: true,
                 lines: rest.lines().count(),

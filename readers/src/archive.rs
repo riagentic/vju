@@ -162,11 +162,19 @@ fn peek(bytes: &[u8], entries: &[crate::schema::Entry], id: &str) -> Option<(Str
 /// An archive a ZIP reader cannot open (7z, RAR, CAB…): its members from
 /// the 7-Zip tool, when it is installed. Listing only; nothing is extracted.
 fn seven_entries(path: &Path) -> Option<Vec<Entry>> {
-    let out = std::process::Command::new("7z").args(["l", "-slt", "-p", "--"]).arg(path).output().ok()?;
-    if !out.status.success() {
+    use std::time::{Duration, Instant};
+    let deadline = Instant::now() + Duration::from_secs(10);
+    let budget = Duration::from_secs(10);
+    let log = std::env::temp_dir().join(format!("view-7z-{}.log", std::process::id()));
+    let mut cmd = std::process::Command::new("7z");
+    cmd.args(["l", "-slt", "-p", "--"]).arg(path).stdin(std::process::Stdio::null());
+    if let Ok(file) = std::fs::File::create(&log) {
+        cmd.stdout(file);
+    } else {
         return None;
     }
-    let entries = seven_list(&String::from_utf8_lossy(&out.stdout));
+    let text = util::run_logged(cmd, deadline, budget, "7z", &log, util::TOOL_CAP).ok()?;
+    let entries = seven_list(&text);
     (!entries.is_empty()).then_some(entries)
 }
 
@@ -227,28 +235,28 @@ fn seven_list(text: &str) -> Vec<Entry> {
     out
 }
 
-/// An xz stream's bytes (one file or a TAR).
+/// An xz stream's bytes (one file or a TAR), bounded by
+/// [`util::EXPAND_CAP`]: lzma-rs writes its output, so the cap is a sink
+/// that refuses past it. Note the bound is on what the reader keeps:
+/// lzma-rs buffers each block of its own before writing, so a crafted
+/// single-block file can still cost memory up to its decoded size first.
 fn unxz(b: &[u8]) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
-    lzma_rs::xz_decompress(&mut std::io::Cursor::new(b), &mut out).map_err(|e| format!("xz: {e}"))?;
+    let mut sink = util::Capped::new(&mut out, util::EXPAND_CAP);
+    lzma_rs::xz_decompress(&mut std::io::Cursor::new(b), &mut sink)
+        .map_err(|e| if sink.exceeded() { util::too_big("xz", util::EXPAND_CAP) } else { format!("xz: {e}") })?;
     Ok(out)
 }
 
-/// A bzip2 stream's bytes.
+/// A bzip2 stream's bytes, bounded by [`util::EXPAND_CAP`].
 fn bunzip2(b: &[u8]) -> Result<Vec<u8>, String> {
-    use std::io::Read as _;
-    let mut out = Vec::new();
-    bzip2_rs::DecoderReader::new(b).read_to_end(&mut out).map_err(|e| format!("bzip2: {e}"))?;
-    Ok(out)
+    util::expand(bzip2_rs::DecoderReader::new(b), "bzip2")
 }
 
-/// A zstd frame's bytes.
+/// A zstd frame's bytes, bounded by [`util::EXPAND_CAP`].
 fn unzstd(b: &[u8]) -> Result<Vec<u8>, String> {
-    use std::io::Read as _;
-    let mut decoder = ruzstd::decoding::StreamingDecoder::new(b).map_err(|e| format!("zstd: {e}"))?;
-    let mut out = Vec::new();
-    decoder.read_to_end(&mut out).map_err(|e| format!("zstd: {e}"))?;
-    Ok(out)
+    let decoder = ruzstd::decoding::StreamingDecoder::new(b).map_err(|e| format!("zstd: {e}"))?;
+    util::expand(decoder, "zstd")
 }
 
 /// A cpio archive's members: the `newc`/`crc` and `odc` text headers.

@@ -90,6 +90,8 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         (b"070702", "cpio", "application/x-cpio", "cpio newc header"),
         (b"070707", "cpio", "application/x-cpio", "cpio odc header"),
         (b"\xed\xab\xee\xdb", "rpm", "application/x-rpm", "RPM header"),
+        (b"hsqs", "snap", "application/x-snap", "Squashfs header"),
+        (b"sqs ", "snap", "application/x-snap", "Squashfs header"),
         (b"\x00asm", "wasm", "application/wasm", "WebAssembly header"),
         (b"AC10", "dwg", "image/vnd.dwg", "DWG version header"),
         (b"\xff\x0a", "jxl", "image/jxl", "JPEG XL codestream"),
@@ -107,6 +109,7 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         (b"SQLite format 3\x00", "sqlite", "application/vnd.sqlite3", "SQLite header"),
         (b"d8:announce", "torrent", "application/x-bittorrent", "BitTorrent header"),
         (b"\x00\x01\x00\x00\x00", "ttf", "font/ttf", "TrueType header"),
+        (b"\x00\x01\x00\x00Standard DB", "mdb", "application/x-msaccess", "Access database header"),
         (b"OTTO", "otf", "font/otf", "OpenType header"),
         (b"ttcf", "ttc", "font/collection", "TrueType collection header"),
         (b"wOFF", "woff", "font/woff", "WOFF header"),
@@ -176,6 +179,11 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         && matches!(m[10], 1 | 2)
     {
         best = Some(("appimage", "application/x-appimage", "AppImage header"));
+    }
+    // A Debian package is an ar archive whose first member is
+    // `debian-binary`: the member's name says which.
+    if best.map(|(id, ..)| id) == Some("ar") && m.windows(13).any(|w| w == b"debian-binary") {
+        best = Some(("deb", "application/vnd.debian.binary-package", "Debian package"));
     }
     // Ogg carries Vorbis, Opus and others; `OpusHead` names one.
     if best.map(|(id, ..)| id) == Some("ogg") && m.windows(8).any(|w| w == b"OpusHead") {
@@ -400,6 +408,9 @@ fn textual(head: &[u8]) -> Option<(&'static str, &'static str, &'static str, boo
 
 /// Detect `path`: magic bytes, then content for text, then its name.
 pub fn detect(path: &Path) -> Result<Guess, String> {
+    // Before any open: a pipe would wait for a writer, a device read
+    // forever. Neither is a file whose bytes say what it is.
+    crate::file(path)?;
     let head = read_head(path, 1 << 20)?;
     let name = path.file_name().map(|n| n.to_string_lossy().to_ascii_lowercase()).unwrap_or_default();
     let ext = path.extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
@@ -615,6 +626,15 @@ mod tests {
         crate::scratch::file(name, bytes)
     }
 
+    /// A device is not detected: its bytes never end, and a pipe's never
+    /// come. Detection says so instead of waiting.
+    #[cfg(unix)]
+    #[test]
+    fn a_device_is_not_detected() {
+        let err = detect(Path::new("/dev/null")).unwrap_err();
+        assert!(err.contains("not a regular file"), "{err}");
+    }
+
     #[test]
     fn a_png_named_txt_is_a_png() {
         let p = temp("lies.txt", b"\x89PNG\r\n\x1a\n\x00\x00\x00\rIHDR");
@@ -773,6 +793,25 @@ mod tests {
     fn a_script_with_a_shebang_is_named_by_it() {
         let p = temp("run", b"#!/usr/bin/env python3\nprint(1)\n");
         assert_eq!(detect(&p).unwrap().format.id, "python");
+    }
+
+    /// A `.deb`'s ar wrapper says Debian only in its first member; a
+    /// squashfs and an Access database name themselves in their headers.
+    #[test]
+    fn a_debian_package_a_squashfs_and_an_access_database_are_named_by_their_headers() {
+        let ar = b"!<arch>\ndebian-binary/    0           0         0         100644 `...\n2.0\n";
+        assert_eq!(detect_bytes(ar, None).format.id, "deb");
+        let plain = b"!<arch>\na.out/         0           0         0         100644 `...\n";
+        assert_eq!(detect_bytes(plain, None).format.id, "ar");
+        let mut sq = b"hsqs".to_vec();
+        sq.extend([0u8; 32]);
+        assert_eq!(detect_bytes(&sq, None).format.id, "snap");
+        let mut sqb = b"sqs ".to_vec();
+        sqb.extend([0u8; 32]);
+        assert_eq!(detect_bytes(&sqb, None).format.id, "snap");
+        let mut mdb = b"\x00\x01\x00\x00Standard DB".to_vec();
+        mdb.extend([0u8; 32]);
+        assert_eq!(detect_bytes(&mdb, None).format.id, "mdb");
     }
 
     /// Every extension in the registry detects as its own format when the
