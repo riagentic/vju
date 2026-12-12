@@ -122,9 +122,12 @@ impl Family {
             ),
             Family::Media => (
                 "Sound and video",
-                "In a player, with duration, size, codec and tags read from the file's own header. What \
-                 the window's engine cannot play — a container or a codec (HEVC, MPEG-2, AC-3…) — is \
-                 converted once with ffmpeg when it is installed. MIDI shows its tracks and length.",
+                "In a player, with duration, size, codecs, frame rate, tracks, chapters and tags read from the \
+                 file's own header. What the window's engine cannot play — a container or a codec (HEVC, \
+                 MPEG-2, AC-3…), a tracker module, a chiptune — is converted once with ffmpeg when it is \
+                 installed; without it the file's own facts stand, and its samples or streams are listed. \
+                 A MIDI file shows its tracks and instruments; a playlist or a CUE sheet its entries; a \
+                 score, a sound bank or a project its parts.",
             ),
             Family::Archive => (
                 "Archives and packages",
@@ -154,7 +157,12 @@ impl Family {
                 "Every table with its columns, row count and first rows; views, indexes and triggers with \
                  their SQL. Read from the file's pages: nothing is executed.",
             ),
-            Family::Sub => ("Subtitles and lyrics", "As timed cues."),
+            Family::Sub => (
+                "Subtitles and lyrics",
+                "As timed cues: each with its start, its end and its text, markup dropped and a speaker's name \
+                 kept. Closed captions (SCC) are decoded; a format that counts in frames says the rate it was \
+                 read at; picture subtitles (PGS, VobSub) list when each picture shows.",
+            ),
             Family::Bin => (
                 "Executables and binary containers",
                 "The header's own facts (machine, version, sizes, counts), sections or streams where the \
@@ -357,8 +365,8 @@ const CORE: &[Format] = &[
     f("step", Family::Text, "application/step", "STEP model", &["step", "stp"]),
     f("iges", Family::Text, "model/iges", "IGES model", &["iges", "igs"]),
     f("eml", Family::Text, "message/rfc822", "Email message", &["eml", "mbox"]),
-    f("cue", Family::Text, "application/x-cue", "CUE sheet", &["cue"]),
-    f("m3u", Family::Text, "audio/x-mpegurl", "Playlist", &["m3u", "m3u8"]),
+    f("cue", Family::Media, "application/x-cue", "CUE sheet", &["cue"]).text(),
+    f("m3u", Family::Media, "audio/x-mpegurl", "Playlist", &["m3u", "m3u8"]).text(),
     f("html", Family::Text, "text/html", "HTML", &["html", "htm", "xhtml", "shtml", "mht", "mhtml"]),
     f("css", Family::Text, "text/css", "CSS", &["css"]),
     f("scss", Family::Text, "text/x-scss", "Sass / SCSS", &["scss", "sass"]),
@@ -602,35 +610,35 @@ const CORE: &[Format] = &[
     f("ply", Family::Cad, "model/ply", "PLY model", &["ply"]),
     // ---- sound and video ----
     f("mp3", Family::Media, "audio/mpeg", "MP3 audio", &["mp3"]),
-    f("wav", Family::Media, "audio/wav", "WAV audio", &["wav", "wave"]),
-    f("ogg", Family::Media, "audio/ogg", "Ogg media", &["ogg", "oga", "ogv", "ogx", "spx"]),
+    f("wav", Family::Media, "audio/wav", "WAV audio", &["wav", "wave", "bwf"]),
+    f("ogg", Family::Media, "audio/ogg", "Ogg media", &["ogg", "oga", "ogv", "ogx"]),
     f("opus", Family::Media, "audio/opus", "Opus audio", &["opus"]),
     f("flac", Family::Media, "audio/flac", "FLAC audio", &["flac"]),
     f("m4a", Family::Media, "audio/mp4", "M4A audio", &["m4a", "m4b", "m4r"]),
     f("aac", Family::Media, "audio/aac", "AAC audio", &["aac"]),
-    f("mp4", Family::Media, "video/mp4", "MP4 video", &["mp4", "m4v", "f4v"]),
+    f("mp4", Family::Media, "video/mp4", "MP4 video", &["mp4"]),
     f("webm", Family::Media, "video/webm", "WebM video", &["webm", "weba"]),
     f("matroska", Family::Media, "video/x-matroska", "Matroska video", &["mkv", "mka"]),
     f("mov", Family::Media, "video/quicktime", "QuickTime movie", &["mov", "qt"]),
     f("avi", Family::Media, "video/x-msvideo", "AVI video", &["avi", "divx"]),
     f("wmv", Family::Media, "video/x-ms-wmv", "Windows Media video", &["wmv", "wma", "asf"]),
     f("flv", Family::Media, "video/x-flv", "Flash video", &["flv"]),
-    f("3gp", Family::Media, "video/3gpp", "3GPP video", &["3gp", "3g2"]),
-    f("mpeg", Family::Media, "video/mpeg", "MPEG video", &["mpeg", "mpg", "mpe", "vob", "m2v"]),
-    f("aiff", Family::Media, "audio/aiff", "AIFF audio", &["aiff", "aif", "aifc"]),
-    f("midi", Family::Media, "audio/midi", "MIDI", &["mid", "midi"]),
+    f("3gp", Family::Media, "video/3gpp", "3GPP video", &["3gp"]),
+    f("mpeg", Family::Media, "video/mpeg", "MPEG video", &["mpeg", "mpg", "mpe", "vob", "m2p"]),
+    f("aiff", Family::Media, "audio/aiff", "AIFF audio", &["aiff", "aif"]),
+    f("midi", Family::Media, "audio/midi", "MIDI", &["mid", "midi", "kar"]),
     f("amr", Family::Media, "audio/amr", "AMR audio", &["amr"]),
-    f("m2ts", Family::Media, "video/mp2t", "MPEG transport stream", &["m2ts"]),
+    f("m2ts", Family::Media, "video/mp2t", "MPEG transport stream", &["m2ts", "m2t", "trp", "tp"]),
     f("realmedia", Family::Media, "application/vnd.rn-realmedia", "RealMedia", &["rm", "rmvb", "ra"]),
     f("mxf", Family::Media, "application/mxf", "MXF video", &["mxf"]),
-    f("ac3", Family::Media, "audio/ac3", "Dolby Digital audio", &["ac3", "eac3"]),
+    f("ac3", Family::Media, "audio/ac3", "Dolby Digital audio", &["ac3"]),
     f("wavpack", Family::Media, "audio/x-wavpack", "WavPack audio", &["wv"]),
     f("ape", Family::Media, "audio/x-ape", "Monkey's Audio", &["ape"]),
     f("musepack", Family::Media, "audio/x-musepack", "Musepack audio", &["mpc"]),
     f("tta", Family::Media, "audio/x-tta", "True Audio", &["tta"]),
     f("au", Family::Media, "audio/basic", "Sun audio", &["au", "snd"]),
     f("caf", Family::Media, "audio/x-caf", "Core Audio", &["caf"]),
-    f("tracker", Family::Media, "audio/x-mod", "Tracker module", &["mod", "xm", "s3m", "it"]),
+    f("tracker", Family::Media, "audio/x-mod", "ProTracker module", &["mod"]),
     // ---- archives ----
     f(
         "zip",
@@ -1034,9 +1042,27 @@ mod tests {
             for e in f.exts {
                 assert_eq!(by_ext(e).unwrap().id, f.id, "extension .{e} does not find {}", f.id);
             }
-            // Two formats are named by their content alone: a PEM key and
-            // an SSH public key (`.key` and `.pub` belong to others).
-            assert!(!f.exts.is_empty() || matches!(f.id, "key" | "sshkey"), "{} has no extension", f.id);
+            // Some formats are named by their content alone: a PEM key and
+            // an SSH public key (`.key` and `.pub` belong to others), and
+            // the subtitles that share `.sub`, `.stl` or `.txt`, SNES music
+            // (`.spc` is also a spectrum's), and the playlists and scores
+            // whose extensions the core's XML and INI lines hold.
+            let content = [
+                "key",
+                "sshkey",
+                "subviewer",
+                "ebustl",
+                "sprucestl",
+                "vplayer",
+                "qttext",
+                "mpsub",
+                "spc",
+                "pls",
+                "xspf",
+                "smil",
+                "musicxml",
+            ];
+            assert!(!f.exts.is_empty() || content.contains(&f.id), "{} has no extension", f.id);
         }
     }
 }

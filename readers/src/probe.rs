@@ -31,6 +31,11 @@ pub struct Info {
     pub bits: u32,
     /// Its tags (title, artist…) and a score's facts, in reading order.
     pub tags: Vec<(&'static str, String)>,
+    /// A picture's frames a second.
+    pub fps: f64,
+    /// More lines of the file's own, their keys made as it is read (a
+    /// module's sample names, a film's chapters), after the tags.
+    pub lines: Vec<(String, String)>,
 }
 
 impl Info {
@@ -43,6 +48,8 @@ impl Info {
             0 => {}
             1 => s.push("mono".into()),
             2 => s.push("stereo".into()),
+            6 => s.push("5.1".into()),
+            8 => s.push("7.1".into()),
             n => s.push(format!("{n} channels")),
         }
         s
@@ -67,12 +74,139 @@ impl Info {
     }
 
     /// Keep a tag's text: its first value, and the first one said per key.
-    fn tag(&mut self, k: &'static str, v: impl AsRef<str>) {
+    pub(crate) fn tag(&mut self, k: &'static str, v: impl AsRef<str>) {
         let v = v.as_ref().split('\0').next().unwrap_or("").trim();
         if !v.is_empty() && !self.tags.iter().any(|t| t.0 == k) {
             self.tags.push((k, v.chars().take(400).collect()));
         }
     }
+}
+
+/// Frames a second as they are said: `25`, `29.97`, `23.976`.
+pub fn fps_text(fps: f64) -> String {
+    let s = format!("{fps:.3}");
+    s.trim_end_matches('0').trim_end_matches('.').to_string()
+}
+
+/// Milliseconds as a place in a recording: `1:02`, `1:02:03`.
+pub(crate) fn clock(ms: u64) -> String {
+    let s = ms / 1000;
+    if s < 3600 {
+        format!("{}:{:02}", s / 60, s % 60)
+    } else {
+        format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+    }
+}
+
+/// One stream of a container that holds several.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Stream {
+    /// `video`, `audio` or `subtitles`.
+    pub kind: &'static str,
+    pub codec: String,
+    pub lang: String,
+    pub name: String,
+    pub width: u32,
+    pub height: u32,
+    pub fps: f64,
+    pub rate: u32,
+    pub channels: u32,
+    pub bits: u32,
+}
+
+impl Stream {
+    /// `AC-3, 48 kHz, 5.1, eng, Commentary`: what is known of it.
+    fn line(&self) -> String {
+        let sound = Info { rate: self.rate, channels: self.channels, ..Info::default() };
+        let mut s = vec![self.codec.clone()];
+        if self.width > 0 && self.height > 0 {
+            s.push(format!("{} × {}", self.width, self.height));
+        }
+        if self.fps > 0.0 {
+            s.push(format!("{} fps", fps_text(self.fps)));
+        }
+        s.extend(sound.sound_parts());
+        s.extend([self.lang.clone(), self.name.clone()]);
+        s.retain(|p| !p.is_empty());
+        s.join(", ")
+    }
+}
+
+/// A container's streams, told: the first picture and the first sound
+/// are the file's own numbers; when there is more to say (a second
+/// sound track, subtitles) every stream gets a line, with its language.
+pub(crate) fn streams(info: &mut Info, all: &[Stream]) {
+    info.video = Some(all.iter().any(|s| s.kind == "video"));
+    if let Some(v) = all.iter().find(|s| s.kind == "video") {
+        (info.vcodec, info.width, info.height, info.fps) = (v.codec.clone(), v.width, v.height, v.fps);
+    }
+    if let Some(a) = all.iter().find(|s| s.kind == "audio") {
+        (info.acodec, info.rate, info.channels, info.bits) = (a.codec.clone(), a.rate, a.channels, a.bits);
+    }
+    let count = |kind| all.iter().filter(|s| s.kind == kind).count();
+    if count("audio") < 2 && count("subtitles") == 0 {
+        if let Some(a) = all.iter().find(|s| s.kind == "audio") {
+            info.tag("language", &a.lang);
+        }
+        return;
+    }
+    for kind in ["video", "audio", "subtitles"] {
+        let of = all.iter().filter(|s| s.kind == kind).take(32);
+        for (i, s) in of.enumerate() {
+            let key = if count(kind) > 1 { format!("{kind} {}", i + 1) } else { kind.to_string() };
+            info.lines.push((key, s.line()));
+        }
+    }
+}
+
+/// A chapter, as a line: its number, where it starts and its name.
+pub(crate) fn chapter(info: &mut Info, ms: u64, title: &str) {
+    let n = info.lines.iter().filter(|l| l.0.starts_with("chapter ")).count() + 1;
+    if n <= 100 {
+        info.lines.push((format!("chapter {n}"), format!("{} {}", clock(ms), title.trim()).trim().to_string()));
+    }
+}
+
+/// An embedded picture, noted: its kind, its pixels (`dims`, or what its
+/// own first bytes `data` say) and its `bytes`. The first one is told.
+pub(crate) fn cover(info: &mut Info, mime: &str, data: &[u8], dims: (u64, u64), bytes: u64) {
+    const KINDS: [(&[u8], &str); 5] =
+        [(b"\xff\xd8", "JPEG"), (b"\x89PNG", "PNG"), (b"GIF8", "GIF"), (b"RIFF", "WebP"), (b"BM", "BMP")];
+    let kind = KINDS
+        .iter()
+        .find(|(m, _)| data.starts_with(m))
+        .map_or_else(|| mime.rsplit('/').next().unwrap_or("").to_ascii_uppercase(), |(_, k)| k.to_string());
+    if bytes == 0 {
+        return;
+    }
+    let dims = if dims.0 > 0 && dims.1 > 0 { Some(dims) } else { picture_size(data) };
+    let mut parts = vec![if kind.is_empty() { "picture".to_string() } else { kind }];
+    parts.extend(dims.map(|(w, h)| format!("{w} × {h}")));
+    parts.push(crate::util::size(bytes));
+    info.tag("cover", parts.join(", "));
+}
+
+/// A PNG's or a JPEG's pixel size, from its first bytes.
+fn picture_size(b: &[u8]) -> Option<(u64, u64)> {
+    if b.starts_with(b"\x89PNG") {
+        return Some((be(b, 16, 4)?, be(b, 20, 4)?));
+    }
+    if !b.starts_with(b"\xff\xd8") {
+        return None;
+    }
+    // JPEG: segments of a marker and a length, to the frame header.
+    let mut at = 2;
+    for _ in 0..64 {
+        let (m, n) = (be(b, at, 2)?, be(b, at + 2, 2)?);
+        if m >> 8 != 0xff {
+            return None;
+        }
+        if matches!(m & 0xff, 0xC0..=0xC3 | 0xC5..=0xC7 | 0xC9..=0xCB | 0xCD..=0xCF) {
+            return Some((be(b, at + 7, 2)?, be(b, at + 5, 2)?));
+        }
+        at += 2 + n;
+    }
+    None
 }
 
 /// What `path`'s header says, read as the container `id` names. Only the
@@ -81,7 +215,7 @@ impl Info {
 pub fn probe(path: &Path, id: &str) -> Result<Info, String> {
     let mut f = File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     let size = f.metadata().map(|m| m.len()).unwrap_or(0);
-    if matches!(id, "mp4" | "m4a" | "mov" | "3gp") {
+    if matches!(id, "mp4" | "m4a" | "mov" | "3gp" | "3g2" | "m4v" | "f4v") {
         return Ok(iso(&mut f, size));
     }
     let head = crate::detect::read_head(path, HEAD)?;
@@ -94,9 +228,12 @@ pub fn probe(path: &Path, id: &str) -> Result<Info, String> {
             let bytes = size.saturating_sub(skip);
             let mut info = if id == "mp3" { mpeg_audio(frames, bytes) } else { adts(frames, bytes) };
             id3(&head, &mut info);
+            if info.tags.is_empty() {
+                id3v1(&read_at(&mut f, size.saturating_sub(128), 128), &mut info);
+            }
             info
         }
-        "ogg" | "opus" => {
+        "ogg" | "opus" | "speex" | "ogm" => {
             let far;
             let tail = if size > head.len() as u64 {
                 far = read_at(&mut f, size.saturating_sub(TAIL), TAIL);
@@ -108,20 +245,33 @@ pub fn probe(path: &Path, id: &str) -> Result<Info, String> {
         }
         "wav" => wav(&head, size),
         "avi" => avi(&head),
-        "flac" => flac(&head),
+        "flac" => flac_at(&mut |at, n| read_at(&mut f, at, n)),
         "matroska" | "webm" => matroska(&head),
-        "aiff" => aiff(&head),
+        "aiff" | "aifc" => aiff(&head),
         "amr" => amr(&head, size),
         "flv" => flv(&head),
         "wmv" => asf(&head),
         "midi" => midi(&head),
-        _ => Info::default(),
+        // A pack format: the module that knows its header.
+        _ => crate::sound::probe(&mut f, id, &head, size)
+            .or_else(|| crate::film::probe(&mut f, id, &head, size))
+            .or_else(|| crate::tracker::probe(&mut f, id, &head, size))
+            .or_else(|| crate::chiptune::probe(&mut f, id, &head, size))
+            .unwrap_or_default(),
     })
+}
+
+/// Bytes as the text old headers hold: up to the first NUL, each byte a
+/// Latin-1 letter, control bytes dropped, the ends trimmed.
+pub(crate) fn latin(b: &[u8]) -> String {
+    let s: String =
+        b.iter().take_while(|&&c| c != 0).filter(|&&c| c >= 0x20 && c != 0x7f).map(|&c| c as char).collect();
+    s.trim().to_string()
 }
 
 /// Up to `n` bytes of the file at `at`: what is really there, never a
 /// length the file claimed.
-fn read_at(f: &mut File, at: u64, n: u64) -> Vec<u8> {
+pub(crate) fn read_at(f: &mut File, at: u64, n: u64) -> Vec<u8> {
     let mut buf = Vec::new();
     if f.seek(SeekFrom::Start(at)).is_ok() {
         let _ = f.by_ref().take(n).read_to_end(&mut buf);
@@ -130,28 +280,28 @@ fn read_at(f: &mut File, at: u64, n: u64) -> Vec<u8> {
 }
 
 /// The `n` bytes of `b` at `at`, when it holds them all.
-fn cut(b: &[u8], at: u64, n: u64) -> Option<&[u8]> {
+pub(crate) fn cut(b: &[u8], at: u64, n: u64) -> Option<&[u8]> {
     let at = usize::try_from(at).ok()?;
     b.get(at..at.checked_add(usize::try_from(n).ok()?)?)
 }
 
 /// The `n` bytes of `b` at `at`, or as many of them as it holds.
-fn part(b: &[u8], at: u64, n: u64) -> &[u8] {
+pub(crate) fn part(b: &[u8], at: u64, n: u64) -> &[u8] {
     let rest = usize::try_from(at).ok().and_then(|at| b.get(at..)).unwrap_or(&[]);
     &rest[..usize::try_from(n).unwrap_or(usize::MAX).min(rest.len())]
 }
 
 /// A big-endian number of `n` (at most 8) bytes at `at`.
-fn be(b: &[u8], at: u64, n: u64) -> Option<u64> {
+pub(crate) fn be(b: &[u8], at: u64, n: u64) -> Option<u64> {
     Some(cut(b, at, n)?.iter().fold(0, |a, &x| a << 8 | u64::from(x)))
 }
 
 /// A little-endian number of `n` (at most 8) bytes at `at`.
-fn le(b: &[u8], at: u64, n: u64) -> Option<u64> {
+pub(crate) fn le(b: &[u8], at: u64, n: u64) -> Option<u64> {
     Some(cut(b, at, n)?.iter().rev().fold(0, |a, &x| a << 8 | u64::from(x)))
 }
 
-fn utf16(b: &[u8], big: bool) -> String {
+pub(crate) fn utf16(b: &[u8], big: bool) -> String {
     let units: Vec<u16> =
         b.as_chunks::<2>().0.iter().map(|&c| if big { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) }).collect();
     String::from_utf16_lossy(&units)
@@ -159,7 +309,7 @@ fn utf16(b: &[u8], big: bool) -> String {
 
 /// A length measured on the part of a file that was walked, for the whole
 /// of it: exact when all of it was walked, else in proportion.
-fn scaled(ms: u64, walked: u64, bytes: u64) -> u64 {
+pub(crate) fn scaled(ms: u64, walked: u64, bytes: u64) -> u64 {
     if walked == 0 || walked >= bytes {
         return ms;
     }
@@ -178,6 +328,23 @@ fn fourcc(c: &[u8]) -> String {
         b"MJPG" | b"JPEG" => "Motion JPEG".into(),
         b"S263" | b"H263" => "H.263".into(),
         b"MP4A" => "AAC".into(),
+        b"AC-3" => "AC-3".into(),
+        b"DTSC" | b"DTSH" | b"DTSL" | b"DTSE" => "DTS".into(),
+        b"MLPA" => "TrueHD".into(),
+        b"APCH" | b"APCN" | b"APCS" | b"APCO" | b"AP4H" | b"AP4X" => "ProRes".into(),
+        b"MJP2" => "JPEG 2000".into(),
+        b"WVC1" => "VC-1".into(),
+        b"WMV3" => "WMV 9".into(),
+        b"WMV2" => "WMV 8".into(),
+        b"WMV1" => "WMV 7".into(),
+        b"MPG2" | b"MP2V" | b"HDV2" | b"XDV2" => "MPEG-2".into(),
+        b"MPG1" | b"MP1V" => "MPEG-1".into(),
+        b"DVSD" | b"DVC " | b"DVCP" | b"DV25" | b"DV50" | b"DVH1" => "DV".into(),
+        b"ULAW" => "µ-law".into(),
+        b"ALAW" => "A-law".into(),
+        b"IMA4" => "IMA ADPCM".into(),
+        b"FL32" | b"FL64" => "PCM float".into(),
+        b"IN24" | b"IN32" => "PCM".into(),
         b"OPUS" => "Opus".into(),
         b".MP3" => "MP3".into(),
         b"EC-3" => "E-AC-3".into(),
@@ -189,7 +356,7 @@ fn fourcc(c: &[u8]) -> String {
 }
 
 /// A WAVE format tag (WAV, AVI, ASF), as the codec is called.
-fn wave_format(tag: u64) -> &'static str {
+pub(crate) fn wave_format(tag: u64) -> &'static str {
     match tag {
         1 => "PCM",
         2 => "ADPCM",
@@ -204,23 +371,143 @@ fn wave_format(tag: u64) -> &'static str {
         0x162 => "WMA Pro",
         0x163 => "WMA Lossless",
         0x2000 => "AC-3",
+        0x2001 => "DTS",
+        0x31 => "GSM",
+        0x45 => "G.726",
+        0x50 => "MP2",
+        0x164 => "WMA Speech",
+        0x165 | 0x166 => "XMA",
+        0x270 => "ATRAC3",
+        0x674f | 0x6750 | 0x6751 | 0x676f | 0x6770 | 0x6771 => "Vorbis",
+        0x704f => "Opus",
+        0xf1ac => "FLAC",
         _ => "",
     }
 }
 
-/// The meta key of a Vorbis comment's or a Matroska tag's name.
-fn tag_key(name: &str) -> Option<&'static str> {
+/// The meta key of a tag's name, as Vorbis comments, Matroska, APE tags
+/// and ID3's free-text frames spell it.
+pub(crate) fn tag_key(name: &str) -> Option<&'static str> {
     Some(match name.to_ascii_uppercase().as_str() {
         "TITLE" => "title",
         "ARTIST" => "artist",
         "ALBUM" => "album",
+        "ALBUMARTIST" | "ALBUM ARTIST" | "ALBUM_ARTIST" => "album artist",
         "DATE" | "YEAR" | "DATE_RELEASED" | "DATE_RECORDED" => "date",
         "TRACKNUMBER" | "TRACK" | "PART_NUMBER" => "track",
+        "DISCNUMBER" | "DISC" => "disc",
+        "GENRE" => "genre",
+        "COMPOSER" => "composer",
+        "COMMENT" | "DESCRIPTION" => "comment",
+        "COPYRIGHT" => "copyright",
+        "LYRICS" | "UNSYNCEDLYRICS" | "UNSYNCED LYRICS" => "lyrics",
+        "REPLAYGAIN_TRACK_GAIN" => "track gain",
+        "REPLAYGAIN_TRACK_PEAK" => "track peak",
+        "REPLAYGAIN_ALBUM_GAIN" => "album gain",
+        "REPLAYGAIN_ALBUM_PEAK" => "album peak",
         _ => return None,
     })
 }
 
-// ── ID3v2 ───────────────────────────────────────────────────────────────
+/// ID3v1's genres by number (the first 80: the ones Winamp did not add).
+const GENRES: [&str; 80] = [
+    "Blues",
+    "Classic Rock",
+    "Country",
+    "Dance",
+    "Disco",
+    "Funk",
+    "Grunge",
+    "Hip-Hop",
+    "Jazz",
+    "Metal",
+    "New Age",
+    "Oldies",
+    "Other",
+    "Pop",
+    "R&B",
+    "Rap",
+    "Reggae",
+    "Rock",
+    "Techno",
+    "Industrial",
+    "Alternative",
+    "Ska",
+    "Death Metal",
+    "Pranks",
+    "Soundtrack",
+    "Euro-Techno",
+    "Ambient",
+    "Trip-Hop",
+    "Vocal",
+    "Jazz+Funk",
+    "Fusion",
+    "Trance",
+    "Classical",
+    "Instrumental",
+    "Acid",
+    "House",
+    "Game",
+    "Sound Clip",
+    "Gospel",
+    "Noise",
+    "AlternRock",
+    "Bass",
+    "Soul",
+    "Punk",
+    "Space",
+    "Meditative",
+    "Instrumental Pop",
+    "Instrumental Rock",
+    "Ethnic",
+    "Gothic",
+    "Darkwave",
+    "Techno-Industrial",
+    "Electronic",
+    "Pop-Folk",
+    "Eurodance",
+    "Dream",
+    "Southern Rock",
+    "Comedy",
+    "Cult",
+    "Gangsta",
+    "Top 40",
+    "Christian Rap",
+    "Pop/Funk",
+    "Jungle",
+    "Native American",
+    "Cabaret",
+    "New Wave",
+    "Psychedelic",
+    "Rave",
+    "Showtunes",
+    "Trailer",
+    "Lo-Fi",
+    "Tribal",
+    "Acid Punk",
+    "Acid Jazz",
+    "Polka",
+    "Retro",
+    "Musical",
+    "Rock & Roll",
+    "Hard Rock",
+];
+
+/// A genre as a tag writes it: `(17)`, `17`, `(17)Rock` or its name.
+pub(crate) fn genre(s: &str) -> String {
+    let s = s.trim();
+    let (number, rest) = match s.strip_prefix('(').and_then(|r| r.split_once(')')) {
+        Some((n, rest)) => (n, rest.trim()),
+        None => (s, ""),
+    };
+    match number.parse::<usize>().ok().and_then(|n| GENRES.get(n)) {
+        _ if !rest.is_empty() => rest.to_string(),
+        Some(name) => name.to_string(),
+        None => s.to_string(),
+    }
+}
+
+// ── ID3 ─────────────────────────────────────────────────────────────────
 
 /// Four bytes of seven bits each.
 fn syncsafe(b: &[u8], at: u64) -> Option<u64> {
@@ -228,49 +515,170 @@ fn syncsafe(b: &[u8], at: u64) -> Option<u64> {
 }
 
 /// The length of the ID3v2 tag `b` starts with: 0 when there is none.
-fn id3_len(b: &[u8]) -> u64 {
+pub(crate) fn id3_len(b: &[u8]) -> u64 {
     match syncsafe(b, 6) {
         Some(n) if b.starts_with(b"ID3") => 10 + n + if b[5] & 0x10 != 0 { 10 } else { 0 },
         _ => 0,
     }
 }
 
-/// The text tags of an ID3v2.3 or v2.4 tag: title, artist, album, date, track.
-fn id3(b: &[u8], info: &mut Info) {
+/// An ID3 text in the encoding its first byte named.
+fn id3_text(enc: u8, t: &[u8]) -> String {
+    match enc {
+        1 if t.starts_with(b"\xfe\xff") => utf16(&t[2..], true),
+        1 => utf16(t.strip_prefix(b"\xff\xfe").unwrap_or(t), false),
+        2 => utf16(t, true),
+        3 => String::from_utf8_lossy(t).into_owned(),
+        _ => t.iter().map(|&c| c as char).collect(),
+    }
+}
+
+/// An ID3 text that ends at its NUL, and what follows it: `(text, rest)`.
+/// A UTF-16 text ends at two zero bytes on an even place.
+fn id3_split(enc: u8, t: &[u8]) -> (String, &[u8]) {
+    let wide = matches!(enc, 1 | 2);
+    let end = if wide {
+        t.as_chunks::<2>().0.iter().position(|c| *c == [0, 0]).map(|i| (i * 2, i * 2 + 2))
+    } else {
+        t.iter().position(|&c| c == 0).map(|i| (i, i + 1))
+    };
+    let (end, next) = end.unwrap_or((t.len(), t.len()));
+    (id3_text(enc, &t[..end]), &t[next..])
+}
+
+/// The frames of an ID3v2.2, v2.3 or v2.4 tag: its texts (title, artist,
+/// album, date, track, genre, composer…), its comment and lyrics, its
+/// ReplayGain, and the kind and size of its cover.
+pub(crate) fn id3(b: &[u8], info: &mut Info) {
     let b = part(b, 0, id3_len(b));
     let (Some(ver), Some(flags)) = (be(b, 3, 1), be(b, 5, 1)) else { return };
-    if !(3..=4).contains(&ver) {
+    if !(2..=4).contains(&ver) {
         return;
     }
+    // v2.2 names a frame in three letters and sizes it in three bytes;
+    // later ones in four and four, with two bytes of flags.
+    let (letters, head) = if ver == 2 { (3, 6) } else { (4, 10) };
     let mut at = 10;
-    if flags & 0x40 != 0 {
+    if flags & 0x40 != 0 && ver > 2 {
         // The extended header: v2.4 counts its own four bytes, v2.3 does not.
         at += if ver == 4 { syncsafe(b, 10).unwrap_or(0) } else { be(b, 10, 4).unwrap_or(0) + 4 };
     }
     for _ in 0..512 {
-        let (Some(id), Some(n)) = (cut(b, at, 4), if ver == 4 { syncsafe(b, at + 4) } else { be(b, at + 4, 4) }) else {
+        let n = match ver {
+            2 => be(b, at + 3, 3),
+            4 => syncsafe(b, at + 4),
+            _ => be(b, at + 4, 4),
+        };
+        let (Some(id), Some(n)) = (cut(b, at, letters).filter(|id| id[0] != 0), n) else { break };
+        // A set format flag is a compressed or encrypted frame: not text.
+        let plain = ver == 2 || be(b, at + 9, 1) == Some(0);
+        // A cover is often longer than the bytes in hand: its start is
+        // enough; any other frame cut short ends the walk.
+        let body = part(b, at + head, n);
+        let whole = body.len() as u64 == n;
+        at += head + n;
+        let key = match id {
+            b"TIT2" | b"TT2" => "title",
+            b"TPE1" | b"TP1" => "artist",
+            b"TALB" | b"TAL" => "album",
+            b"TPE2" | b"TP2" => "album artist",
+            b"TDRC" | b"TYER" | b"TYE" => "date",
+            b"TRCK" | b"TRK" => "track",
+            b"TPOS" | b"TPA" => "disc",
+            b"TCON" | b"TCO" => "genre",
+            b"TCOM" | b"TCM" => "composer",
+            b"TBPM" | b"TBP" => "bpm",
+            b"TCOP" | b"TCR" => "copyright",
+            b"COMM" | b"COM" => "comment",
+            b"USLT" | b"ULT" => "lyrics",
+            b"TXXX" | b"TXX" => "",
+            b"APIC" | b"PIC" => "cover",
+            _ if whole => continue,
+            _ => break,
+        };
+        let Some((&enc, t)) = body.split_first().filter(|_| plain && (whole || key == "cover")) else {
+            if whole {
+                continue;
+            }
             break;
         };
-        // A set format flag is a compressed or encrypted frame: not text.
-        let plain = be(b, at + 9, 1) == Some(0);
-        let Some(body) = cut(b, at + 10, n) else { break };
-        at += 10 + n;
-        let key = match id {
-            b"TIT2" => "title",
-            b"TPE1" => "artist",
-            b"TALB" => "album",
-            b"TDRC" | b"TYER" => "date",
-            b"TRCK" => "track",
-            _ => continue,
-        };
-        if let (true, Some((enc, t))) = (plain, body.split_first()) {
-            match enc {
-                1 if t.starts_with(b"\xfe\xff") => info.tag(key, utf16(&t[2..], true)),
-                1 => info.tag(key, utf16(t.strip_prefix(b"\xff\xfe").unwrap_or(t), false)),
-                2 => info.tag(key, utf16(t, true)),
-                3 => info.tag(key, String::from_utf8_lossy(t)),
-                _ => info.tag(key, t.iter().map(|&c| c as char).collect::<String>()),
+        match key {
+            "cover" => {
+                // Its kind (three letters in v2.2, a MIME type to its NUL
+                // later), the picture's role, a description, the picture.
+                let (mime, rest) =
+                    if ver == 2 { (latin(part(t, 0, 3)), part(t, 3, u64::MAX)) } else { id3_split(0, t) };
+                let data = id3_split(enc, part(rest, 1, u64::MAX)).1;
+                cover(info, &mime, data, (0, 0), n.saturating_sub((body.len() - data.len()) as u64));
             }
+            // A language, a description, the text; iTunes keeps its own
+            // numbers in comments, which are no one's comment.
+            "comment" | "lyrics" => {
+                let (about, text) = id3_split(enc, part(t, 3, u64::MAX));
+                if !about.starts_with("iTun") {
+                    info.tag(key, id3_text(enc, text));
+                }
+            }
+            // A free text: its name, its value. ReplayGain lives here.
+            "" => {
+                let (name, value) = id3_split(enc, t);
+                if let Some(k) = tag_key(&name).filter(|k| k.contains("gain") || k.contains("peak")) {
+                    info.tag(k, id3_text(enc, value));
+                }
+            }
+            "genre" => info.tag(key, genre(id3_text(enc, t).split('\0').next().unwrap_or(""))),
+            _ => info.tag(key, id3_text(enc, t)),
+        }
+        if !whole {
+            break;
+        }
+    }
+}
+
+/// An ID3v1 tag: the file's last 128 bytes, fixed fields of Latin-1.
+pub(crate) fn id3v1(b: &[u8], info: &mut Info) {
+    if b.len() != 128 || !b.starts_with(b"TAG") {
+        return;
+    }
+    for (key, at, n) in [("title", 3, 30), ("artist", 33, 30), ("album", 63, 30), ("date", 93, 4), ("comment", 97, 28)]
+    {
+        info.tag(key, latin(&b[at..at + n]));
+    }
+    // v1.1: a zero, then the track's number, at the comment's end.
+    if b[125] == 0 && b[126] != 0 {
+        info.tag("track", b[126].to_string());
+    }
+    info.tag("genre", GENRES.get(usize::from(b[127])).copied().unwrap_or(""));
+}
+
+/// An APEv2 tag at the end of a file (WavPack, Monkey's Audio, Musepack,
+/// TAK, OptimFROG): `tail` is the file's last bytes. Its items are a
+/// length, flags, a name to its NUL and a value.
+pub(crate) fn apetag(tail: &[u8], info: &mut Info) {
+    // The footer is the last 32 bytes, before an ID3v1 tag when there is one.
+    let end = tail.len() - if tail.len() >= 128 && tail[tail.len() - 128..].starts_with(b"TAG") { 128 } else { 0 };
+    let Some(foot) = end.checked_sub(32).map(|at| &tail[at..end]).filter(|f| f.starts_with(b"APETAGEX")) else {
+        return;
+    };
+    let (size, count) = (le(foot, 12, 4).unwrap_or(0), le(foot, 16, 4).unwrap_or(0));
+    // The size counts the items and the footer, not the header.
+    let Some(items) = (end as u64).checked_sub(size).map(|at| part(tail, at, size.saturating_sub(32))) else { return };
+    let mut at = 0u64;
+    for _ in 0..count.min(256) {
+        let (Some(n), Some(flags)) = (le(items, at, 4), le(items, at + 4, 4)) else { break };
+        let name = part(items, at + 8, 256);
+        let Some(end) = name.iter().position(|&c| c == 0) else { break };
+        let value = part(items, at + 9 + end as u64, n);
+        at += 9 + end as u64 + n;
+        let name = String::from_utf8_lossy(&name[..end]).into_owned();
+        // Bit 1 of the flags: a binary value (a cover: its file name, a NUL, the picture).
+        if flags & 6 == 2 {
+            if name.to_ascii_lowercase().starts_with("cover art") {
+                let data = value.iter().position(|&c| c == 0).map_or(value, |i| &value[i + 1..]);
+                cover(info, "", data, (0, 0), n.saturating_sub((value.len() - data.len()) as u64));
+            }
+        } else if let Some(key) = tag_key(&name) {
+            info.tag(key, String::from_utf8_lossy(value));
         }
     }
 }
@@ -279,7 +687,7 @@ fn id3(b: &[u8], info: &mut Info) {
 
 /// MP3 (and MP2, MP1): the first frame's header, and the length from its
 /// Xing/Info/VBRI frame count, else from `bytes` of sound at its bitrate.
-fn mpeg_audio(b: &[u8], bytes: u64) -> Info {
+pub(crate) fn mpeg_audio(b: &[u8], bytes: u64) -> Info {
     // kbps by bitrate index 1..=14: V1 L1, V1 L2, V1 L3, V2 L1, V2 L2/L3.
     const KBPS: [[u64; 14]; 5] = [
         [32, 64, 96, 128, 160, 192, 224, 256, 288, 320, 352, 384, 416, 448],
@@ -373,7 +781,7 @@ fn adts(b: &[u8], bytes: u64) -> Info {
 }
 
 /// AMR: 20 ms frames, each sized by the mode its first byte names.
-fn amr(b: &[u8], size: u64) -> Info {
+pub(crate) fn amr(b: &[u8], size: u64) -> Info {
     const NB: [u64; 16] = [12, 13, 15, 17, 19, 20, 26, 31, 5, 0, 0, 0, 0, 0, 0, 0];
     const WB: [u64; 16] = [17, 23, 32, 36, 40, 46, 50, 58, 60, 5, 0, 0, 0, 0, 0, 0];
     let (wide, start) = if b.starts_with(b"#!AMR-WB\n") {
@@ -400,26 +808,53 @@ fn amr(b: &[u8], size: u64) -> Info {
 
 // ── FLAC, Vorbis comments, Ogg ──────────────────────────────────────────
 
-/// The text of a Vorbis comment block (FLAC, Ogg Vorbis, Opus): never its
-/// pictures.
-fn vorbis_comments(b: &[u8], info: &mut Info) {
+/// The text of a Vorbis comment block (FLAC, Ogg Vorbis, Opus), and the
+/// kind and size of a picture it carries — never the picture.
+pub(crate) fn vorbis_comments(b: &[u8], info: &mut Info) {
     let Some(vendor) = le(b, 0, 4) else { return };
     let mut at = 8 + vendor;
     for _ in 0..le(b, 4 + vendor, 4).unwrap_or(0).min(256) {
-        let Some(c) = le(b, at, 4).and_then(|n| cut(b, at + 4, n)) else { break };
-        at += 4 + c.len() as u64;
-        if c.len() <= 4096
-            && let Some((k, v)) = String::from_utf8_lossy(c).split_once('=')
-            && let Some(key) = tag_key(k)
-        {
-            info.tag(key, v);
+        let Some(n) = le(b, at, 4) else { break };
+        // A comment the bytes cut short (a picture) still starts whole.
+        let text = String::from_utf8_lossy(part(b, at + 4, n.min(8192)));
+        at += 4 + n;
+        let Some((k, v)) = text.split_once('=') else { continue };
+        match k.to_ascii_uppercase().as_str() {
+            // A FLAC picture block in base64: its head says all but the pixels.
+            "METADATA_BLOCK_PICTURE" => {
+                let head = v.get(..v.len().min(4096) & !3).and_then(crate::util::unbase64).unwrap_or_default();
+                flac_picture(&head, info);
+            }
+            // Opus: 1/256 dB against the R128 reference loudness.
+            k @ ("R128_TRACK_GAIN" | "R128_ALBUM_GAIN") => {
+                if let Ok(q) = v.trim().parse::<i32>() {
+                    let key = if k == "R128_TRACK_GAIN" { "track gain" } else { "album gain" };
+                    info.tag(key, format!("{:+.2} dB (R128)", f64::from(q) / 256.0));
+                }
+            }
+            "GENRE" => info.tag("genre", genre(v)),
+            k => {
+                if let Some(key) = tag_key(k) {
+                    info.tag(key, v);
+                }
+            }
         }
     }
 }
 
+/// A FLAC PICTURE block: its role, MIME type, description, pixel size and
+/// byte length, all said before the picture's own bytes.
+fn flac_picture(b: &[u8], info: &mut Info) {
+    let Some(mime_n) = be(b, 4, 4) else { return };
+    let Some(about_n) = be(b, 8 + mime_n, 4) else { return };
+    let at = 12 + mime_n + about_n;
+    let (Some(w), Some(h), Some(n)) = (be(b, at, 4), be(b, at + 4, 4), be(b, at + 16, 4)) else { return };
+    cover(info, &latin(part(b, 8, mime_n)), part(b, at + 20, 1 << 16), (w, h), n);
+}
+
 /// FLAC's STREAMINFO: rate, channels, bits and total samples, packed in
 /// eight bytes; `ms` of it at that rate.
-fn streaminfo(b: &[u8], info: &mut Info) {
+pub(crate) fn streaminfo(b: &[u8], info: &mut Info) {
     let Some(x) = be(b, 10, 8) else { return };
     info.rate = (x >> 44) as u32;
     info.channels = ((x >> 41) & 7) as u32 + 1;
@@ -427,29 +862,39 @@ fn streaminfo(b: &[u8], info: &mut Info) {
     info.ms = ((x & ((1 << 36) - 1)) * 1000).checked_div(x >> 44).unwrap_or(0);
 }
 
-/// FLAC: its metadata blocks, STREAMINFO and the Vorbis comments.
-fn flac(b: &[u8]) -> Info {
+/// FLAC: its metadata blocks — STREAMINFO, the Vorbis comments, a
+/// picture's head — each read where it sits (`read(at, n)`: up to `n`
+/// bytes of the file at `at`), however large the blocks between them.
+fn flac_at(read: &mut dyn FnMut(u64, u64) -> Vec<u8>) -> Info {
     let mut info = Info::default();
-    let mut at = id3_len(b);
-    if cut(b, at, 4) != Some(b"fLaC") {
+    let mut at = id3_len(&read(0, 10));
+    if read(at, 4) != b"fLaC" {
         return info;
     }
     info = Info { video: Some(false), acodec: "FLAC".into(), ..info };
     at += 4;
     for _ in 0..128 {
-        let Some(h) = be(b, at, 4) else { break };
-        let body = part(b, at + 4, h & 0xff_ffff);
+        let Some(h) = be(&read(at, 4), 0, 4) else { break };
+        let n = h & 0xff_ffff;
+        let body = read(at + 4, n.min(256 << 10));
         match (h >> 24) & 0x7f {
-            0 => streaminfo(body, &mut info),
-            4 => vorbis_comments(body, &mut info),
+            0 => streaminfo(&body, &mut info),
+            4 => vorbis_comments(&body, &mut info),
+            6 => flac_picture(&body, &mut info),
             _ => {}
         }
         if h >> 31 != 0 {
             break;
         }
-        at += 4 + (h & 0xff_ffff);
+        at += 4 + n;
     }
     info
+}
+
+/// [`flac_at`] over bytes in hand.
+#[cfg(test)]
+fn flac(b: &[u8]) -> Info {
+    flac_at(&mut |at, n| part(b, at, n).to_vec())
 }
 
 /// The Ogg page of `b` at `at`: `(granule, serial, body, next)`. A body the
@@ -486,13 +931,40 @@ fn ogg(head: &[u8], tail: &[u8]) -> Info {
             info.channels = le(body, 9, 1).unwrap_or(0) as u32;
             info.rate = 48000;
             sound = Some((serial, 48000, 1, le(body, 10, 2).unwrap_or(0), 0));
+        } else if body.starts_with(b"Speex   ") {
+            info.acodec = "Speex".into();
+            info.rate = le(body, 36, 4).unwrap_or(0) as u32;
+            info.channels = le(body, 48, 4).unwrap_or(0) as u32;
+            sound = Some((serial, u64::from(info.rate), 1, 0, 0));
+        } else if body.starts_with(b"\x7fFLAC") {
+            // FLAC in Ogg: its STREAMINFO block follows the mapping's header.
+            info.acodec = "FLAC".into();
+            streaminfo(part(body, 17, 34), &mut info);
+            sound = Some((serial, u64::from(info.rate), 1, 0, 0));
         } else if body.starts_with(b"\x80theora") {
             // A Theora granule is a keyframe's number and the frames since.
             info.vcodec = "Theora".into();
             info.width = be(body, 14, 3).unwrap_or(0) as u32;
             info.height = be(body, 17, 3).unwrap_or(0) as u32;
             let shift = (be(body, 40, 2).unwrap_or(0) >> 5) & 31;
-            film = Some((serial, be(body, 22, 4).unwrap_or(0), be(body, 26, 4).unwrap_or(0), 0, shift));
+            let (num, den) = (be(body, 22, 4).unwrap_or(0), be(body, 26, 4).unwrap_or(0));
+            info.fps = if den > 0 { num as f64 / den as f64 } else { 0.0 };
+            film = Some((serial, num, den, 0, shift));
+        } else if body.starts_with(b"\x01video\0\0\0") {
+            // OGM: a DirectShow stream header — the codec's four letters,
+            // a frame's time in 100 ns, the picture size. A granule is a frame.
+            info.vcodec = fourcc(part(body, 9, 4));
+            let unit = le(body, 17, 8).unwrap_or(0);
+            info.fps = if unit > 0 { 1e7 / unit as f64 } else { 0.0 };
+            info.width = le(body, 45, 4).unwrap_or(0) as u32;
+            info.height = le(body, 49, 4).unwrap_or(0) as u32;
+            film = Some((serial, 10_000_000, unit, 0, 0));
+        } else if body.starts_with(b"\x01audio\0\0\0") && info.acodec.is_empty() {
+            // OGM sound: the WAVE format tag as four hex digits.
+            let tag = u64::from_str_radix(&latin(part(body, 9, 4)), 16).unwrap_or(0);
+            info.acodec = wave_format(tag).into();
+            info.rate = le(body, 25, 8).unwrap_or(0) as u32;
+            info.channels = le(body, 45, 2).unwrap_or(0) as u32;
         } else if body.starts_with(b"\x03vorbis") || body.starts_with(b"\x81theora") {
             vorbis_comments(&body[7..], &mut info);
         } else if body.starts_with(b"OpusTags") {
@@ -528,6 +1000,11 @@ fn vint(b: &[u8], at: u64, id: bool) -> Option<(u64, u64)> {
 /// The EBML elements of `b`, in order: `(id, payload)`. A payload the bytes
 /// cut short (a segment is the whole file) is given as far as it goes.
 fn elements(b: &[u8]) -> impl Iterator<Item = (u64, &[u8])> {
+    elements_sized(b).map(|(id, body, _)| (id, body))
+}
+
+/// [`elements`], each with the length it claims: `(id, payload, length)`.
+fn elements_sized(b: &[u8]) -> impl Iterator<Item = (u64, &[u8], u64)> {
     let mut at = 0u64;
     std::iter::from_fn(move || {
         let (id, n) = vint(b, at, true)?;
@@ -535,7 +1012,7 @@ fn elements(b: &[u8]) -> impl Iterator<Item = (u64, &[u8])> {
         let start = at + n + m;
         cut(b, start, 0)?;
         at = start.saturating_add(len);
-        Some((id, part(b, start, len)))
+        Some((id, part(b, start, len), len))
     })
 }
 
@@ -568,20 +1045,24 @@ fn mkv_codec(id: &str) -> String {
     }
 }
 
-/// One track entry: its kind, codec, and picture or sound numbers. The
-/// first picture track and the first sound track are the ones told.
-fn mkv_track(b: &[u8], info: &mut Info) {
-    let (mut kind, mut codec) = (0, String::new());
-    let (mut w, mut h, mut rate, mut channels, mut bits) = (0, 0, 0.0, 0, 0);
+/// One track entry: its kind, codec, language, name, and picture or
+/// sound numbers.
+fn mkv_track(b: &[u8]) -> Option<Stream> {
+    let mut s = Stream::default();
+    let mut kind = 0;
     for (id, v) in elements(b) {
         match id {
             0x83 => kind = uint(v),
-            0x86 => codec = mkv_codec(&String::from_utf8_lossy(v)),
+            0x86 => s.codec = mkv_codec(&String::from_utf8_lossy(v)),
+            0x22_B59C => s.lang = latin(v),
+            0x536E => s.name = String::from_utf8_lossy(v).into_owned(),
+            // Nanoseconds a frame.
+            0x23_E383 if uint(v) > 0 => s.fps = 1e9 / uint(v) as f64,
             0xE0 => {
                 for (id, v) in elements(v) {
                     match id {
-                        0xB0 => w = uint(v),
-                        0xBA => h = uint(v),
+                        0xB0 => s.width = uint(v) as u32,
+                        0xBA => s.height = uint(v) as u32,
                         _ => {}
                     }
                 }
@@ -589,9 +1070,9 @@ fn mkv_track(b: &[u8], info: &mut Info) {
             0xE1 => {
                 for (id, v) in elements(v) {
                     match id {
-                        0xB5 => rate = float(v),
-                        0x9F => channels = uint(v),
-                        0x6264 => bits = uint(v),
+                        0xB5 => s.rate = float(v) as u32,
+                        0x9F => s.channels = uint(v) as u32,
+                        0x6264 => s.bits = uint(v) as u32,
                         _ => {}
                     }
                 }
@@ -599,20 +1080,33 @@ fn mkv_track(b: &[u8], info: &mut Info) {
             _ => {}
         }
     }
-    if kind == 1 && info.video != Some(true) {
-        (info.video, info.vcodec, info.width, info.height) = (Some(true), codec, w as u32, h as u32);
-    } else if kind == 2 && info.acodec.is_empty() {
-        // Bits a sample are a fact of sound kept whole, not of a lossy codec.
-        info.bits = if matches!(codec.as_str(), "PCM" | "FLAC" | "ALAC") { bits as u32 } else { 0 };
-        (info.acodec, info.rate, info.channels) = (codec, rate as u32, channels as u32);
+    s.kind = match kind {
+        1 => "video",
+        2 => "audio",
+        0x11 => "subtitles",
+        _ => return None,
+    };
+    // Frames a second are a picture's; bits a sample are a fact of sound
+    // kept whole, not of a lossy codec; "undetermined" is no language.
+    if s.kind != "video" {
+        s.fps = 0.0;
     }
+    if !matches!(s.codec.as_str(), "PCM" | "FLAC" | "ALAC") {
+        s.bits = 0;
+    }
+    if s.lang == "und" {
+        s.lang.clear();
+    }
+    Some(s)
 }
 
-/// Matroska and WebM: the segment's Info (length, title), Tracks and Tags,
-/// up to its first cluster.
+/// Matroska and WebM: the segment's Info (length, title), Tracks, Tags,
+/// Chapters and Attachments (a cover's kind and size), up to its first
+/// cluster.
 fn matroska(b: &[u8]) -> Info {
     let mut info = Info::default();
     let (mut scale, mut length) = (1_000_000, 0.0);
+    let mut files = Vec::new();
     for (_, segment) in elements(b).filter(|e| e.0 == 0x1853_8067) {
         for (id, body) in elements(segment) {
             match id {
@@ -628,10 +1122,9 @@ fn matroska(b: &[u8]) -> Info {
                     }
                 }
                 0x1654_AE6B => {
-                    info.video = info.video.or(Some(false));
-                    for (_, track) in elements(body).filter(|e| e.0 == 0xAE) {
-                        mkv_track(track, &mut info);
-                    }
+                    let all: Vec<Stream> =
+                        elements(body).filter(|e| e.0 == 0xAE).filter_map(|e| mkv_track(e.1)).collect();
+                    streams(&mut info, &all);
                 }
                 0x1254_C367 => {
                     // A tag aimed at one track (its own length, its encoder)
@@ -655,10 +1148,46 @@ fn matroska(b: &[u8]) -> Info {
                         }
                     }
                 }
+                // Chapters: each edition's atoms, a start in nanoseconds
+                // and a display name.
+                0x1043_A770 => {
+                    for (_, atom) in elements(body).filter(|e| e.0 == 0x45B9).flat_map(|e| elements(e.1)) {
+                        let (mut start, mut name) = (0, String::new());
+                        for (id, v) in elements(atom) {
+                            match id {
+                                0x91 => start = uint(v),
+                                0x80 if name.is_empty() => {
+                                    name = elements(v)
+                                        .find(|e| e.0 == 0x85)
+                                        .map(|e| String::from_utf8_lossy(e.1).into_owned())
+                                        .unwrap_or_default();
+                                }
+                                _ => {}
+                            }
+                        }
+                        chapter(&mut info, start / 1_000_000, &name);
+                    }
+                }
+                // Attachments: a picture is the cover; the rest (fonts) are named.
+                0x1941_A469 => {
+                    for (_, file) in elements(body).filter(|e| e.0 == 0x61A7) {
+                        let (mut name, mut mime) = (String::new(), String::new());
+                        for (id, v, n) in elements_sized(file) {
+                            match id {
+                                0x466E => name = String::from_utf8_lossy(v).into_owned(),
+                                0x4660 => mime = latin(v),
+                                0x465C if mime.starts_with("image/") => cover(&mut info, &mime, v, (0, 0), n),
+                                0x465C => files.push(std::mem::take(&mut name)),
+                                _ => {}
+                            }
+                        }
+                    }
+                }
                 _ => {}
             }
         }
     }
+    info.tag("attachments", files.join(", "));
     // The length is a float of timestamp ticks, a tick `scale` nanoseconds.
     info.ms = (length * scale as f64 / 1e6) as u64;
     info
@@ -668,7 +1197,7 @@ fn matroska(b: &[u8]) -> Info {
 
 /// The chunks of a RIFF file, its lists opened (but for an AVI's `movi`,
 /// the frames): `(tag, body, claimed length)` in file order.
-fn riff(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8], u64)> {
+pub(crate) fn riff(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8], u64)> {
     let mut at = 12u64;
     std::iter::from_fn(move || {
         let (tag, n) = (cut(b, at, 4)?, le(b, at + 4, 4)?);
@@ -679,22 +1208,29 @@ fn riff(b: &[u8]) -> impl Iterator<Item = (&[u8], &[u8], u64)> {
 }
 
 /// A RIFF `LIST INFO` text chunk, as a tag.
-fn riff_tag(tag: &[u8], body: &[u8], info: &mut Info) {
+pub(crate) fn riff_tag(tag: &[u8], body: &[u8], info: &mut Info) {
     let key = match tag {
         b"INAM" => "title",
         b"IART" => "artist",
         b"IPRD" => "album",
         b"ICRD" => "date",
+        b"IGNR" => "genre",
+        b"ITRK" | b"IPRT" => "track",
+        b"ICMT" => "comment",
+        b"ICOP" => "copyright",
+        b"ISFT" => "encoder",
         _ => return,
     };
     info.tag(key, String::from_utf8_lossy(body));
 }
 
-/// WAV: the `fmt ` chunk's codec, rate, channels and bits, and the length
-/// of `data` at its byte rate (`data` never longer than the file's `size`).
-fn wav(b: &[u8], size: u64) -> Info {
+/// WAV, and RF64 (its 64-bit sizes in `ds64`): the `fmt ` chunk's codec,
+/// rate, channels and bits, the length of `data` at its byte rate (`data`
+/// never longer than the file's `size`), and a broadcast file's `bext`:
+/// description, originator, date and the timecode it starts at.
+pub(crate) fn wav(b: &[u8], size: u64) -> Info {
     let mut info = Info::default();
-    let mut byte_rate = 0;
+    let (mut byte_rate, mut data64, mut starts) = (0, None, None);
     for (tag, body, n) in riff(b) {
         match tag {
             b"fmt " => {
@@ -710,29 +1246,56 @@ fn wav(b: &[u8], size: u64) -> Info {
                 };
                 byte_rate = le(body, 8, 4).unwrap_or(0);
             }
-            b"data" => info.ms = (n.min(size) * 1000).checked_div(byte_rate).unwrap_or(0),
+            b"ds64" => data64 = le(body, 8, 8),
+            b"data" => {
+                // RF64 says "see ds64" with a length of all ones.
+                let n = if n == 0xffff_ffff { data64.unwrap_or(size) } else { n };
+                info.ms = (u128::from(n.min(size)) * 1000).checked_div(byte_rate.into()).unwrap_or(0) as u64;
+            }
+            b"bext" => {
+                info.tag("description", latin(part(body, 0, 256)));
+                info.tag("originator", latin(part(body, 256, 32)));
+                info.tag("originator reference", latin(part(body, 288, 32)));
+                let when = format!("{} {}", latin(part(body, 320, 10)), latin(part(body, 330, 8)));
+                info.tag("originated", when);
+                starts = le(body, 338, 8).filter(|n| *n > 0);
+            }
             _ => riff_tag(tag, body, &mut info),
         }
+    }
+    // Samples since midnight, at the rate `fmt ` gave (it may come later).
+    if let Some(ms) = starts.and_then(|n| (u128::from(n) * 1000).checked_div(info.rate.into())) {
+        let ms = ms as u64;
+        info.tag(
+            "timecode",
+            format!("{:02}:{:02}:{:02}.{:03}", ms / 3_600_000, ms / 60_000 % 60, ms / 1000 % 60, ms % 1000),
+        );
     }
     info
 }
 
-/// AVI: `avih` (frame time × frames, picture size) and each stream's
-/// `strh`/`strf` (its kind and codec).
+/// AVI: `avih` (frame time × frames, picture size), each stream's
+/// `strh`/`strf` (its kind and codec), and an OpenDML file's true frame
+/// count (`dmlh`: `avih` counts only the first gigabyte's).
 fn avi(b: &[u8]) -> Info {
     let mut info = Info::default();
     let mut kind: &[u8] = b"";
+    let (mut frame_us, mut sounds) = (0, 0);
     for (tag, body, _) in riff(b) {
         match tag {
             b"avih" => {
                 info.video = Some(false);
-                info.ms = le(body, 0, 4).unwrap_or(0).saturating_mul(le(body, 16, 4).unwrap_or(0)) / 1000;
+                frame_us = le(body, 0, 4).unwrap_or(0);
+                info.ms = frame_us.saturating_mul(le(body, 16, 4).unwrap_or(0)) / 1000;
+                info.fps = if frame_us > 0 { 1e6 / frame_us as f64 } else { 0.0 };
                 info.width = le(body, 32, 4).unwrap_or(0) as u32;
                 info.height = le(body, 36, 4).unwrap_or(0) as u32;
             }
+            b"dmlh" => info.ms = frame_us.saturating_mul(le(body, 0, 4).unwrap_or(0)) / 1000,
             b"strh" => {
                 kind = part(body, 0, 4);
                 info.video = Some(info.video == Some(true) || kind == b"vids");
+                sounds += usize::from(kind == b"auds");
             }
             b"strf" if kind == b"vids" && info.vcodec.is_empty() => info.vcodec = fourcc(part(body, 16, 4)),
             b"strf" if kind == b"auds" && info.acodec.is_empty() => {
@@ -742,6 +1305,9 @@ fn avi(b: &[u8]) -> Info {
             }
             _ => riff_tag(tag, body, &mut info),
         }
+    }
+    if sounds > 1 {
+        info.tag("audio tracks", sounds.to_string());
     }
     info
 }
@@ -808,9 +1374,13 @@ fn child<'a>(b: &'a [u8], kind: &[u8]) -> Option<&'a [u8]> {
 
 /// An MP4 or MOV: its top-level boxes walked by seeking, to the `moov`
 /// wherever it sits (a file not made for streaming keeps it at the end).
+/// A fragmented file whose `moov` says no length is as long as its
+/// `sidx` boxes add up to, else as its last fragment ends.
 fn iso(f: &mut File, size: u64) -> Info {
+    let mut movie = None::<Movie>;
+    let (mut indexed, mut last) = ((0u64, 0u64), None);
     let mut at = 0u64;
-    for _ in 0..1024 {
+    for _ in 0..50_000 {
         let h = read_at(f, at, 16);
         let Some(n) = be(&h, 0, 4) else { break };
         let (head, n) = match n {
@@ -821,81 +1391,219 @@ fn iso(f: &mut File, size: u64) -> Info {
         if n < head {
             break;
         }
-        if cut(&h, 4, 4) == Some(b"moov") {
-            return moov(&read_at(f, at + head, (n - head).min(MOOV)));
+        match cut(&h, 4, 4) {
+            Some(b"moov") => {
+                let m = moov_all(&read_at(f, at + head, (n - head).min(MOOV)));
+                if m.info.ms > 0 || !m.fragmented {
+                    return m.info;
+                }
+                movie = Some(m);
+            }
+            // Segment index: a timescale, then each piece's length in it.
+            Some(b"sidx") if movie.is_some() => {
+                let b = read_at(f, at + head, (n - head).min(1 << 20));
+                let (scale, refs) = (be(&b, 8, 4).unwrap_or(0), if b.first() == Some(&1) { 28 } else { 20 });
+                let sum: u64 = (0..be(&b, refs + 2, 2).unwrap_or(0))
+                    .map_while(|i| Some((be(&b, refs + 4 + i * 12, 4)?, be(&b, refs + 8 + i * 12, 4)?)))
+                    // An entry that points at another index is counted there.
+                    .filter(|(kind, _)| kind >> 31 == 0)
+                    .map(|(_, length)| length)
+                    .sum();
+                if indexed.1 == 0 || indexed.1 == scale {
+                    indexed = (indexed.0 + sum, scale);
+                }
+            }
+            Some(b"moof") if movie.is_some() => last = Some((at + head, n - head)),
+            _ => {}
         }
         let Some(next) = at.checked_add(n) else { break };
         at = next;
     }
-    Info::default()
+    let Some(mut m) = movie else { return Info::default() };
+    m.info.ms = match (indexed, last) {
+        ((sum, scale), _) if sum > 0 && scale > 0 => sum.saturating_mul(1000) / scale,
+        (_, Some((at, n))) => fragment_end(&read_at(f, at, n.min(1 << 20)), &m.traks),
+        _ => 0,
+    };
+    m.info
 }
 
-/// A `moov` box's payload: `mvhd` (the length), each `trak`, and `udta`
-/// (the tags).
-fn moov(b: &[u8]) -> Info {
-    let mut info = Info { video: Some(false), ..Info::default() };
+/// What a `moov` says: the file's numbers, each track's id, timescale and
+/// default sample length (for timing fragments), and whether the film
+/// goes on in fragments.
+#[derive(Default)]
+struct Movie {
+    info: Info,
+    traks: Vec<(u64, u64, u64)>,
+    fragmented: bool,
+}
+
+/// Where a `moof`'s samples end, in milliseconds: each track fragment's
+/// start (`tfdt`) and its runs' sample lengths, in the track's timescale.
+fn fragment_end(b: &[u8], traks: &[(u64, u64, u64)]) -> u64 {
+    let mut end = 0;
+    for (_, traf) in boxes(b).filter(|x| x.0 == b"traf") {
+        let (mut trak, mut base, mut ticks) = (None, 0u64, 0u64);
+        let mut default = 0;
+        for (kind, x) in boxes(traf) {
+            let flags = be(x, 1, 3).unwrap_or(0);
+            match kind {
+                b"tfhd" => {
+                    trak = traks.iter().find(|t| Some(t.0) == be(x, 4, 4));
+                    default = trak.map_or(0, |t| t.2);
+                    // Optional fields, in the order of their flags.
+                    let at = 8 + if flags & 1 != 0 { 8 } else { 0 } + if flags & 2 != 0 { 4 } else { 0 };
+                    if flags & 8 != 0 {
+                        default = be(x, at, 4).unwrap_or(default);
+                    }
+                }
+                b"tfdt" => base = be(x, 4, if x.first() == Some(&1) { 8 } else { 4 }).unwrap_or(0),
+                b"trun" => {
+                    let count = be(x, 4, 4).unwrap_or(0);
+                    ticks = ticks.saturating_add(if flags & 0x100 == 0 {
+                        count.saturating_mul(default)
+                    } else {
+                        let first = 8 + if flags & 1 != 0 { 4 } else { 0 } + if flags & 4 != 0 { 4 } else { 0 };
+                        let step = 4 * u64::from((flags >> 8 & 0xf).count_ones());
+                        (0..count).map_while(|i| be(x, first + i * step, 4)).sum()
+                    });
+                }
+                _ => {}
+            }
+        }
+        let scale = trak.map_or(0, |t| t.1);
+        end = end.max((u128::from(base.saturating_add(ticks)) * 1000).checked_div(scale.into()).unwrap_or(0) as u64);
+    }
+    end
+}
+
+/// A `moov` box's payload: `mvhd` (the length), each `trak`, `mvex` (a
+/// fragmented film's length and defaults) and `udta` (the tags).
+fn moov_all(b: &[u8]) -> Movie {
+    let mut m = Movie { info: Info { video: Some(false), ..Info::default() }, ..Movie::default() };
     let (mut scale, mut length) = (None, None);
+    let mut all = Vec::new();
     for (kind, body) in boxes(b) {
         match kind {
             // Version 1 keeps its times and its length in 64 bits.
             b"mvhd" if body.first() == Some(&1) => (scale, length) = (be(body, 20, 4), be(body, 24, 8)),
             b"mvhd" => (scale, length) = (be(body, 12, 4), be(body, 16, 4)),
-            // A fragmented file says its whole length here.
-            b"mvex" if length.unwrap_or(0) == 0 => {
+            b"mvex" => {
+                m.fragmented = true;
+                // A fragmented file may say its whole length here.
                 let mehd = child(body, b"mehd").unwrap_or(&[]);
-                length = be(mehd, 4, if mehd.first() == Some(&1) { 8 } else { 4 });
+                if length.unwrap_or(0) == 0 {
+                    length = be(mehd, 4, if mehd.first() == Some(&1) { 8 } else { 4 });
+                }
+                for (_, trex) in boxes(body).filter(|x| x.0 == b"trex") {
+                    if let Some(t) = m.traks.iter_mut().find(|t| Some(t.0) == be(trex, 4, 4)) {
+                        t.2 = be(trex, 12, 4).unwrap_or(0);
+                    }
+                }
             }
-            b"trak" => trak(body, &mut info),
-            b"udta" => udta(body, &mut info),
+            b"trak" => {
+                let (id, scale, stream) = trak(body);
+                m.traks.push((id, scale, 0));
+                all.extend(stream);
+            }
+            b"udta" => udta(body, &mut m.info),
             _ => {}
         }
     }
-    info.ms = length.unwrap_or(0).saturating_mul(1000).checked_div(scale.unwrap_or(0)).unwrap_or(0);
-    info
-}
-
-/// One track: its handler (picture or sound), its first sample entry (the
-/// codec), and a picture's size from `tkhd`. The first of each kind is told.
-fn trak(b: &[u8], info: &mut Info) {
-    let Some(mdia) = child(b, b"mdia") else { return };
-    let entry = child(mdia, b"minf")
-        .and_then(|b| child(b, b"stbl"))
-        .and_then(|b| child(b, b"stsd"))
-        .map_or(&[][..], |b| part(b, 8, u64::MAX));
-    let codec = fourcc(part(entry, 4, 4));
-    match child(mdia, b"hdlr").map(|h| part(h, 8, 4)) {
-        Some(b"vide") if info.video != Some(true) => {
-            (info.video, info.vcodec) = (Some(true), codec);
-            // `tkhd` ends with its matrix, width and height (16.16); a
-            // matrix that turns the picture a quarter swaps the two.
-            let t = child(b, b"tkhd").unwrap_or(&[]);
-            let at = (t.len() as u64).saturating_sub(44);
-            let (w, h) = (be(t, at + 36, 2).unwrap_or(0) as u32, be(t, at + 40, 2).unwrap_or(0) as u32);
-            let turned = be(t, at, 4) == Some(0) && be(t, at + 4, 4).is_some_and(|x| x != 0);
-            (info.width, info.height) = if turned { (h, w) } else { (w, h) };
-        }
-        Some(b"soun") if info.acodec.is_empty() => {
-            info.acodec = codec;
-            info.channels = be(entry, 24, 2).unwrap_or(0) as u32;
-            info.rate = be(entry, 32, 2).unwrap_or(0) as u32;
-        }
-        _ => {}
+    if !all.is_empty() {
+        streams(&mut m.info, &all);
     }
+    m.info.ms = length.unwrap_or(0).saturating_mul(1000).checked_div(scale.unwrap_or(0)).unwrap_or(0);
+    m
 }
 
-/// The tags: iTunes' `meta`/`ilst` items, or QuickTime's own text boxes.
+/// [`moov_all`]'s numbers alone.
+#[cfg(test)]
+fn moov(b: &[u8]) -> Info {
+    moov_all(b).info
+}
+
+/// One track: its id and timescale, and the stream it is — its handler
+/// (picture, sound or subtitles), its first sample entry (the codec), its
+/// language, a picture's size from `tkhd` and its frames a second from
+/// the sample runs of `stts`.
+fn trak(b: &[u8]) -> (u64, u64, Option<Stream>) {
+    let tkhd = child(b, b"tkhd").unwrap_or(&[]);
+    let id = be(tkhd, if tkhd.first() == Some(&1) { 20 } else { 12 }, 4).unwrap_or(0);
+    let Some(mdia) = child(b, b"mdia") else { return (id, 0, None) };
+    let mdhd = child(mdia, b"mdhd").unwrap_or(&[]);
+    let (at, wide) = if mdhd.first() == Some(&1) { (20, 8) } else { (12, 4) };
+    let (scale, length) = (be(mdhd, at, 4).unwrap_or(0), be(mdhd, at + 4, wide).unwrap_or(0));
+    // Three letters of five bits each, less 0x60 (a Macintosh language
+    // code is a small number instead); "undetermined" is no language.
+    let lang = be(mdhd, at + 4 + wide, 2)
+        .filter(|l| *l >= 0x400)
+        .map(|l| (0..3).rev().map(|i| ((l >> (5 * i) & 31) as u8 + 0x60) as char).collect::<String>())
+        .filter(|l| l != "und")
+        .unwrap_or_default();
+    let stbl = child(mdia, b"minf").and_then(|b| child(b, b"stbl")).unwrap_or(&[]);
+    let entry = child(stbl, b"stsd").map_or(&[][..], |b| part(b, 8, u64::MAX));
+    let kind = match child(mdia, b"hdlr").map(|h| part(h, 8, 4)) {
+        Some(b"vide") => "video",
+        Some(b"soun") => "audio",
+        Some(b"sbtl" | b"subt" | b"clcp" | b"subp") => "subtitles",
+        _ => return (id, scale, None),
+    };
+    let mut s = Stream { kind, codec: fourcc(part(entry, 4, 4)), lang, ..Stream::default() };
+    if kind == "video" {
+        // `tkhd` ends with its matrix, width and height (16.16); a
+        // matrix that turns the picture a quarter swaps the two.
+        let at = (tkhd.len() as u64).saturating_sub(44);
+        let (w, h) = (be(tkhd, at + 36, 2).unwrap_or(0) as u32, be(tkhd, at + 40, 2).unwrap_or(0) as u32);
+        let turned = be(tkhd, at, 4) == Some(0) && be(tkhd, at + 4, 4).is_some_and(|x| x != 0);
+        (s.width, s.height) = if turned { (h, w) } else { (w, h) };
+        // `stts`: runs of (samples, length of each); all of them over the
+        // track's length are its frames a second.
+        let stts = child(stbl, b"stts").unwrap_or(&[]);
+        let frames: u64 = (0..be(stts, 4, 4).unwrap_or(0).min(1 << 16)).map_while(|i| be(stts, 8 + i * 8, 4)).sum();
+        s.fps = if length > 0 { frames as f64 * scale as f64 / length as f64 } else { 0.0 };
+    } else if kind == "audio" {
+        s.channels = be(entry, 24, 2).unwrap_or(0) as u32;
+        s.rate = be(entry, 32, 2).unwrap_or(0) as u32;
+        if s.codec == "PCM" {
+            s.bits = be(entry, 26, 2).unwrap_or(0) as u32;
+        }
+    }
+    (id, scale, Some(s))
+}
+
+/// The tags: iTunes' `meta`/`ilst` items (texts, numbers, ReplayGain in
+/// its free-form items, the cover's kind and size), QuickTime's own text
+/// boxes, and Nero's chapter list.
 fn udta(b: &[u8], info: &mut Info) {
     let key = |kind: &[u8]| match kind {
         b"\xa9nam" => Some("title"),
         b"\xa9ART" => Some("artist"),
         b"\xa9alb" => Some("album"),
+        b"aART" => Some("album artist"),
         b"\xa9day" => Some("date"),
+        b"\xa9gen" => Some("genre"),
+        b"\xa9wrt" => Some("composer"),
+        b"\xa9cmt" => Some("comment"),
+        b"\xa9lyr" => Some("lyrics"),
+        b"\xa9too" => Some("encoder"),
+        b"cprt" => Some("copyright"),
         _ => None,
     };
     for (kind, body) in boxes(b) {
-        if let Some(k) = key(kind) {
+        if let Some(k) = key(kind).filter(|_| kind[0] == 0xa9) {
             // QuickTime: a length, a language, the text.
             info.tag(k, String::from_utf8_lossy(part(body, 4, be(body, 0, 2).unwrap_or(0))));
+        }
+        if kind == b"chpl" {
+            // A version (1 adds four bytes), a count, then each chapter's
+            // start in 100 ns and its name behind a length byte.
+            let mut at = if body.first() == Some(&1) { 9 } else { 5 };
+            for _ in 0..be(body, at - 1, 1).unwrap_or(0) {
+                let (Some(start), Some(n)) = (be(body, at, 8), be(body, at + 8, 1)) else { break };
+                chapter(info, start / 10_000, &String::from_utf8_lossy(part(body, at + 9, n)));
+                at += 9 + n;
+            }
         }
         if kind != b"meta" {
             continue;
@@ -904,12 +1612,27 @@ fn udta(b: &[u8], info: &mut Info) {
         let inner = if child(body, b"hdlr").is_some() { body } else { part(body, 4, u64::MAX) };
         for (kind, item) in boxes(child(inner, b"ilst").unwrap_or(&[])) {
             let value = part(child(item, b"data").unwrap_or(&[]), 8, u64::MAX);
-            match key(kind) {
-                Some(k) => info.tag(k, String::from_utf8_lossy(value)),
-                None if kind == b"trkn" => {
-                    info.tag("track", be(value, 2, 2).filter(|n| *n > 0).map(|n| n.to_string()).unwrap_or_default())
+            let number = |at| be(value, at, 2).filter(|n| *n > 0).map(|n| n.to_string()).unwrap_or_default();
+            match (key(kind), kind) {
+                (Some(k), _) => info.tag(k, String::from_utf8_lossy(value)),
+                (_, b"trkn") => info.tag("track", number(2)),
+                (_, b"disk") => info.tag("disc", number(2)),
+                (_, b"tmpo") => info.tag("bpm", number(0)),
+                // ID3v1's genre number, plus one.
+                (_, b"gnre") => info.tag(
+                    "genre",
+                    be(value, 0, 2).and_then(|n| GENRES.get((n as usize).checked_sub(1)?)).copied().unwrap_or(""),
+                ),
+                // The item holds one `data` box: its size is the picture's, plus 16.
+                (_, b"covr") => cover(info, "", value, (0, 0), be(item, 0, 4).unwrap_or(0).saturating_sub(16)),
+                // A free-form item: who names it, its name, its value.
+                (_, b"----") => {
+                    let name = latin(part(child(item, b"name").unwrap_or(&[]), 4, u64::MAX));
+                    if let Some(k) = tag_key(&name).filter(|k| k.contains("gain") || k.contains("peak")) {
+                        info.tag(k, String::from_utf8_lossy(value));
+                    }
                 }
-                None => {}
+                _ => {}
             }
         }
     }
@@ -1028,6 +1751,42 @@ fn asf(b: &[u8]) -> Info {
                 info.tag("title", utf16(part(o, 10, title), false));
                 info.tag("artist", utf16(part(o, 10 + title, author), false));
             }
+            // Extended Content Description: a count, then each one's name
+            // (UTF-16), value type and value.
+            0xD2D0_A440 => {
+                let mut p = 2;
+                for _ in 0..le(o, 0, 2).unwrap_or(0) {
+                    let Some(name_n) = le(o, p, 2) else { break };
+                    let name = utf16(part(o, p + 2, name_n), false);
+                    let (Some(kind), Some(n)) = (le(o, p + 2 + name_n, 2), le(o, p + 4 + name_n, 2)) else { break };
+                    let v = part(o, p + 6 + name_n, n);
+                    p += 6 + name_n + n;
+                    let key = match name.trim_end_matches('\0') {
+                        "WM/AlbumTitle" => "album",
+                        "WM/AlbumArtist" => "album artist",
+                        "WM/Year" => "date",
+                        "WM/Genre" => "genre",
+                        "WM/TrackNumber" => "track",
+                        "WM/Composer" => "composer",
+                        "WM/Lyrics" => "lyrics",
+                        // A role, a length, a MIME type and a description
+                        // (UTF-16, to their NULs), the picture.
+                        "WM/Picture" => {
+                            let wide = part(v, 5, u64::MAX);
+                            let ends = wide.as_chunks::<2>().0.iter().enumerate().filter(|c| *c.1 == [0, 0]);
+                            let data = ends.map(|c| c.0 * 2 + 2).nth(1).map_or(&[][..], |at| &wide[at..]);
+                            cover(&mut info, "", data, (0, 0), le(v, 1, 4).unwrap_or(0));
+                            continue;
+                        }
+                        _ => continue,
+                    };
+                    match kind {
+                        0 => info.tag(key, utf16(v, false)),
+                        3 => info.tag(key, le(v, 0, 4).unwrap_or(0).to_string()),
+                        _ => {}
+                    }
+                }
+            }
             _ => {}
         }
         match at.checked_add(n) {
@@ -1041,7 +1800,7 @@ fn asf(b: &[u8]) -> Info {
 // ── MIDI ────────────────────────────────────────────────────────────────
 
 /// A MIDI variable-length number at `at`: `(value, width)`.
-fn varlen(b: &[u8], at: u64) -> Option<(u64, u64)> {
+pub(crate) fn varlen(b: &[u8], at: u64) -> Option<(u64, u64)> {
     let mut v = 0;
     for i in 0..4 {
         let x = be(b, at + i, 1)?;
@@ -1053,17 +1812,211 @@ fn varlen(b: &[u8], at: u64) -> Option<(u64, u64)> {
     None
 }
 
+/// General MIDI's instruments, by program number.
+pub(crate) const GM: [&str; 128] = [
+    "Acoustic Grand Piano",
+    "Bright Acoustic Piano",
+    "Electric Grand Piano",
+    "Honky-tonk Piano",
+    "Electric Piano 1",
+    "Electric Piano 2",
+    "Harpsichord",
+    "Clavinet",
+    "Celesta",
+    "Glockenspiel",
+    "Music Box",
+    "Vibraphone",
+    "Marimba",
+    "Xylophone",
+    "Tubular Bells",
+    "Dulcimer",
+    "Drawbar Organ",
+    "Percussive Organ",
+    "Rock Organ",
+    "Church Organ",
+    "Reed Organ",
+    "Accordion",
+    "Harmonica",
+    "Tango Accordion",
+    "Acoustic Guitar (nylon)",
+    "Acoustic Guitar (steel)",
+    "Electric Guitar (jazz)",
+    "Electric Guitar (clean)",
+    "Electric Guitar (muted)",
+    "Overdriven Guitar",
+    "Distortion Guitar",
+    "Guitar Harmonics",
+    "Acoustic Bass",
+    "Electric Bass (finger)",
+    "Electric Bass (pick)",
+    "Fretless Bass",
+    "Slap Bass 1",
+    "Slap Bass 2",
+    "Synth Bass 1",
+    "Synth Bass 2",
+    "Violin",
+    "Viola",
+    "Cello",
+    "Contrabass",
+    "Tremolo Strings",
+    "Pizzicato Strings",
+    "Orchestral Harp",
+    "Timpani",
+    "String Ensemble 1",
+    "String Ensemble 2",
+    "Synth Strings 1",
+    "Synth Strings 2",
+    "Choir Aahs",
+    "Voice Oohs",
+    "Synth Voice",
+    "Orchestra Hit",
+    "Trumpet",
+    "Trombone",
+    "Tuba",
+    "Muted Trumpet",
+    "French Horn",
+    "Brass Section",
+    "Synth Brass 1",
+    "Synth Brass 2",
+    "Soprano Sax",
+    "Alto Sax",
+    "Tenor Sax",
+    "Baritone Sax",
+    "Oboe",
+    "English Horn",
+    "Bassoon",
+    "Clarinet",
+    "Piccolo",
+    "Flute",
+    "Recorder",
+    "Pan Flute",
+    "Blown Bottle",
+    "Shakuhachi",
+    "Whistle",
+    "Ocarina",
+    "Lead 1 (square)",
+    "Lead 2 (sawtooth)",
+    "Lead 3 (calliope)",
+    "Lead 4 (chiff)",
+    "Lead 5 (charang)",
+    "Lead 6 (voice)",
+    "Lead 7 (fifths)",
+    "Lead 8 (bass + lead)",
+    "Pad 1 (new age)",
+    "Pad 2 (warm)",
+    "Pad 3 (polysynth)",
+    "Pad 4 (choir)",
+    "Pad 5 (bowed)",
+    "Pad 6 (metallic)",
+    "Pad 7 (halo)",
+    "Pad 8 (sweep)",
+    "FX 1 (rain)",
+    "FX 2 (soundtrack)",
+    "FX 3 (crystal)",
+    "FX 4 (atmosphere)",
+    "FX 5 (brightness)",
+    "FX 6 (goblins)",
+    "FX 7 (echoes)",
+    "FX 8 (sci-fi)",
+    "Sitar",
+    "Banjo",
+    "Shamisen",
+    "Koto",
+    "Kalimba",
+    "Bagpipe",
+    "Fiddle",
+    "Shanai",
+    "Tinkle Bell",
+    "Agogo",
+    "Steel Drums",
+    "Woodblock",
+    "Taiko Drum",
+    "Melodic Tom",
+    "Synth Drum",
+    "Reverse Cymbal",
+    "Guitar Fret Noise",
+    "Breath Noise",
+    "Seashore",
+    "Bird Tweet",
+    "Telephone Ring",
+    "Helicopter",
+    "Applause",
+    "Gunshot",
+];
+
+/// One track of a MIDI file, as its events say.
+#[derive(Clone, Debug, Default, PartialEq)]
+struct MidiTrack {
+    name: String,
+    /// The instrument's name the track itself wrote.
+    instrument: String,
+    /// The first program each channel was given: `(channel, program)`.
+    programs: Vec<(u8, u8)>,
+    /// The channels that sound a note, one bit each.
+    channels: u16,
+    notes: u64,
+    events: u64,
+}
+
+impl MidiTrack {
+    /// The instruments it plays: its own word, else General MIDI's names
+    /// for its programs; channel 10 is the drums.
+    fn instruments(&self) -> String {
+        if !self.instrument.is_empty() {
+            return self.instrument.clone();
+        }
+        let mut names: Vec<&str> = Vec::new();
+        for &(ch, program) in &self.programs {
+            let name = if ch == 9 { "Drums" } else { GM[usize::from(program & 127)] };
+            if !names.contains(&name) {
+                names.push(name);
+            }
+        }
+        if names.is_empty() && self.channels == 1 << 9 {
+            names.push("Drums");
+        }
+        names.join(", ")
+    }
+
+    /// `1, 2, 10`: the channels it sounds on, counted from one.
+    fn channels(&self) -> String {
+        let on: Vec<String> = (0..16).filter(|c| self.channels >> c & 1 == 1).map(|c| (c + 1).to_string()).collect();
+        on.join(", ")
+    }
+}
+
+/// A MIDI file, walked: its header and every track's events.
+#[derive(Default)]
+struct Midi {
+    format: u64,
+    count: u64,
+    division: u64,
+    tracks: Vec<MidiTrack>,
+    /// Tempo changes: `(tick, microseconds a quarter note)`.
+    tempos: Vec<(u64, u64)>,
+    /// The first time signature: beats, and the note that gets one.
+    time: Option<(u64, u64)>,
+    /// The first key signature: sharps (flats below zero), and minor.
+    key: Option<(i8, bool)>,
+    title: String,
+    copyright: String,
+    lyrics: String,
+    /// The last tick any track reaches.
+    end: u64,
+}
+
 /// A standard MIDI file: its header (format, tracks, division) and each
-/// track's events walked for its name, the tempo changes and its last
-/// tick; the length is the ticks played at those tempos.
-fn midi(b: &[u8]) -> Info {
-    let mut info = Info::default();
+/// track's events walked — its name, its instruments (program changes),
+/// its notes, the tempo, time and key signatures, and the words: lyric
+/// events, and a karaoke file's text events (`@T` its title, `/` and
+/// `\` its line breaks).
+fn midi_walk(b: &[u8]) -> Option<Midi> {
     let (Some(b"MThd"), Some(format), Some(count), Some(division)) =
         (cut(b, 0, 4), be(b, 8, 2), be(b, 10, 2), be(b, 12, 2))
     else {
-        return info;
+        return None;
     };
-    let (mut tempos, mut names, mut end) = (Vec::new(), Vec::new(), 0u64);
+    let mut m = Midi { format, count, division, ..Midi::default() };
     let mut at = 8 + be(b, 4, 4).unwrap_or(6);
     for _ in 0..count {
         let (Some(tag), Some(n)) = (cut(b, at, 4), be(b, at + 4, 4)) else { break };
@@ -1072,7 +2025,10 @@ fn midi(b: &[u8]) -> Info {
         if tag != b"MTrk" {
             continue;
         }
+        let mut track = MidiTrack::default();
         let (mut p, mut tick, mut status) = (0u64, 0u64, 0u64);
+        // A karaoke track says so in a text event that opens with `@`.
+        let mut karaoke = false;
         while let Some((delta, w)) = varlen(t, p) {
             p += w;
             tick += delta;
@@ -1082,14 +2038,35 @@ fn midi(b: &[u8]) -> Info {
                 Some(_) => {}
                 None => break,
             }
+            track.events += 1;
+            let channel = (status & 15) as u8;
             match status {
                 0xFF => {
                     let (Some(kind), Some((n, w))) = (be(t, p, 1), varlen(t, p + 1)) else { break };
                     let data = part(t, p + 1 + w, n);
                     p += 1 + w + n;
+                    let text = || String::from_utf8_lossy(data).into_owned();
                     match kind {
-                        0x03 if names.len() < 16 => names.push(String::from_utf8_lossy(data).trim().to_string()),
-                        0x51 if tempos.len() < 4096 => tempos.push((tick, be(data, 0, 3).unwrap_or(500_000))),
+                        0x01 if data.starts_with(b"@") => {
+                            karaoke = true;
+                            if data.starts_with(b"@T") && m.title.is_empty() {
+                                m.title = text()[2..].trim().to_string();
+                            }
+                        }
+                        0x01 | 0x05 if (kind == 0x05 || karaoke) && m.lyrics.len() < (64 << 10) => {
+                            let word = text().replace(['/', '\r'], "\n").replace('\\', "\n\n");
+                            m.lyrics.push_str(&word);
+                        }
+                        0x02 if m.copyright.is_empty() => m.copyright = text(),
+                        0x03 if track.name.is_empty() => track.name = text().trim().to_string(),
+                        0x04 if track.instrument.is_empty() => track.instrument = text().trim().to_string(),
+                        0x51 if m.tempos.len() < 4096 => m.tempos.push((tick, be(data, 0, 3).unwrap_or(500_000))),
+                        0x58 if m.time.is_none() => {
+                            m.time = be(data, 0, 1).zip(be(data, 1, 1)).map(|(n, d)| (n, 1 << d.min(16)));
+                        }
+                        0x59 if m.key.is_none() => {
+                            m.key = be(data, 0, 1).zip(be(data, 1, 1)).map(|(sf, mi)| (sf as u8 as i8, mi == 1));
+                        }
                         0x2F => break,
                         _ => {}
                     }
@@ -1098,29 +2075,55 @@ fn midi(b: &[u8]) -> Info {
                     Some((n, w)) => p += w + n,
                     None => break,
                 },
-                0xC0..=0xDF => p += 1,
+                0xC0..=0xCF => {
+                    if let Some(program) = be(t, p, 1).filter(|_| !track.programs.iter().any(|x| x.0 == channel)) {
+                        track.programs.push((channel, program as u8));
+                    }
+                    p += 1;
+                }
+                0xD0..=0xDF => p += 1,
+                0x90..=0x9F => {
+                    // A note on of no velocity is a note's release.
+                    if be(t, p + 1, 1).is_some_and(|v| v > 0) {
+                        track.notes += 1;
+                        track.channels |= 1 << channel;
+                    }
+                    p += 2;
+                }
                 0x80..=0xEF => p += 2,
                 _ => break,
             }
         }
-        end = end.max(tick);
+        m.end = m.end.max(tick);
+        if m.tracks.len() < 256 {
+            m.tracks.push(track);
+        }
     }
+    Some(m)
+}
+
+/// A MIDI file's facts: its length — the ticks played at its tempos —
+/// its tempo, time and key, its words, and a line for each track.
+pub(crate) fn midi(b: &[u8]) -> Info {
+    let Some(mut m) = midi_walk(b) else { return Info::default() };
+    let mut info = Info::default();
+    let division = m.division;
     info.ms = if division & 0x8000 != 0 {
         // SMPTE time: frames a second (a negative byte), ticks a frame.
-        (end * 1000).checked_div((256 - (division >> 8)) * (division & 0xff)).unwrap_or(0)
+        (m.end * 1000).checked_div((256 - (division >> 8)) * (division & 0xff)).unwrap_or(0)
     } else {
         // Ticks a quarter note, a quarter note 500 000 µs until a tempo says.
-        tempos.sort_by_key(|t| t.0);
+        m.tempos.sort_by_key(|t| t.0);
         let (mut us, mut last, mut tempo) = (0u128, 0u64, 500_000u64);
-        for &(tick, next) in tempos.iter().chain([&(end, 0)]) {
+        for &(tick, next) in m.tempos.iter().filter(|t| t.0 <= m.end).chain([&(m.end, 0)]) {
             us += u128::from(tick - last) * u128::from(tempo);
             (last, tempo) = (tick, next);
         }
         (us / 1000).checked_div(u128::from(division)).unwrap_or(0) as u64
     };
     let kind = ["0 (one track)", "1 (tracks played together)", "2 (separate patterns)"];
-    info.tags.push(("format", kind.get(format as usize).map_or(format.to_string(), |k| k.to_string())));
-    info.tags.push(("tracks", count.to_string()));
+    info.tags.push(("format", kind.get(m.format as usize).map_or(m.format.to_string(), |k| k.to_string())));
+    info.tags.push(("tracks", m.count.to_string()));
     info.tags.push((
         "division",
         if division & 0x8000 != 0 {
@@ -1129,12 +2132,58 @@ fn midi(b: &[u8]) -> Info {
             format!("{division} ticks a quarter note")
         },
     ));
-    if let Some(&(_, us)) = tempos.first().filter(|t| t.1 > 0) {
-        info.tags.push(("tempo", format!("{} BPM", (6e9 / us as f64).round() / 100.0)));
+    let bpm = |us: u64| (6e9 / us as f64).round() / 100.0;
+    let tempos: Vec<f64> = m.tempos.iter().filter(|t| t.1 > 0).map(|t| bpm(t.1)).collect();
+    if let Some(first) = tempos.first() {
+        let (low, high) = tempos.iter().fold((*first, *first), |(l, h), t| (l.min(*t), h.max(*t)));
+        info.tags.push(("tempo", format!("{first} BPM")));
+        if low < high {
+            let changes = crate::util::counted(tempos.len() - 1, "change", "changes");
+            info.tag("tempo range", format!("{low}–{high} BPM, {changes}"));
+        }
     }
-    names.retain(|n| !n.is_empty());
-    info.tag("track names", names.join(", "));
+    if let Some((beats, note)) = m.time {
+        info.tag("time signature", format!("{beats}/{note}"));
+    }
+    if let Some((sharps, minor)) = m.key.filter(|k| (-7..=7).contains(&k.0)) {
+        const MAJOR: [&str; 15] = ["C♭", "G♭", "D♭", "A♭", "E♭", "B♭", "F", "C", "G", "D", "A", "E", "B", "F♯", "C♯"];
+        const MINOR: [&str; 15] = ["A♭", "E♭", "B♭", "F", "C", "G", "D", "A", "E", "B", "F♯", "C♯", "G♯", "D♯", "A♯"];
+        let at = (sharps + 7) as usize;
+        info.tag("key", if minor { format!("{} minor", MINOR[at]) } else { format!("{} major", MAJOR[at]) });
+    }
+    info.tag("title", &m.title);
+    info.tag("copyright", &m.copyright);
+    info.tag("notes", m.tracks.iter().map(|t| t.notes).sum::<u64>().to_string());
+    // The words as they are sung: one tag, its lines kept.
+    let words: Vec<&str> = m.lyrics.lines().map(str::trim).collect();
+    info.tag("lyrics", words.join("\n").trim());
+    for (i, t) in m.tracks.iter().enumerate().take(64) {
+        let notes = if t.notes > 0 { crate::util::counted(t.notes as usize, "note", "notes") } else { String::new() };
+        let mut parts = vec![t.name.clone(), t.instruments(), notes];
+        parts.retain(|p| !p.is_empty());
+        if !parts.is_empty() {
+            info.lines.push((format!("track {}", i + 1), parts.join(" · ")));
+        }
+    }
     info
+}
+
+/// A MIDI file's tracks as a table: name, instruments, channels, notes
+/// and events of each.
+pub(crate) fn midi_tracks(b: &[u8]) -> Option<crate::schema::Body> {
+    let m = midi_walk(b)?;
+    let rows: Vec<Vec<String>> = m
+        .tracks
+        .iter()
+        .enumerate()
+        .map(|(i, t)| {
+            let n = |n: u64| if n > 0 { n.to_string() } else { String::new() };
+            vec![(i + 1).to_string(), t.name.clone(), t.instruments(), t.channels(), n(t.notes), n(t.events)]
+        })
+        .collect();
+    let columns = ["#", "name", "instrument", "channels", "notes", "events"].map(String::from).to_vec();
+    let total = rows.len();
+    (total > 0).then_some(crate::schema::Body::Table { columns, total, rows, mono: false })
 }
 
 #[cfg(test)]
@@ -1455,7 +2504,7 @@ mod tests {
         ]);
         let info = asf(&b);
         assert_eq!((info.width, info.height, info.ms, info.video), (64, 48, 1000, Some(true)));
-        assert_eq!(info.codec(), "WMV2, WMA, 44.1 kHz, stereo");
+        assert_eq!(info.codec(), "WMV 8, WMA, 44.1 kHz, stereo");
         assert_eq!(tags(&info), [("title", "Sample"), ("artist", "Ada")]);
     }
 
@@ -1484,15 +2533,299 @@ mod tests {
                 ("tracks", "2"),
                 ("division", "480 ticks a quarter note"),
                 ("tempo", "120 BPM"),
-                ("track names", "Lead, Bass"),
+                ("tempo range", "120–240 BPM, 1 change"),
+                ("notes", "1"),
             ]
         );
+        // Each track says its name, its instrument and its notes.
+        assert_eq!(
+            info.lines,
+            [("track 1".into(), "Lead".into()), ("track 2".into(), "Bass · Electric Piano 2 · 1 note".into())]
+        );
+        let Some(crate::schema::Body::Table { rows, .. }) = midi_tracks(&b) else { panic!("no table") };
+        assert_eq!(rows[1], ["2", "Bass", "Electric Piano 2", "1", "1", "5"]);
         // SMPTE time: 25 frames a second, 40 ticks a frame, 1000 ticks.
         let b = cat(&[b"MThd\0\0\0\x06\0\0\0\x01\xe7\x28", &chunk(b"MTrk", b"\x87\x68\xff\x2f\0", true)]);
         assert_eq!(midi(&b).ms, 1000);
         // A track that claims more than the file holds, and events cut short.
         assert_eq!(midi(b"MThd\0\0\0\x06\0\x01\xff\xff\x01\xe0MTrk\xff\xff\xff\xff\0\x90\x3c").ms, 0);
         assert_eq!(midi(b"MTrk"), Info::default());
+    }
+
+    #[test]
+    fn a_midi_says_its_signatures_and_its_words() {
+        // 3/4 in D major; a karaoke track (`@T` its title, `/` a new line),
+        // and a drum note on channel 10.
+        let words = cat(&[
+            b"\0\xff\x58\x04\x03\x02\x18\x08\0\xff\x59\x02\x02\0",
+            b"\0\xff\x01\x06@TSong\0\xff\x01\x03One\0\xff\x01\x04/Two",
+            b"\0\x99\x24\x40\0\xff\x2f\0",
+        ]);
+        let b = cat(&[b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0", &chunk(b"MTrk", &words, true)]);
+        let info = midi(&b);
+        let get = |k: &str| info.tags.iter().find(|t| t.0 == k).map(|t| t.1.as_str());
+        assert_eq!((get("time signature"), get("key"), get("title")), (Some("3/4"), Some("D major"), Some("Song")));
+        assert_eq!(get("lyrics"), Some("One\nTwo"));
+        assert_eq!(info.lines, [("track 1".into(), "Drums · 1 note".into())]);
+    }
+
+    #[test]
+    fn an_old_id3_tag_reads_like_a_new_one() {
+        // v2.2: three letters, three bytes of size, no flags.
+        let frame = |id: &[u8], body: &[u8]| cat(&[id, &(body.len() as u32).to_be_bytes()[1..], body]);
+        let jpeg = cat(&[b"\xff\xd8\xff\xc0\0\x11\x08", &[0, 48, 0, 64], &[0; 12]]);
+        let frames = cat(&[
+            &frame(b"TT2", b"\0Sample"),
+            &frame(b"TCO", b"\0(17)"),
+            &frame(b"ULT", b"\0eng\0Line one\nLine two"),
+            &frame(b"COM", b"\0engiTunNORM\0 0000"),
+            &frame(b"TXX", b"\0replaygain_track_gain\0-6.5 dB"),
+            &frame(b"PIC", &cat(&[b"\0JPG\x03\0", &jpeg])),
+        ]);
+        let b = cat(&[b"ID3\x02\0\0\0\0", &[(frames.len() >> 7) as u8, (frames.len() & 127) as u8], &frames]);
+        let mut info = Info::default();
+        id3(&b, &mut info);
+        assert_eq!(
+            tags(&info),
+            [
+                ("title", "Sample"),
+                ("genre", "Rock"),
+                ("lyrics", "Line one\nLine two"),
+                ("track gain", "-6.5 dB"),
+                ("cover", "JPEG, 64 × 48, 23 B"),
+            ]
+        );
+        // A cover longer than the bytes in hand is still named, by its claimed size.
+        let big = cat(&[b"ID3\x03\0\0\0\0\x7f\x7fAPIC\0\x01\0\0\0\0\0image/png\0\x03\0", b"\x89PNG"]);
+        let mut info = Info::default();
+        id3(&big, &mut info);
+        assert_eq!(tags(&info), [("cover", "PNG, 64.0 KB")]);
+        // ID3v1: the last 128 bytes.
+        let mut v1 = [0u8; 128];
+        v1[..9].copy_from_slice(b"TAGSample");
+        (v1[126], v1[127]) = (7, 8);
+        let mut info = Info::default();
+        id3v1(&v1, &mut info);
+        assert_eq!(tags(&info), [("title", "Sample"), ("track", "7"), ("genre", "Jazz")]);
+        assert_eq!(
+            (genre("12"), genre("(4)Eurodisco"), genre("Folk")),
+            ("Other".into(), "Eurodisco".into(), "Folk".into())
+        );
+    }
+
+    #[test]
+    fn an_ape_tag_is_read_from_the_end_of_the_file() {
+        let item =
+            |flags: u32, k: &[u8], v: &[u8]| cat(&[&(v.len() as u32).to_le_bytes(), &flags.to_le_bytes(), k, &[0], v]);
+        let items = cat(&[
+            &item(0, b"Title", b"Sample"),
+            &item(0, b"replaygain_album_gain", b"+1.00 dB"),
+            &item(2, b"Cover Art (Front)", b"a.png\0\x89PNG....\0\0\0\rIHDR\0\0\0\x40\0\0\0\x30"),
+        ]);
+        let foot = cat(&[
+            b"APETAGEX",
+            &2000u32.to_le_bytes(),
+            &(items.len() as u32 + 32).to_le_bytes(),
+            &3u32.to_le_bytes(),
+            &[0; 12],
+        ]);
+        let mut info = Info::default();
+        apetag(&cat(&[b"sound", &items, &foot]), &mut info);
+        assert_eq!(tags(&info), [("title", "Sample"), ("album gain", "+1.00 dB"), ("cover", "PNG, 64 × 48, 24 B")]);
+    }
+
+    #[test]
+    fn a_flac_picture_is_noted_wherever_its_block_sits() {
+        let x: u64 = 44100 << 44 | 1 << 41 | 15 << 36 | 88200;
+        let picture = cat(&[
+            &3u32.to_be_bytes(),
+            &chunk(b"", b"image/jpeg", true)[..],
+            &0u32.to_be_bytes(),
+            &500u32.to_be_bytes(),
+            &400u32.to_be_bytes(),
+            &[0; 8],
+            &200_000u32.to_be_bytes(),
+        ]);
+        // The picture's block claims 200 KB the bytes do not hold; the
+        // comments after it are found where its length says.
+        let mut b = cat(&[b"fLaC", &[0, 0, 0, 34], &[0; 10], &x.to_be_bytes(), &[0; 16]]);
+        b.extend_from_slice(&cat(&[&[6], &(picture.len() as u32 + 200_000).to_be_bytes()[1..], &picture]));
+        b.resize(b.len() + 200_000, 0);
+        let comments = cat(&[&0u32.to_le_bytes(), &1u32.to_le_bytes(), &chunk(b"", b"LYRICS=La la", false)]);
+        b.extend_from_slice(&cat(&[&[0x84, 0, 0, comments.len() as u8], &comments]));
+        assert_eq!(tags(&flac(&b)), [("cover", "JPEG, 500 × 400, 195.3 KB"), ("lyrics", "La la")]);
+    }
+
+    #[test]
+    fn a_fragmented_mp4_is_as_long_as_its_fragments() {
+        let full = |kind: &[u8], body: &[u8]| bx(kind, &cat(&[&[0; 4], body]));
+        let trak = bx(
+            b"trak",
+            &cat(&[
+                &full(b"tkhd", &cat(&[&[0; 8], &1u32.to_be_bytes()])),
+                &bx(
+                    b"mdia",
+                    &cat(&[&full(b"mdhd", &cat(&[&[0; 8], &1000u32.to_be_bytes()])), &full(b"hdlr", b"\0\0\0\0vide")]),
+                ),
+            ]),
+        );
+        let trex = full(b"trex", &cat(&[&1u32.to_be_bytes(), &[0; 4], &40u32.to_be_bytes()]));
+        let moov = bx(
+            b"moov",
+            &cat(&[&bx(b"mvhd", &cat(&[&[0; 12], &1000u32.to_be_bytes(), &[0; 4]])), &trak, &bx(b"mvex", &trex)]),
+        );
+        // The last fragment starts at 2000 and holds 25 samples of the default 40.
+        let moof = |base: u32| {
+            let traf = cat(&[
+                &bx(b"tfhd", &cat(&[&[0; 4], &1u32.to_be_bytes()])),
+                &full(b"tfdt", &base.to_be_bytes()),
+                &full(b"trun", &25u32.to_be_bytes()),
+            ]);
+            bx(b"moof", &bx(b"traf", &traf))
+        };
+        let b = cat(&[&bx(b"ftyp", b"iso5"), &moov, &moof(0), &bx(b"mdat", b"x"), &moof(2000), &bx(b"mdat", b"x")]);
+        let f = crate::scratch::file("frag.mp4", &b);
+        assert_eq!(probe(&f, "mp4").unwrap().ms, 3000);
+        // A segment index says the length without the fragments: two pieces of 2.5 s.
+        let entry = |ticks: u32| cat(&[&[0; 4], &ticks.to_be_bytes(), &[0; 4]]);
+        let sidx =
+            full(b"sidx", &cat(&[&[0; 4], &1000u32.to_be_bytes(), &[0; 8], &[0, 0, 0, 2], &entry(2500), &entry(2500)]));
+        let b = cat(&[&bx(b"ftyp", b"iso5"), &moov, &sidx, &moof(0)]);
+        let f = crate::scratch::file("dash.mp4", &b);
+        assert_eq!(probe(&f, "mp4").unwrap().ms, 5000);
+    }
+
+    #[test]
+    fn an_mp4_lists_its_tracks_chapters_and_cover() {
+        let full = |kind: &[u8], body: &[u8]| bx(kind, &cat(&[&[0; 4], body]));
+        // "eng" and "fra", packed five bits a letter.
+        let trak = |handler: &[u8], entry: &[u8], lang: u16| {
+            let mdhd =
+                full(b"mdhd", &cat(&[&[0; 8], &600u32.to_be_bytes(), &1200u32.to_be_bytes(), &lang.to_be_bytes()]));
+            let stsd = full(b"stsd", &cat(&[&[0; 4], &bx(entry, &cat(&[&[0; 16], &[0, 6], &[0; 6], &[0xBB, 0x80]]))]));
+            let stts = full(b"stts", &cat(&[&1u32.to_be_bytes(), &50u32.to_be_bytes(), &24u32.to_be_bytes()]));
+            let stbl = bx(b"stbl", &cat(&[&stsd, &stts]));
+            bx(b"trak", &bx(b"mdia", &cat(&[&mdhd, &full(b"hdlr", &cat(&[&[0; 4], handler])), &bx(b"minf", &stbl)])))
+        };
+        let chpl = bx(
+            b"chpl",
+            &cat(&[&[1, 0, 0, 0, 0, 0, 0, 0, 2], &[0; 8], &[5], b"Intro", &600_000_000u64.to_be_bytes(), &[3], b"End"]),
+        );
+        let covr = bx(
+            b"covr",
+            &bx(b"data", &cat(&[&[0, 0, 0, 14, 0, 0, 0, 0], b"\x89PNG....\0\0\0\rIHDR\0\0\x02\0\0\0\x02\0"])),
+        );
+        let udta =
+            bx(b"udta", &cat(&[&chpl, &bx(b"meta", &cat(&[&[0; 4], &bx(b"hdlr", &[0; 8]), &bx(b"ilst", &covr)]))]));
+        let b = cat(&[
+            &bx(b"mvhd", &cat(&[&[0; 12], &600u32.to_be_bytes(), &1200u32.to_be_bytes()])),
+            &trak(b"vide", b"hvc1", 0x55c4),
+            &trak(b"soun", b"ac-3", 0x15c7),
+            &trak(b"soun", b"mp4a", 0x1a41),
+            &trak(b"sbtl", b"tx3g", 0x15c7),
+            &udta,
+        ]);
+        let info = moov(&b);
+        assert_eq!((info.codec().as_str(), fps_text(info.fps)), ("HEVC, AC-3, 48 kHz, 5.1", "25".to_string()));
+        assert_eq!(tags(&info), [("cover", "PNG, 512 × 512, 24 B")]);
+        let lines: Vec<(&str, &str)> = info.lines.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            lines,
+            [
+                ("chapter 1", "0:00 Intro"),
+                ("chapter 2", "1:00 End"),
+                ("video", "HEVC, 25 fps"),
+                ("audio 1", "AC-3, 48 kHz, 5.1, eng"),
+                ("audio 2", "AAC, 48 kHz, 5.1, fra"),
+                ("subtitles", "tx3g, eng"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_matroska_lists_its_languages_chapters_and_attachments() {
+        let track = |kind: u8, codec: &[u8], lang: &[u8]| {
+            el(&[0xAE], &cat(&[&el(&[0x83], &[kind]), &el(&[0x86], codec), &el(&[0x22, 0xB5, 0x9C], lang)]))
+        };
+        let tracks = cat(&[
+            &track(1, b"V_MPEGH/ISO/HEVC", b"und"),
+            &track(2, b"A_AC3", b"eng"),
+            &track(2, b"A_DTS", b"ger"),
+            &track(0x11, b"S_TEXT/UTF8", b"eng"),
+        ]);
+        let atom = el(&[0xB6], &cat(&[&el(&[0x91], &[0x3B, 0x9A, 0xCA, 0x00]), &el(&[0x80], &el(&[0x85], b"Two"))]));
+        let chapters = el(&[0x45, 0xB9], &atom);
+        let file = |name: &[u8], mime: &[u8], data: &[u8]| {
+            el(&[0x61, 0xA7], &cat(&[&el(&[0x46, 0x6E], name), &el(&[0x46, 0x60], mime), &el(&[0x46, 0x5C], data)]))
+        };
+        let attachments =
+            cat(&[&file(b"cover.jpg", b"image/jpeg", b"\xff\xd8\xff\xe0"), &file(b"a.ttf", b"font/ttf", b"x")]);
+        let body = cat(&[
+            &el(&[0x16, 0x54, 0xAE, 0x6B], &tracks),
+            &el(&[0x10, 0x43, 0xA7, 0x70], &chapters),
+            &el(&[0x19, 0x41, 0xA4, 0x69], &attachments),
+        ]);
+        let info = matroska(&cat(&[&[0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff], &body]));
+        assert_eq!(info.codec(), "HEVC, AC-3");
+        assert_eq!(tags(&info), [("cover", "JPEG, 4 B"), ("attachments", "a.ttf")]);
+        let lines: Vec<(&str, &str)> = info.lines.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
+        assert_eq!(
+            lines,
+            [
+                ("video", "HEVC"),
+                ("audio 1", "AC-3, eng"),
+                ("audio 2", "DTS, ger"),
+                ("subtitles", "TEXT, eng"),
+                ("chapter 1", "0:01 Two"),
+            ]
+        );
+    }
+
+    #[test]
+    fn a_broadcast_wav_says_where_it_came_from() {
+        let fmt = cat(&[&[1, 0, 2, 0], &48000u32.to_le_bytes(), &192_000u32.to_le_bytes(), &[4, 0, 16, 0]]);
+        let mut bext = vec![0u8; 602];
+        bext[..4].copy_from_slice(b"Take");
+        bext[256..261].copy_from_slice(b"Mixer");
+        bext[320..330].copy_from_slice(b"2026-01-02");
+        bext[330..338].copy_from_slice(b"10:20:30");
+        // An hour past midnight, in samples.
+        bext[338..346].copy_from_slice(&(3600u64 * 48000).to_le_bytes());
+        let ds64 = cat(&[&[0; 8], &384_000u64.to_le_bytes(), &[0; 12]]);
+        let mut b = cat(&[b"RF64\xff\xff\xff\xffWAVE", &chunk(b"ds64", &ds64, false), &chunk(b"bext", &bext, false)]);
+        b.extend_from_slice(&cat(&[&chunk(b"fmt ", &fmt, false), b"data\xff\xff\xff\xff"]));
+        let info = wav(&b, u64::MAX);
+        assert_eq!((info.ms, info.codec().as_str()), (2000, "PCM, 48 kHz, stereo, 16-bit"));
+        assert_eq!(
+            tags(&info),
+            [
+                ("description", "Take"),
+                ("originator", "Mixer"),
+                ("originated", "2026-01-02 10:20:30"),
+                ("timecode", "01:00:00.000"),
+            ]
+        );
+    }
+
+    #[test]
+    fn an_ogg_names_speex_and_an_ogm_film() {
+        let mut head = [0u8; 80];
+        head[..8].copy_from_slice(b"Speex   ");
+        head[36..40].copy_from_slice(&16000u32.to_le_bytes());
+        head[48] = 1;
+        let speex = cat(&[&page(0, 3, &head), &page(32000, 3, b"sound")]);
+        let info = ogg(&speex, &speex);
+        assert_eq!((info.ms, info.codec().as_str()), (2000, "Speex, 16 kHz, mono"));
+        // OGM: XVID at 25 frames a second (400 000 × 100 ns a frame), 50 frames.
+        let mut video = [0u8; 56];
+        video[..9].copy_from_slice(b"\x01video\0\0\0");
+        video[9..13].copy_from_slice(b"XVID");
+        video[17..25].copy_from_slice(&400_000u64.to_le_bytes());
+        (video[45], video[49]) = (64, 48);
+        let ogm = cat(&[&page(0, 1, &video), &page(50, 1, b"frames")]);
+        let info = ogg(&ogm, &ogm);
+        assert_eq!((info.width, info.height, info.ms, info.video), (64, 48, 2000, Some(true)));
+        assert_eq!((info.vcodec.as_str(), fps_text(info.fps)), ("MPEG-4", "25".to_string()));
     }
 
     #[test]
@@ -1510,6 +2843,10 @@ mod tests {
             b"\x30\x26\xb2\x75",
             b"MThd\0\0\0\x06\0\x01\xff\xff\0\x01MTrk",
             b"ID3\x04\0\x40",
+            b"ID3\x02\0\0\0\0\x7f\x7fPIC\0\0\x40\0JPG",
+            b"ID3\x03\0\0\0\0\x7f\x7fTXXX\0\0\0\x20\0\0\x01",
+            b"\xff\xd8\xff\xe0\0\x02",
+            b"junkAPETAGEX\0\0\0\0\x10\0\0\0\x08\0\0\0",
             b"\x1a\x45\xdf\xa3\x80\x18\x53\x80\x67\xff",
             b"\0\0\0\x01moov",
         ] {
@@ -1518,7 +2855,11 @@ mod tests {
                 let b = &b[..n];
                 let mut info = Info::default();
                 id3(b, &mut info);
+                id3v1(b, &mut info);
+                apetag(b, &mut info);
+                flac_picture(b, &mut info);
                 vorbis_comments(b, &mut info);
+                let _ = (midi_tracks(b), fragment_end(b, &[(1, 0, 0)]), picture_size(b));
                 let _ = (wav(b, u64::MAX), avi(b), flac(b), ogg(b, b), aiff(b), amr(b, 0), flv(b), asf(b), midi(b));
                 let _ = (matroska(b), moov(b), mpeg_audio(b, u64::MAX), adts(b, u64::MAX));
             }

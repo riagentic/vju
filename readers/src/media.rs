@@ -11,14 +11,16 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Formats the window's engine plays directly.
-const PLAYABLE: &[&str] = &["mp3", "wav", "ogg", "opus", "flac", "m4a", "aac", "mp4", "webm", "matroska", "mov"];
+const PLAYABLE: &[&str] =
+    &["mp3", "wav", "ogg", "opus", "flac", "m4a", "aac", "mp4", "m4v", "f4v", "webm", "matroska", "mov"];
 
 /// The picture codecs the window's engine decodes inside those containers
 /// (an unnamed one is taken as playable: the header did not say).
 const ENGINE_VIDEO: &[&str] = &["", "H.264", "VP8", "VP9", "AV1"];
 
 /// Sound codecs the engine does not decode, whatever the container.
-const NOT_ENGINE_AUDIO: &[&str] = &["AC-3", "E-AC-3", "DTS", "ALAC", "AMR", "AMR-WB", "TrueHD"];
+const NOT_ENGINE_AUDIO: &[&str] =
+    &["AC-3", "E-AC-3", "DTS", "ALAC", "AMR", "AMR-WB", "TrueHD", "Speex", "MP2", "MP1", "ADPCM", "IMA ADPCM", "GSM"];
 
 /// Containers Chromium does not open, and whether they are sound only:
 /// `(id, audio)`. ffmpeg puts them in WebM or Ogg, which it does.
@@ -64,6 +66,13 @@ fn undecodable(info: &Info, sound_only: bool) -> bool {
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
     let id = crate::format_of(path, format);
+    // What is no recording — a playlist, a score, a project, a bank of
+    // instruments — is read by the module that knows it.
+    for read in [crate::playlist::read, crate::score::read, crate::sound::read] {
+        if let Some(doc) = read(path, &id) {
+            return doc;
+        }
+    }
     let fmt = registry::by_id(&id).unwrap_or_else(|| registry::by_id("bin").unwrap());
     let name = label(fmt, path);
     let mut doc = fmt.doc(path).meta("size", util::size(meta_size(path)));
@@ -79,15 +88,28 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     if !codec.is_empty() {
         doc = doc.meta("codec", codec.clone());
     }
+    if info.fps > 0.0 {
+        doc = doc.meta("frame rate", format!("{} fps", crate::probe::fps_text(info.fps)));
+    }
+    // The whole file over its length: what a second of it costs.
+    if let Some(kbps) = (meta_size(path) * 8).checked_div(ms).filter(|k| *k > 0 && info.kbps == 0) {
+        let rate = if kbps >= 1000 { format!("{:.1} Mbps", kbps as f64 / 1000.0) } else { format!("{kbps} kbps") };
+        doc = doc.meta("bitrate", rate);
+    }
     for (k, v) in &info.tags {
         doc = doc.meta(*k, v);
     }
+    for (k, v) in &info.lines {
+        doc = doc.meta(k, v);
+    }
     let facts = facts(name, &info);
-    if id == "midi" {
+    if id == "midi" || id == "rmi" {
         // ffmpeg reads no MIDI either: there is nothing recorded to convert.
-        return Ok(doc
-            .summary(facts)
-            .body(Body::unsupported("MIDI is a score, not recorded sound: the window has no synthesizer for it")));
+        return Ok(doc.summary(facts).body(unplayed(
+            "MIDI is a score, not recorded sound: the window has no synthesizer for it".into(),
+            path,
+            &id,
+        )));
     }
     // A container the engine opens may still hold a codec it does not
     // decode (an iPhone's HEVC in an MP4, AC-3 in a Matroska): that file
@@ -150,17 +172,35 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                 .body(body))
         }
         Converted::Failed(why) => Ok(doc.note(format!("ffmpeg could not convert it: {why}")).summary(facts).body(
-            Body::unsupported(format!(
-                "{name}: Chromium's player does not decode this {what} and ffmpeg could not convert it; the file's own details are above"
-            )),
+            unplayed(
+                format!(
+                    "{name}: Chromium's player does not decode this {what} and ffmpeg could not convert it; the file's own details are above"
+                ),
+                path,
+                &id,
+            ),
         )),
-        Converted::NoTool => Ok(doc.summary(facts).body(Body::unsupported(no_tool(name, what)))),
-        Converted::NotNeeded => Ok(doc
-            .summary(format!("{name} · the window has no player for it"))
-            .body(Body::unsupported(format!(
-                "{name}: Chromium's player does not decode this container; the file's own details are above"
-            )))),
+        Converted::NoTool => Ok(doc.summary(facts).body(unplayed(no_tool(name, what), path, &id))),
+        Converted::NotNeeded => Ok(doc.summary(format!("{facts} · the window has no player for it")).body(unplayed(
+            format!("{name}: Chromium's player does not decode this container; the file's own details are above"),
+            path,
+            &id,
+        ))),
     }
+}
+
+/// What stands where a player would: the reason, over the file's own
+/// content when its module has a view of it (a module's samples, a
+/// stream's tracks).
+fn unplayed(why: String, path: &Path, id: &str) -> Body {
+    let detail = std::fs::File::open(path).ok().and_then(|mut f| {
+        let head = crate::detect::read_head(path, 1 << 20).ok()?;
+        crate::sound::detail(&mut f, id, &head)
+            .or_else(|| crate::film::detail(&mut f, id, &head))
+            .or_else(|| crate::tracker::detail(&mut f, id, &head))
+            .or_else(|| crate::chiptune::detail(&mut f, id, &head))
+    });
+    Body::Unsupported { why, preview: detail.map(Box::new) }
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
@@ -241,7 +281,9 @@ enum Converted {
 /// Whether `id` is a container ffmpeg is asked to convert, and whether it is
 /// sound only (a `.wma` is a WMV container with no picture).
 fn convertible(path: &Path, id: &str) -> Option<bool> {
-    let (_, sound) = CONVERT.iter().find(|(k, _)| *k == id)?;
+    let packs =
+        [CONVERT, crate::sound::CONVERT, crate::film::CONVERT, crate::tracker::CONVERT, crate::chiptune::CONVERT];
+    let (_, sound) = packs.iter().flat_map(|p| p.iter()).find(|(k, _)| *k == id)?;
     let wma = id == "wmv" && path.extension().is_some_and(|e| e.eq_ignore_ascii_case("wma"));
     Some(*sound || wma)
 }
@@ -608,7 +650,6 @@ mod tests {
     #[cfg(unix)]
     mod conversion {
         use super::*;
-        use std::os::unix::fs::PermissionsExt;
 
         fn test_dir(tag: &str) -> PathBuf {
             let dir = std::env::temp_dir().join(format!("view-media-{tag}-{}", std::process::id()));
@@ -617,10 +658,19 @@ mod tests {
             dir
         }
 
+        /// An executable script, written by a shell and not by this
+        /// process: a descriptor held open for writing here is copied into
+        /// any child another test's thread forks at that moment, and until
+        /// that child execs, running the script fails "text file busy".
         fn script(dir: &Path, name: &str, body: &str) -> PathBuf {
             let path = dir.join(name);
-            std::fs::write(&path, format!("#!/bin/sh\n{body}\n")).unwrap();
-            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+            let wrote = std::process::Command::new("/bin/sh")
+                .args(["-c", "printf '#!/bin/sh\\n%s\\n' \"$1\" > \"$0\" && chmod 755 \"$0\""])
+                .arg(&path)
+                .arg(body)
+                .status()
+                .unwrap();
+            assert!(wrote.success());
             path
         }
 

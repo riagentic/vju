@@ -1,10 +1,10 @@
 # Formats
 
-view opens **291 formats** (671 extensions, 47 file names) in 19 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+view opens **432 formats** (834 extensions, 47 file names) in 19 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
 
-## Text, code and prose (106)
+## Text, code and prose (104)
 
 As text. Markdown and HTML are rendered; RTF is read as its plain text; a PostScript or EPS first page is drawn by Ghostscript when it is installed; an email names its sender, subject and date.
 
@@ -21,8 +21,6 @@ As text. Markdown and HTML are rendered; RTF is read as its plain text; a PostSc
 | STEP model | `.step` `.stp` |
 | IGES model | `.iges` `.igs` |
 | Email message | `.eml` `.mbox` |
-| CUE sheet | `.cue` |
-| Playlist | `.m3u` `.m3u8` |
 | HTML | `.html` `.htm` `.xhtml` `.shtml` `.mht` `.mhtml` |
 | CSS | `.css` |
 | Sass / SCSS | `.scss` `.sass` |
@@ -185,42 +183,166 @@ DXF is drawn from its 2D entities; STL, OBJ, PLY and 3DS meshes as a wireframe. 
 | 3D Studio model | `.3ds` |
 | PLY model | `.ply` |
 
-## Sound and video (30)
+## Sound and video (154)
 
-In a player, with duration, size, codec and tags read from the file's own header. What the window's engine cannot play — a container or a codec (HEVC, MPEG-2, AC-3…) — is converted once with ffmpeg when it is installed. MIDI shows its tracks and length.
+In a player, with duration, size, codecs, frame rate, tracks, chapters and tags read from the file's own header. What the window's engine cannot play — a container or a codec (HEVC, MPEG-2, AC-3…), a tracker module, a chiptune — is converted once with ffmpeg when it is installed; without it the file's own facts stand, and its samples or streams are listed. A MIDI file shows its tracks and instruments; a playlist or a CUE sheet its entries; a score, a sound bank or a project its parts.
 
 | format | extensions |
 |---|---|
+| CUE sheet | `.cue` |
+| Playlist | `.m3u` `.m3u8` |
 | MP3 audio | `.mp3` |
-| WAV audio | `.wav` `.wave` |
-| Ogg media | `.ogg` `.oga` `.ogv` `.ogx` `.spx` |
+| WAV audio | `.wav` `.wave` `.bwf` |
+| Ogg media | `.ogg` `.oga` `.ogv` `.ogx` |
 | Opus audio | `.opus` |
 | FLAC audio | `.flac` |
 | M4A audio | `.m4a` `.m4b` `.m4r` |
 | AAC audio | `.aac` |
-| MP4 video | `.mp4` `.m4v` `.f4v` |
+| MP4 video | `.mp4` |
 | WebM video | `.webm` `.weba` |
 | Matroska video | `.mkv` `.mka` |
 | QuickTime movie | `.mov` `.qt` |
 | AVI video | `.avi` `.divx` |
 | Windows Media video | `.wmv` `.wma` `.asf` |
 | Flash video | `.flv` |
-| 3GPP video | `.3gp` `.3g2` |
-| MPEG video | `.mpeg` `.mpg` `.mpe` `.vob` `.m2v` |
-| AIFF audio | `.aiff` `.aif` `.aifc` |
-| MIDI | `.mid` `.midi` |
+| 3GPP video | `.3gp` |
+| MPEG video | `.mpeg` `.mpg` `.mpe` `.vob` `.m2p` |
+| AIFF audio | `.aiff` `.aif` |
+| MIDI | `.mid` `.midi` `.kar` |
 | AMR audio | `.amr` |
-| MPEG transport stream | `.m2ts` |
+| MPEG transport stream | `.m2ts` `.m2t` `.trp` `.tp` |
 | RealMedia | `.rm` `.rmvb` `.ra` |
 | MXF video | `.mxf` |
-| Dolby Digital audio | `.ac3` `.eac3` |
+| Dolby Digital audio | `.ac3` |
 | WavPack audio | `.wv` |
 | Monkey's Audio | `.ape` |
 | Musepack audio | `.mpc` |
 | True Audio | `.tta` |
 | Sun audio | `.au` `.snd` |
 | Core Audio | `.caf` |
-| Tracker module | `.mod` `.xm` `.s3m` `.it` |
+| ProTracker module | `.mod` |
+| AIFF-C audio | `.aifc` |
+| DSD stream file | `.dsf` |
+| Creative Voice audio | `.voc` |
+| Sony Wave64 audio | `.w64` |
+| RF64 audio | `.rf64` |
+| Amiga 8SVX audio | `.8svx` `.16sv` `.svx` |
+| GSM 06.10 audio | `.gsm` |
+| Speex audio | `.spx` |
+| DTS audio | `.dts` |
+| Dolby TrueHD audio | `.thd` `.truehd` |
+| Meridian Lossless audio | `.mlp` |
+| Dolby Digital Plus audio | `.eac3` `.ec3` |
+| AAC audio (LATM) | `.latm` `.loas` |
+| AMR-WB audio | `.awb` |
+| CRI ADX audio | `.adx` |
+| Nintendo BRSTM audio | `.brstm` |
+| NIST SPHERE audio | `.sph` |
+| AVR audio | `.avr` |
+| PlayStation VAG audio | `.vag` |
+| MPEG audio layer II | `.mp2` `.mpa` `.m2a` |
+| SoundFont bank | `.sf2` `.sf3` |
+| SFZ instrument | `.sfz` |
+| RIFF MIDI | `.rmi` |
+| CD audio track stub | `.cda` |
+| 3GPP2 video | `.3g2` |
+| iTunes video | `.m4v` |
+| Flash MP4 video | `.f4v` |
+| Ogg media video | `.ogm` |
+| H.264 video stream | `.h264` `.264` `.avc` |
+| HEVC video stream | `.h265` `.265` `.hevc` |
+| AV1 video stream | `.obu` |
+| MPEG video stream | `.m2v` `.m1v` `.mpv` |
+| Dirac video stream | `.drc` |
+| NUT video | `.nut` |
+| IVF video | `.ivf` |
+| YUV4MPEG video | `.y4m` |
+| DV video | `.dv` `.dif` |
+| GXF video | `.gxf` |
+| Bink video | `.bik` `.bk2` |
+| Smacker video | `.smk` |
+| RoQ video | `.roq` |
+| FLIC animation | `.fli` `.flc` |
+| FastTracker 2 module | `.xm` |
+| Scream Tracker 3 module | `.s3m` |
+| Impulse Tracker module | `.it` |
+| OpenMPT module | `.mptm` |
+| MultiTracker module | `.mtm` |
+| Composer 669 module | `.669` |
+| OctaMED module | `.med` `.mmd0` `.mmd1` `.mmd2` `.mmd3` |
+| Scream Tracker 2 module | `.stm` |
+| UltraTracker module | `.ult` |
+| Oktalyzer module | `.okt` |
+| DSMI or ASYLUM module | `.amf` |
+| DSIK module | `.dsm` |
+| Farandole module | `.far` |
+| Protracker Studio module | `.psm` |
+| Unreal music package | `.umx` |
+| PolyTracker module | `.ptm` |
+| General Digital Music module | `.gdm` |
+| DigiBooster Pro module | `.dbm` |
+| X-Tracker module | `.dmf` |
+| DigiTrakker module | `.mdl` |
+| MadTracker 2 module | `.mt2` |
+| Commodore 64 SID tune | `.sid` `.psid` `.rsid` |
+| NES sound file | `.nsf` |
+| Extended NES sound file | `.nsfe` |
+| SNES SPC700 sound file | by its content |
+| Game Boy sound file | `.gbs` |
+| Video Game Music log | `.vgm` |
+| Video Game Music log (gzipped) | `.vgz` |
+| ZX Spectrum AY tune | `.ay` |
+| Atari SAP tune | `.sap` |
+| PC Engine HES tune | `.hes` |
+| MSX KSS tune | `.kss` |
+| Genesis YM2612 log | `.gym` |
+| Atari ST SNDH tune | `.sndh` |
+| S98 sound log | `.s98` |
+| PlayStation sound file (PSF) | `.minipsf` |
+| PlayStation 2 sound file (PSF2) | `.psf2` `.minipsf2` |
+| Sega Saturn sound file (SSF) | `.ssf` `.minissf` |
+| Sega Dreamcast sound file (DSF) | `.minidsf` |
+| Nintendo 64 sound file (USF) | `.miniusf` |
+| Game Boy Advance sound file (GSF) | `.gsf` `.minigsf` |
+| Super Nintendo sound file (SNSF) | `.snsf` `.minisnsf` |
+| Nintendo DS sound file (2SF) | `.2sf` `.mini2sf` |
+| Nintendo DS sound file (NCSF) | `.ncsf` `.minincsf` |
+| Capcom QSound file (QSF) | `.qsf` `.miniqsf` |
+| PLS playlist | by its content |
+| XSPF playlist | by its content |
+| JSPF playlist | `.jspf` |
+| ASX playlist | `.asx` `.wax` `.wvx` |
+| Windows Media playlist | `.wpl` `.zpl` |
+| Winamp playlist | `.b4s` |
+| SMIL presentation | by its content |
+| RealAudio metafile | `.ram` |
+| PotPlayer playlist | `.dpl` |
+| Media Player Classic playlist | `.mpcpl` |
+| AIMP playlist | `.aimppl4` |
+| MusicXML score | by its content |
+| Compressed MusicXML score | `.mxl` |
+| MuseScore score | `.mscx` |
+| MuseScore score (compressed) | `.mscz` |
+| Guitar Pro tab | `.gp3` `.gp4` `.gp5` |
+| Guitar Pro 7 tab | `.gp` |
+| Power Tab document | `.ptb` |
+| Finale document | `.musx` |
+| NoteWorthy Composer score | `.nwctxt` |
+| Ableton Live set | `.als` |
+| FL Studio project | `.flp` |
+| REAPER project | `.rpp` |
+| Audacity project | `.aup` |
+| Audacity 3 project | `.aup3` |
+| LMMS project | `.mmp` |
+| LMMS project (compressed) | `.mmpz` |
+| Hydrogen song | `.h2song` |
+| Rosegarden composition | `.rg` |
+| Ardour session | `.ardour` |
+| MLT video project | `.mlt` `.kdenlive` |
+| Final Cut Pro XML | `.fcpxml` |
+| Edit decision list | `.edl` |
+| Premiere Pro project | `.prproj` |
+| OpenShot project | `.osp` |
 
 ## Archives and packages (29)
 
@@ -316,9 +438,9 @@ Every table with its columns, row count and first rows; views, indexes and trigg
 |---|---|
 | SQLite database | `.sqlite` `.sqlite3` `.db` `.db3` `.s3db` `.sl3` `.gpkg` `.mbtiles` |
 
-## Subtitles and lyrics (5)
+## Subtitles and lyrics (24)
 
-As timed cues.
+As timed cues: each with its start, its end and its text, markup dropped and a speaker's name kept. Closed captions (SCC) are decoded; a format that counts in frames says the rate it was read at; picture subtitles (PGS, VobSub) list when each picture shows.
 
 | format | extensions |
 |---|---|
@@ -327,6 +449,25 @@ As timed cues.
 | ASS subtitles | `.ass` `.ssa` |
 | LRC lyrics | `.lrc` |
 | MicroDVD subtitles | `.sub` |
+| MPL2 subtitles | `.mpl` |
+| SAMI subtitles | `.smi` `.sami` |
+| TTML subtitles | `.itt` |
+| SubViewer subtitles | by its content |
+| YouTube SBV subtitles | `.sbv` |
+| Scenarist closed captions | `.scc` |
+| EBU STL subtitles | by its content |
+| Spruce STL subtitles | by its content |
+| Universal Subtitle Format | `.usf` |
+| JACOsub subtitles | `.jss` |
+| RealText subtitles | `.rt` |
+| PJS subtitles | `.pjs` |
+| VPlayer subtitles | by its content |
+| AQTitle subtitles | `.aqt` |
+| QuickTime text | by its content |
+| VobSub subtitles | `.idx` |
+| PGS subtitles | `.sup` |
+| GPAC timed text | `.ttxt` |
+| MPlayer subtitles | by its content |
 
 ## Executables and binary containers (45)
 
