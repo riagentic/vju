@@ -1,6 +1,6 @@
 # Formats
 
-view opens **835 formats** (1461 extensions, 124 file names) in 20 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+view opens **983 formats** (1638 extensions, 131 file names) in 21 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
 
@@ -862,7 +862,7 @@ As timed cues: each with its start, its end and its text, markup dropped and a s
 | GPAC timed text | `.ttxt` |
 | MPlayer subtitles | `.sub` by its content |
 
-## Executables and binary containers (32)
+## Executables and binary containers (31)
 
 The header's own facts (machine, version, sizes, counts), sections or streams where the format has them, else a hexdump of its first bytes.
 
@@ -878,7 +878,6 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | Windows installer | `.msi` |
 | macOS disk image | `.dmg` |
 | AppImage | `.appimage` |
-| ROM image | `.nes` `.gba` `.gbc` `.gb` `.sfc` `.smc` `.n64` `.z64` `.nds` |
 | Binary data | `.bin` `.dat` `.img` `.raw` `.dump` `.mem` `.hex` |
 | Rhino model | `.3dm` |
 | 3ds Max scene | `.max` |
@@ -955,6 +954,162 @@ Its pages, drawn by Poppler when it is installed, and their text; the text alone
 | format | extensions |
 |---|---|
 | PDF document | `.pdf` |
+
+## Games and emulation (149)
+
+What the file's own header says, its checksums verified: a cartridge's or a disc's title, system, region and sizes; a save's player and place; a patch's records. What a file carries is drawn — a DS banner icon, memory card icons, a Spectrum or C64 screen, a save's screenshot, the board a chess or Go game ends on — and game archives are listed (WAD, PAK, VPK, MPQ, BSA, Godot, Ren'Py, RPG Maker). Minecraft data reads as a tree, a region file as a map of its chunks; tile maps list their layers. Nothing a file carries is run.
+
+| format | extensions |
+|---|---|
+| ROM image | `.rom` |
+| NES ROM | `.nes` |
+| NES ROM (UNIF) | `.unf` `.unif` |
+| Famicom Disk System disk | `.fds` |
+| SNES ROM | `.sfc` `.smc` `.swc` `.fig` |
+| Game Boy ROM | `.gb` `.gbc` `.sgb` |
+| Game Boy Advance ROM | `.gba` `.agb` |
+| Nintendo DS ROM | `.nds` `.dsi` `.srl` |
+| Nintendo 3DS cartridge image | `.cci`, and `.3ds` by its content |
+| Nintendo 3DS content (NCCH) | `.cxi` `.cfa` |
+| Nintendo 3DS title (CIA) | `.cia` |
+| Nintendo 64 ROM | `.n64` `.z64` `.v64` |
+| Virtual Boy ROM | `.vboy`, and `.vb` by its content |
+| Pokémon Mini ROM | `.min` |
+| Sega Master System ROM | `.sms` `.sg` |
+| Sega Game Gear ROM | `.gg` |
+| Sega Mega Drive / Genesis ROM | `.gen` `.smd`, and `.md` `.bin` by its content |
+| Sega 32X ROM | `.32x` |
+| PC Engine / TurboGrafx-16 ROM | `.pce` `.sgx` |
+| Neo Geo ROM (NEO) | `.neo` by its content |
+| Neo Geo Pocket ROM | `.ngp` `.npc`, and `.ngc` by its content |
+| WonderSwan ROM | `.ws` `.wsc` |
+| Atari 2600 ROM | `.a26` |
+| Atari 5200 ROM | `.a52` |
+| Atari 7800 ROM | `.a78` |
+| Atari Lynx ROM | `.lnx` |
+| Atari Jaguar ROM | `.j64` `.jag` |
+| ColecoVision ROM | `.col` |
+| Intellivision ROM | `.int` `.itv` |
+| Vectrex ROM | `.vec` |
+| Odyssey² ROM | `.o2` |
+| Fairchild Channel F ROM | `.chf` |
+| MSX ROM | `.mx1` `.mx2`, and `.rom` by its content |
+| Arduboy game package | `.arduboy` |
+| CHIP-8 program | `.ch8` |
+| GameCube disc | `.gcm`, and `.iso` by its content |
+| Wii disc | `.iso` by its content |
+| Wii WBFS disc | `.wbfs` |
+| GameCube / Wii disc (RVZ, WIA) | `.rvz` `.wia` |
+| GameCube / Wii disc (CISO) | `.ciso` |
+| Dolphin GCZ disc | `.gcz` |
+| Wii WAD package | `.wad` by its content |
+| GameCube / Wii executable (DOL) | `.dol` |
+| GameCube / Wii module | `.rel` |
+| GameCube save | `.gci` |
+| Switch homebrew (NRO) | `.nro` |
+| Switch executable (NSO) | `.nso` |
+| Switch package (NSP) | `.nsp` |
+| Switch game card | `.xci` |
+| Switch content archive | `.nca` |
+| Sega CD disc | `.iso` `.bin` by its content |
+| Sega Saturn disc | `.iso` `.bin` by its content |
+| Dreamcast disc | `.iso` `.bin` by its content |
+| Dreamcast GD-ROM index | `.gdi` |
+| DiscJuggler image | `.cdi` |
+| MAME compressed disc | `.chd` |
+| PlayStation executable | `.psx`, and `.exe` by its content |
+| PlayStation memory card | `.mcd` `.gme` `.vmp`, and `.mcr` `.mem` by its content |
+| PlayStation 2 save | `.psu` `.cbs`, and `.max` by its content |
+| PSP package (PBP) | `.pbp` |
+| PlayStation parameters (SFO) | `.sfo` |
+| Compressed PSP disc (CSO) | `.cso` |
+| PlayStation package | `.pkg` by its content |
+| PlayStation signed executable | `.self` `.sprx` |
+| Xbox executable | `.xbe` |
+| Xbox 360 package | `.bin` by its content |
+| PICO-8 cartridge | `.p8` |
+| PICO-8 cartridge (PNG) | `.png` by its content |
+| Tape image | `.tap` by its content |
+| TZX tape | `.tzx` `.cdt` |
+| Snapshot | `.sna` |
+| Z80 snapshot | `.z80` |
+| SZX snapshot | `.szx` |
+| ZX Spectrum screen | `.scr` by its content |
+| ZX81 program | `.81`, and `.p` by its content |
+| Commodore program | `.prg` |
+| Commodore disk | `.d64` `.d71` `.d81` |
+| C64 tape archive | `.t64` |
+| C64 cartridge | `.crt` by its content |
+| C64 GCR disk | `.g64` |
+| Koala picture (C64) | `.koa` `.kla` |
+| Doodle picture (C64) | `.dd`, and `.ddl` by its content |
+| Amiga disk image | `.adf` |
+| Amiga executable | `.exe` by its content |
+| Disk image | `.dsk` |
+| Doom WAD | `.wad` |
+| PAK archive | `.pak` |
+| Unreal Engine pak | `.pak` by its content |
+| Doom 3 PK4 archive | `.pk4` |
+| LÖVE game | `.love` |
+| Build engine GRP | `.grp` |
+| Blood RFF archive | `.rff` |
+| Valve VPK archive | `.vpk` |
+| Steam GCF cache | `.gcf` |
+| BSP map | `.bsp` |
+| Game demo | `.dem` |
+| Quake / Half-Life / Source model | `.mdl` by its content |
+| Quake II model | `.md2` |
+| Quake III model | `.md3` |
+| Blizzard MPQ archive | `.mpq` `.scx` `.sc2map` `.sc2replay` |
+| Warcraft III map | `.w3x` `.w3m` |
+| Warcraft III replay | `.w3g` |
+| Bethesda plugin | `.esp` `.esm` `.esl` |
+| Bethesda BSA archive | `.bsa` |
+| Bethesda BA2 archive | `.ba2` |
+| Bethesda save game | `.ess` `.fos` |
+| GTA IMG archive | `.img` by its content |
+| RAGE RPF archive | `.rpf` |
+| Unreal package | `.uasset` `.umap` `.upk` |
+| Unity asset bundle | `.unity3d` |
+| Unity serialized assets | `.assets` |
+| Unity package | `.unitypackage` by its content |
+| Godot PCK | `.pck` |
+| RPG Maker archive | `.rgssad` `.rgss2a` `.rgss3a` |
+| Ren'Py archive | `.rpa` |
+| GameMaker data | `.win` |
+| Minecraft NBT data | `.nbt` `.mcstructure` |
+| Minecraft world data | `.dat` by its content |
+| Minecraft server list | `.dat` by its content |
+| Minecraft player data | `.dat` by its content |
+| Minecraft schematic | `.schematic` `.schem` |
+| Litematica schematic | `.litematic` |
+| Minecraft region | `.mca` |
+| Minecraft Bedrock world | `.mcworld` `.mctemplate` |
+| Minecraft Bedrock pack | `.mcpack` `.mcaddon` |
+| Note Block Studio song | `.nbs` |
+| Diablo II character | `.d2s` |
+| Maxis package (DBPF) | `.package` |
+| OpenTTD savegame | `.sav` `.scn` by its content |
+| Terraria world | `.wld` |
+| Pokémon save (generation 3) | `.sav` by its content |
+| IPS patch | `.ips` |
+| BPS patch | `.bps` |
+| UPS patch | `.ups` |
+| PPF disc patch | `.ppf` |
+| APS patch | `.aps` |
+| VCDIFF / xdelta patch | `.vcdiff` `.xdelta` `.xdelta3` |
+| Cheat list | `.cht` |
+| Chess games (PGN) | `.pgn` |
+| Chess position | `.fen` `.epd` |
+| Game record (SGF) | `.sgf` |
+| Bridge deals (PBN) | `.pbn` |
+| Z-machine story | `.z1` `.z2` `.z3` `.z4` `.z5` `.z6` `.z7` `.z8` |
+| Blorb package | `.blorb` `.blb` `.zblorb` `.zlb` `.gblorb`, and `.glb` by its content |
+| Glulx story | `.ulx` |
+| TADS game | `.gam` `.t3` |
+| Tiled map | `.tmj`, and `.tmx` `.json` by its content |
+| Tiled tileset | `.tsj`, and `.tsx` `.json` by its content |
+| LDtk project | `.ldtk` |
 
 ## Mail, messages and personal records (16)
 
@@ -1104,6 +1259,13 @@ Names that are a format by themselves, whatever their extension.
 | `feed.json` | JSON Feed |
 | `sitemap.xml` | Sitemap |
 | `strings.xml` | Android string resources |
+| `game.unx` | GameMaker data |
+| `game.ios` | GameMaker data |
+| `game.droid` | GameMaker data |
+| `globalgamemanagers` | Unity serialized assets |
+| `level.dat` | Minecraft world data |
+| `level.dat_old` | Minecraft world data |
+| `servers.dat` | Minecraft server list |
 | `winmail.dat` | TNEF message (winmail.dat) |
 | `todo.txt` | todo.txt tasks |
 | `done.txt` | todo.txt tasks |

@@ -289,6 +289,28 @@ fn core_magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
     if best.map(|(id, ..)| id) == Some("ico") && m.len() >= 18 && m[4] == 0 && m[5] == 0 {
         best = Some(("tga", "image/x-tga", "TGA header"));
     }
+    // Four bytes as plain as `00 00 01 00` open other things too: an
+    // icon's first picture lies past its directory, and its reserved
+    // byte is zero.
+    if best.map(|(id, ..)| id) == Some("ico") && m.len() >= 22 {
+        let count = usize::from(u16::from_le_bytes([m[4], m[5]]));
+        let at = u32::from_le_bytes([m[18], m[19], m[20], m[21]]) as usize;
+        if count > 1024 || at < 6 + 16 * count || m[9] != 0 && m[9] != 255 {
+            best = None;
+        }
+    }
+    // A private key as DER (PKCS #8): a sequence of version 0 and an
+    // algorithm's sequence. It must never open as bytes or as text.
+    if best.is_none() && m.first() == Some(&0x30) {
+        let body = match m.get(1) {
+            Some(0x81) => 3,
+            Some(0x82) => 4,
+            _ => 2,
+        };
+        if matches!(m.get(body..body + 4), Some(b"\x02\x01\x00\x30" | b"\x02\x01\x01\x30")) {
+            best = Some(("key", "application/pkcs8", "a DER private key (PKCS #8)"));
+        }
+    }
     // An AppImage is an ELF whose header carries its own magic at 8.
     if best.map(|(id, ..)| id) == Some("elf") && m.len() >= 11 && &m[8..10] == b"AI" && matches!(m[10], 1 | 2) {
         best = Some(("appimage", "application/x-appimage", "AppImage header"));
@@ -797,7 +819,18 @@ fn refuted(id: &str, head: &[u8]) -> bool {
     match id {
         "gpl" => says(b"LICENSE"),
         "step" => head.len() > 64 && !says(b"ISO-10303") && !says(b"HEADER;"),
-        "obj" => !is_text(head),
+        // A Commodore or CPC tape has the name of a drill's program.
+        "obj" | "gcode" => !is_text(head),
+        // Formats whose first bytes are fixed: a name alone is no proof
+        // (words under such a name are told, and called a mismatch).
+        // Apple's and TLS private keys are `.p8` too.
+        "pico8" => !is_text(head) || says(b"-----BEGIN"),
+        "blorb" => !is_text(head) && !head.starts_with(b"FORM"),
+        "godot-pck" => !is_text(head) && !head.starts_with(b"GDPC"),
+        "sgi" => !is_text(head) && !head.starts_with(b"\x01\xda"),
+        // A Z1013's program carries `D3 D3 D3` where a Spectrum snapshot
+        // has registers.
+        "z80" => head.get(13..16) == Some(b"\xd3\xd3\xd3"),
         _ => false,
     }
 }
@@ -934,8 +967,25 @@ mod tests {
         assert_eq!(detect(&p).unwrap().format.id, "markdown");
     }
 
+    /// A key named as a game's cartridge is a key, whatever its form.
+    #[test]
+    fn a_private_key_named_p8_is_no_cartridge() {
+        let der = b"\x30\x2e\x02\x01\x00\x30\x05\x06\x03\x2b\x65\x70\x04\x22\x04\x20secretsecretsecretsecretsecretse";
+        assert_eq!(detect_name(der, "AuthKey.p8").format.id, "key");
+        assert_eq!(
+            detect_name(b"-----BEGIN PRIVATE KEY-----\nMC4C\n-----END PRIVATE KEY-----\n", "a.p8").format.id,
+            "key"
+        );
+        assert_eq!(detect_name(b"pico-8 cartridge // http://www.pico-8.com\n", "a.p8").format.id, "pico8");
+    }
+
     #[test]
     fn bytes_deny_an_extension_that_means_two_things() {
+        assert_eq!(
+            detect_name(&[0, 0, 1, 0, 8, 0, 9, 9, 9, 9, 0, 0, 9, 9, 9, 9, 9, 9, 1, 0, 0, 0], "a.lut").format.id,
+            "bin"
+        );
+        assert_ne!(detect_name(b"\x1d\x00,COMMANDO\0\0\x01\xff\x02", "a.tap").format.id, "gcode");
         let script = "/* a tapset */\nprobe kernel.function(\"vfs_read\") { printf(\"%s\", execname()) }\n";
         assert_eq!(detect_name(script.as_bytes(), "io.stp").format.id, "txt");
         assert_eq!(detect_name(b"ISO-10303-21;\nHEADER;\n", "part.stp").format.id, "step");
@@ -1053,7 +1103,7 @@ mod tests {
         let mut plain = b"\x7fELF\x02\x01\x01".to_vec();
         plain.extend([0u8; 32]);
         assert_eq!(detect_bytes(&plain, None).format.id, "elf");
-        assert_eq!(detect_bytes(b"NES\x1a\x01\x02", Some("nes")).format.id, "rom");
+        assert_eq!(detect_bytes(b"NES\x1a\x01\x02", Some("nes")).format.id, "nes");
         let mut tga = vec![0u8, 0, 2, 0, 0, 0, 0, 0, 0, 0, 0, 0, 8, 0, 6, 0, 24, 0];
         tga.extend([0u8; 4]);
         assert_eq!(detect_bytes(&tga, Some("tga")).format.id, "tga");

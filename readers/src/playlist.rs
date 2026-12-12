@@ -262,7 +262,9 @@ pub fn refine(id: &str, head: &[u8]) -> Option<Hit> {
 /// An XML playlist, by its first tag.
 fn xml(text: &str) -> Option<Hit> {
     let (name, raw) = root(text)?;
-    let lead = text.get(..text.find(&format!("<{}", &name[..1])).unwrap_or(0)).unwrap_or("");
+    // A tag cut right after its `<` has no name.
+    let first = name.chars().next()?;
+    let lead = text.get(..text.find(&format!("<{first}")).unwrap_or(0)).unwrap_or("");
     match name.as_str() {
         "playlist" if raw.contains("xspf.org") => Some(("xspf", "an XSPF playlist element")),
         "asx" => Some(("asx", "an ASX element")),

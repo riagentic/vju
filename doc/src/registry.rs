@@ -224,7 +224,12 @@ impl Family {
             ),
             Family::Game => (
                 "Games and emulation",
-                "A ROM, a save or a game data file: its title, system, region, sizes and checks, read from its header; the members of a game archive.",
+                "What the file's own header says, its checksums verified: a cartridge's or a disc's title, system, \
+                 region and sizes; a save's player and place; a patch's records. What a file carries is drawn — a \
+                 DS banner icon, memory card icons, a Spectrum or C64 screen, a save's screenshot, the board a \
+                 chess or Go game ends on — and game archives are listed (WAD, PAK, VPK, MPQ, BSA, Godot, \
+                 Ren'Py, RPG Maker). Minecraft data reads as a tree, a region file as a map of its chunks; tile \
+                 maps list their layers. Nothing a file carries is run.",
             ),
             Family::Mail => (
                 "Mail, messages and personal records",
@@ -784,13 +789,6 @@ const CORE: &[Format] = &[
     f("msi", Family::Bin, "application/x-msi", "Windows installer", &["msi"]),
     f("dmg", Family::Bin, "application/x-apple-diskimage", "macOS disk image", &["dmg"]),
     f("appimage", Family::Bin, "application/x-executable", "AppImage", &["appimage"]),
-    f(
-        "rom",
-        Family::Bin,
-        "application/octet-stream",
-        "ROM image",
-        &["nes", "gba", "gbc", "gb", "sfc", "smc", "n64", "z64", "nds"],
-    ),
     f(
         "bin",
         Family::Bin,

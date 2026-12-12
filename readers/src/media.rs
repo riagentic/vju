@@ -49,6 +49,9 @@ const CONVERT: &[(&str, bool)] = &[
 /// under the app's 60 s reader deadline, so a long film never stalls it.
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 const DEADLINE: Duration = Duration::from_secs(40);
+/// The seconds of a console's tune that are converted: most loop without
+/// an end, and a conversion of all of one never finishes.
+const LOOP_SECS: u64 = 300;
 
 /// The audio formats (the rest of the family are video).
 #[cfg_attr(target_os = "android", allow(dead_code))]
@@ -150,7 +153,10 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
             // A container whose own header gave no numbers (an MPEG
             // stream, a tracker module) takes them from its playable copy.
             let copy = crate::probe::probe(&file, if kind == "WebM" { "webm" } else { "ogg" }).unwrap_or_default();
-            if ms == 0 && copy.ms > 0 {
+            let endless = loops(&id) && copy.ms + 1000 >= LOOP_SECS * 1000;
+            if endless {
+                doc = doc.note(format!("only its first {} minutes play: such a tune may loop without an end", LOOP_SECS / 60));
+            } else if ms == 0 && copy.ms > 0 {
                 doc = doc.meta("duration", util::duration(copy.ms)).meta("duration_ms", copy.ms.to_string());
             }
             if (w == 0 || h == 0) && copy.width > 0 && copy.height > 0 && !audio {
@@ -159,7 +165,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
             let (w, h) = if w == 0 || h == 0 { (copy.width, copy.height) } else { (w, h) };
             let ms = if ms == 0 { copy.ms } else { ms };
             // The codec stays the file's own: the copy's is not what it holds.
-            let facts = self::facts(name, &Info { width: w, height: h, ms, ..info.clone() });
+            let facts = self::facts(name, &Info { width: w, height: h, ms: if endless { info.ms } else { ms }, ..info.clone() });
             let src = crate::util::file_url(&file.to_string_lossy());
             let body = if audio {
                 Body::Audio { src, duration_ms: ms, codec }
@@ -278,6 +284,11 @@ enum Converted {
     NotNeeded,
 }
 
+/// Whether `id` is a tune a console's chip plays, often without an end.
+fn loops(id: &str) -> bool {
+    crate::chiptune::CONVERT.iter().any(|(k, _)| *k == id)
+}
+
 /// Whether `id` is a container ffmpeg is asked to convert, and whether it is
 /// sound only (a `.wma` is a WMV container with no picture).
 fn convertible(path: &Path, id: &str) -> Option<bool> {
@@ -295,7 +306,7 @@ fn converted(path: &Path, id: &str, codec: Option<bool>) -> Converted {
     // whether the file is sound alone.
     let Some(sound) = codec.or_else(|| convertible(path, id)) else { return Converted::NotNeeded };
     let Some(ffmpeg) = ffmpeg() else { return Converted::NoTool };
-    match convert_as(path, sound, &ffmpeg, &cache_dir(), DEADLINE) {
+    match convert_as(path, sound, loops(id), &ffmpeg, &cache_dir(), DEADLINE) {
         Ok(file) => Converted::Done { file, kind: if sound { "Ogg" } else { "WebM" }, audio: sound },
         Err(why) => Converted::Failed(why),
     }
@@ -317,12 +328,19 @@ fn converted(path: &Path, id: &str, codec: Option<bool>) -> Converted {
 #[cfg(test)]
 fn convert_with(path: &Path, id: &str, ffmpeg: &Path, dir: &Path, budget: Duration) -> Result<PathBuf, String> {
     let sound = convertible(path, id).ok_or_else(|| format!("{id} is not converted"))?;
-    convert_as(path, sound, ffmpeg, dir, budget)
+    convert_as(path, sound, loops(id), ffmpeg, dir, budget)
 }
 
 /// [`convert_with`]'s work, for a file known to be `sound` alone or a film.
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-fn convert_as(path: &Path, sound: bool, ffmpeg: &Path, dir: &Path, budget: Duration) -> Result<PathBuf, String> {
+fn convert_as(
+    path: &Path,
+    sound: bool,
+    loops: bool,
+    ffmpeg: &Path,
+    dir: &Path,
+    budget: Duration,
+) -> Result<PathBuf, String> {
     let key = cache_key(path)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     util::private(dir, true);
@@ -396,6 +414,7 @@ fn convert_as(path: &Path, sound: bool, ffmpeg: &Path, dir: &Path, budget: Durat
         let mut cmd = std::process::Command::new(ffmpeg);
         cmd.args(["-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i"])
             .arg(path)
+            .args(loops.then(|| ["-t".to_string(), LOOP_SECS.to_string()]).into_iter().flatten())
             .args(args)
             .arg(&part)
             .stdin(std::process::Stdio::null())
