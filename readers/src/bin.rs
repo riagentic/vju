@@ -35,10 +35,13 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     for (k, v) in extra {
         doc = doc.meta(k, v);
     }
+    // The first type or machine that adds to the label: a Java class's
+    // "type" is its own label, and repeating it says nothing.
     let summary = doc
         .meta
         .iter()
-        .find(|m| m.k == "type" || m.k == "machine")
+        .filter(|m| m.k == "type" || m.k == "machine")
+        .find(|m| m.v != fmt.label())
         .map(|m| format!("{} · {}", fmt.label(), m.v))
         .unwrap_or_else(|| fmt.label().to_string());
     // The hexdump is the body for anything without sections of its own.

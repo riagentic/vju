@@ -179,7 +179,8 @@ fn dxf(doc: Doc, bytes: &[u8]) -> Doc {
             .body(Body::unsupported("this DXF holds no 2D entities the window can draw (3D, blocks or only tables)"));
     }
     let (svg, width, height) = dxf_svg(&d);
-    let summary = format!("{} · {} entities · {width} × {height}", d.version, d.shapes.len());
+    let summary =
+        format!("{} · {} · {width} × {height}", d.version, util::counted(d.shapes.len(), "entity", "entities"));
     let mut doc = doc
         .summary(summary)
         .meta("entities", d.shapes.len().to_string())
@@ -189,8 +190,9 @@ fn dxf(doc: Doc, bytes: &[u8]) -> Doc {
     }
     if d.skipped > 0 {
         doc = doc.note(format!(
-            "{} entities are not drawn (missing blocks, 3D entities, or beyond the window's limit)",
-            d.skipped
+            "{} {} not drawn (missing blocks, 3D entities, or beyond the window's limit)",
+            util::counted(d.skipped, "entity", "entities"),
+            if d.skipped == 1 { "is" } else { "are" }
         ));
     }
     doc.body(Body::Image { src: util::data_url("image/svg+xml", svg.as_bytes()), width, height, frames: 1 })
@@ -763,7 +765,11 @@ fn ply(doc: Doc, bytes: &[u8]) -> Doc {
         }
     }
     let doc = doc
-        .summary(format!("PLY model · {vertices} vertices · {faces} faces"))
+        .summary(format!(
+            "PLY model · {} · {}",
+            util::counted(vertices, "vertex", "vertices"),
+            util::counted(faces, "face", "faces")
+        ))
         .meta("vertices", vertices.to_string())
         .meta("faces", faces.to_string());
     if !ascii {
@@ -936,11 +942,15 @@ fn stl(doc: Doc, bytes: &[u8]) -> Doc {
         return doc.body(Body::unsupported("the STL holds no triangles"));
     };
     let mut doc = doc
-        .summary(format!("STL model · {} triangles", mesh.triangles.len()))
+        .summary(format!("STL model · {}", util::counted(mesh.triangles.len(), "triangle", "triangles")))
         .meta("triangles", mesh.triangles.len().to_string())
         .meta("vertices", mesh.vertices.to_string());
     if mesh.cut {
-        doc = doc.note(format!("only the first {} triangles are drawn", mesh.triangles.len()));
+        doc = doc.note(format!(
+            "only the first {} {} drawn",
+            util::counted(mesh.triangles.len(), "triangle", "triangles"),
+            if mesh.triangles.len() == 1 { "is" } else { "are" }
+        ));
     }
     image(doc, svg, width, height)
 }
@@ -999,11 +1009,15 @@ fn obj(doc: Doc, bytes: &[u8]) -> Doc {
         return doc.body(Body::unsupported("the model's vertices are not numbers"));
     };
     let mut doc = doc
-        .summary(format!("Wavefront model · {} faces", mesh.triangles.len()))
+        .summary(format!("Wavefront model · {}", util::counted(mesh.triangles.len(), "face", "faces")))
         .meta("vertices", mesh.vertices.to_string())
         .meta("faces", mesh.triangles.len().to_string());
     if mesh.cut {
-        doc = doc.note(format!("only the first {} faces are drawn", mesh.triangles.len()));
+        doc = doc.note(format!(
+            "only the first {} {} drawn",
+            util::counted(mesh.triangles.len(), "face", "faces"),
+            if mesh.triangles.len() == 1 { "is" } else { "are" }
+        ));
     }
     image(doc, svg, width, height)
 }
@@ -1039,7 +1053,7 @@ mod tests {
         let p = crate::scratch::file("a.stl", &b);
         let doc = read(&p, Some("stl")).unwrap();
         assert!(matches!(doc.body, Body::Image { .. }), "{:?}", doc.body);
-        assert!(doc.summary.contains("1 triangles"), "{}", doc.summary);
+        assert!(doc.summary.contains("1 triangle"), "{}", doc.summary);
     }
 
     #[test]

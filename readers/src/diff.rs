@@ -59,7 +59,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         hunks.push(h);
     }
     let summary = if files.is_empty() {
-        format!("{} · {} hunks · +{} −{}", fmt.label(), hunks.len(), added, removed)
+        format!("{} · {} · +{} −{}", fmt.label(), util::counted(hunks.len(), "hunk", "hunks"), added, removed)
     } else {
         format!("{} · {} files · +{} −{}", fmt.label(), files.len(), added, removed)
     };

@@ -15,6 +15,13 @@ pub fn duration(ms: u64) -> String {
     crate::schema::duration(ms)
 }
 
+/// A count and its noun, plural only when the count asks for it:
+/// `counted(1, "entry", "entries")` is `1 entry`, `counted(3, …)` is
+/// `3 entries`. Irregular plurals (`vertex`/`vertices`) need both forms.
+pub fn counted(n: usize, one: &str, many: &str) -> String {
+    if n == 1 { format!("1 {one}") } else { format!("{n} {many}") }
+}
+
 /// `aio://app/file/<abs path>`: the URL the window serves a local file
 /// at (its own origin only), escaped so spaces and `#` survive. On Android
 /// the page's origin is `https://app.invalid` (a reserved name), and the
@@ -326,6 +333,14 @@ mod tests {
         assert_eq!(size(512), "512 B");
         assert_eq!(size(3 * 1024), "3.0 KB");
         assert_eq!(size(1_572_864), "1.5 MB");
+    }
+
+    #[test]
+    fn counts_carry_their_noun_in_the_right_form() {
+        assert_eq!(counted(1, "entry", "entries"), "1 entry");
+        assert_eq!(counted(2, "entry", "entries"), "2 entries");
+        assert_eq!(counted(0, "page", "pages"), "0 pages");
+        assert_eq!(counted(3, "vertex", "vertices"), "3 vertices");
     }
 
     #[test]

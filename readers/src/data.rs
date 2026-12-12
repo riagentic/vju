@@ -120,7 +120,9 @@ pub fn core(doc: &Doc, id: &str, bytes: &[u8]) -> Result<Doc, String> {
     if let Some(note) = note {
         doc = doc.note(note);
     }
-    Ok(doc.summary(format!("{} · {} entries", fmt.label(), nodes.len())).body(Body::Tree { nodes }))
+    Ok(doc
+        .summary(format!("{} · {}", fmt.label(), util::counted(nodes.len(), "entry", "entries")))
+        .body(Body::Tree { nodes }))
 }
 
 fn json_tree(v: &serde_json::Value) -> (Vec<Node>, Option<String>) {

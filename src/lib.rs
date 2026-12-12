@@ -235,6 +235,57 @@ mod tests {
         assert_eq!((h.state().seq, h.state().current.as_str()), (1, "/a.md"));
     }
 
+    /// The keys as a person presses them: what the window's `GlobalKeys`
+    /// carry to the cell — the arrows walk the folder, Enter walks it in
+    /// the content view and nowhere else, `c`, `s` and `m` switch the
+    /// view, `f` toggles fullscreen. (That the window delivers the keys
+    /// at all is the running app's job; this proves the wiring beside
+    /// them, so a swapped arrow or a stray Enter cannot ship unseen.)
+    #[test]
+    fn the_keys_walk_the_folder_and_switch_the_view() {
+        let dir = std::env::temp_dir().join(format!("view-keys-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let (a, b) = (dir.join("a.md"), dir.join("b.md"));
+        std::fs::write(&a, "# A\n").unwrap();
+        std::fs::write(&b, "# B\n").unwrap();
+        let (a, b) = (a.to_string_lossy().into_owned(), b.to_string_lossy().into_owned());
+        let mut ui = TestUi::new(App);
+        ui.run(|| {
+            _ = viewer().open(a.clone());
+        });
+        ui.expect_cell(&Ui, "a is open", |s: &Viewer| s.current == a);
+
+        ui.press("window", "ArrowRight");
+        ui.expect_cell(&Ui, "the right arrow walks on", |s: &Viewer| s.current == b);
+        ui.press("window", "ArrowLeft");
+        ui.expect_cell(&Ui, "the left arrow walks back", |s: &Viewer| s.current == a);
+
+        // Enter walks the folder in the content, and only there.
+        ui.press("window", "Enter");
+        ui.expect_cell(&Ui, "Enter walks on in content", |s: &Viewer| s.current == b);
+        ui.press("window", "s");
+        ui.expect_cell(&Ui, "s shows the source", |s: &Viewer| s.mode == Mode::Source);
+        ui.press("window", "Enter");
+        ui.expect_cell(&Ui, "Enter stays put in source", |s: &Viewer| s.current == b);
+        ui.press("window", "m");
+        ui.expect_cell(&Ui, "m shows the metadata", |s: &Viewer| s.mode == Mode::Meta);
+        ui.press("window", "Enter");
+        ui.expect_cell(&Ui, "Enter stays put in metadata", |s: &Viewer| s.current == b);
+        ui.press("window", "c");
+        ui.expect_cell(&Ui, "c shows the content", |s: &Viewer| s.mode == Mode::Content);
+        ui.press("window", "Enter");
+        ui.expect_cell(&Ui, "Enter walks on again", |s: &Viewer| s.current == a);
+
+        // f toggles fullscreen; the files and modes pass it by.
+        ui.press("window", "f");
+        ui.expect_cell(&Ui, "f makes it fullscreen", |s: &Viewer| s.fullscreen);
+        ui.press("window", "f");
+        ui.expect_cell(&Ui, "f again leaves fullscreen", |s: &Viewer| !s.fullscreen);
+
+        _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// No file open: one line says how to open one and the keys.
     #[test]
     fn the_empty_window_says_how_to_open_a_file() {

@@ -48,7 +48,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         .meta("size", util::size(bytes.len() as u64))
         .meta("encoding", encoding)
         .meta("contacts", cards.len().to_string())
-        .summary(format!("{} · {} contacts", fmt.label(), cards.len()))
+        .summary(format!("{} · {}", fmt.label(), util::counted(cards.len(), "contact", "contacts")))
         .body(Body::Cards { cards }))
 }
 

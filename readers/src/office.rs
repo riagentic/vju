@@ -32,14 +32,18 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
             if let Some(xml) = read_member(&bytes, &names, &[part]) {
                 let paras = xml_paras(&xml);
                 let text = paras.join("\n\n");
-                summary =
-                    format!("{} · {} paragraphs · {} words", fmt.label(), paras.len(), text.split_whitespace().count());
+                summary = format!(
+                    "{} · {} · {}",
+                    fmt.label(),
+                    util::counted(paras.len(), "paragraph", "paragraphs"),
+                    util::counted(text.split_whitespace().count(), "word", "words")
+                );
                 body = Some(Body::Text { text, lang: Some("markdown".into()), mono: false, lines: paras.len() });
             }
         }
         "xlsx" | "xlsm" | "ods" | "ots" => {
             if let Some(table) = read_sheet(&bytes, &names, &id) {
-                summary = format!("{} · {} rows", fmt.label(), table.rows.len());
+                summary = format!("{} · {}", fmt.label(), util::counted(table.rows.len(), "row", "rows"));
                 body = Some(Body::Table { columns: table.columns, rows: table.rows, total: table.total, mono: false });
             }
         }
@@ -68,7 +72,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                     }
                 }
             }
-            summary = format!("{} · {} slides", fmt.label(), pages.len());
+            summary = format!("{} · {}", fmt.label(), util::counted(pages.len(), "slide", "slides"));
             body = Some(Body::Pages { pages });
         }
         "epub" => {
@@ -84,11 +88,11 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                     })
                 })
                 .collect();
-            summary = format!("{} · {} chapters", fmt.label(), chapters.len());
+            summary = format!("{} · {}", fmt.label(), util::counted(chapters.len(), "chapter", "chapters"));
             body = Some(Body::Pages { pages: chapters });
         }
         "pages" | "numbers" | "keynote" => {
-            summary = format!("{} · {} parts", fmt.label(), entries.len());
+            summary = format!("{} · {}", fmt.label(), util::counted(entries.len(), "part", "parts"));
             doc = doc.note("its text lives in an IWA database this reader does not open; its parts are listed");
             body = Some(Body::Archive { entries: entries.clone(), peek: None });
         }
@@ -421,7 +425,7 @@ fn legacy(doc: Doc, id: &str, bytes: &[u8]) -> Doc {
             Some(w) => {
                 let text = word_text(&w);
                 let words = text.split_whitespace().count();
-                summary = format!("Word 97 document · {words} words");
+                summary = format!("Word 97 document · {}", util::counted(words, "word", "words"));
                 if text.trim().is_empty() {
                     Body::unsupported("its text stream is empty or encrypted; the file's details are above")
                 } else {
@@ -433,7 +437,11 @@ fn legacy(doc: Doc, id: &str, bytes: &[u8]) -> Doc {
         },
         "xls" => match ole.stream("Workbook").or_else(|| ole.stream("Book")).and_then(|w| xls_table(&w)) {
             Some((columns, rows, total, header)) => {
-                summary = format!("Excel 97 workbook · {total} rows × {} columns", columns.len());
+                summary = format!(
+                    "Excel 97 workbook · {} × {}",
+                    util::counted(total, "row", "rows"),
+                    util::counted(columns.len(), "column", "columns")
+                );
                 doc = doc
                     .meta("rows", total.to_string())
                     .meta("columns", columns.len().to_string())
@@ -449,7 +457,7 @@ fn legacy(doc: Doc, id: &str, bytes: &[u8]) -> Doc {
             Some(p) => {
                 let text = ppt_text(&p);
                 let words = text.split_whitespace().count();
-                summary = format!("PowerPoint 97 deck · {words} words");
+                summary = format!("PowerPoint 97 deck · {}", util::counted(words, "word", "words"));
                 if text.trim().is_empty() {
                     Body::unsupported("its slides hold no text this reader can find")
                 } else {

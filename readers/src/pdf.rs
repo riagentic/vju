@@ -43,20 +43,27 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
             .collect();
         let drawn = pages_out.iter().filter(|p| !p.image.is_empty()).count();
         let pages = pages.max(pages_out.len());
-        let plural = if pages == 1 { "page" } else { "pages" };
         let mut doc = doc
-            .meta("rendered", format!("{drawn} pages by Poppler"))
+            .meta("rendered", format!("{} by Poppler", util::counted(drawn, "page", "pages")))
             .meta("encrypted", if encrypted { "yes, with an owner password" } else { "no" })
-            .summary(format!("{} · {pages} {plural} · {drawn} drawn", fmt.label()));
+            .summary(format!("{} · {} · {drawn} drawn", fmt.label(), util::counted(pages, "page", "pages")));
         if encrypted {
             doc = doc.note(
                 "the document is encrypted with an owner password: it opens without one, and its pages are drawn",
             );
         }
         if pages > total {
-            doc = doc.note(format!("only the first {total} pages are shown"));
+            doc = doc.note(format!(
+                "only the first {} {} shown",
+                util::counted(total, "page", "pages"),
+                if total == 1 { "is" } else { "are" }
+            ));
         } else if total > drawn {
-            doc = doc.note(format!("only the first {drawn} pages are drawn; the rest are text"));
+            doc = doc.note(format!(
+                "only the first {} {} drawn; the rest are text",
+                util::counted(drawn, "page", "pages"),
+                if drawn == 1 { "is" } else { "are" }
+            ));
         }
         return Ok(doc.body(Body::Pages { pages: pages_out }));
     }
@@ -80,18 +87,21 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     }
     let words: usize = pages_out.iter().map(|p| p.text.split_whitespace().count()).sum();
     if pages_out.is_empty() {
-        let plural = if pages == 1 { "page" } else { "pages" };
         return Ok(doc
             .note(
                 "no text layer was found: the pages are images, or their fonts use a filter this reader does not open",
             )
-            .summary(format!("{} · {pages} {plural} · no text layer", fmt.label()))
+            .summary(format!("{} · {} · no text layer", fmt.label(), util::counted(pages, "page", "pages")))
             .body(Body::Pages { pages: Vec::new() }));
     }
-    let plural = if pages == 1 { "page" } else { "pages" };
     Ok(doc
         .meta("words", words.to_string())
-        .summary(format!("{} · {pages} {plural} · {words} words", fmt.label()))
+        .summary(format!(
+            "{} · {} · {}",
+            fmt.label(),
+            util::counted(pages, "page", "pages"),
+            util::counted(words, "word", "words")
+        ))
         .body(Body::Pages { pages: pages_out }))
 }
 

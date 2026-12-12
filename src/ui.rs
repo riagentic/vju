@@ -320,9 +320,16 @@ async fn fit_window(width: u32, height: u32) -> (f64, f64) {
     aio::ui::eval(&js).join().await.unwrap_or((f64::from(width), f64::from(height)))
 }
 
-/// The last part of a path.
+/// The last part of a path, as the title shows it: the platform's own
+/// separator decides where the name starts (a backslash is a name on
+/// Linux, not a separator), and no title is ever longer than a title
+/// needs — a dragged wall of text says its head and tail, not itself.
 fn file_name(path: &str) -> String {
-    path.rsplit(['/', '\\']).next().unwrap_or(path).to_string()
+    let name = std::path::Path::new(path)
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| path.to_string());
+    crate::links::shorten(&name, 120)
 }
 
 /// The content: one view per kind, nothing parsed here.
@@ -643,5 +650,28 @@ mod document {
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::file_name;
+
+    /// The title's name: the platform's own separator decides where it
+    /// starts — a backslash is a name on Linux, not a separator — and it
+    /// is never longer than a title needs: a dragged wall of text says
+    /// its head and its tail, not itself.
+    #[test]
+    fn the_titles_name_is_the_whole_last_part_and_never_a_wall() {
+        assert_eq!(file_name("/tmp/a.md"), "a.md");
+        assert_eq!(file_name("Cargo.toml"), "Cargo.toml");
+        assert_eq!(file_name(""), "", "nothing open: no name");
+        #[cfg(not(windows))]
+        assert_eq!(file_name("/tmp/back\\slash.txt"), "back\\slash.txt", "a backslash is a name on Linux");
+        let long = format!("/tmp/{}", "a".repeat(500));
+        let shown = file_name(&long);
+        assert_eq!(shown.chars().count(), 120, "{shown}");
+        assert!(shown.contains('…'), "{shown}");
+        assert!(shown.starts_with('a') && shown.ends_with('a'), "head and tail of the wall: {shown}");
     }
 }

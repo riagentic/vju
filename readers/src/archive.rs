@@ -124,7 +124,12 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     // manifest, a JAR's, an APK's, or a lone README.
     let peek = peek(&bytes, &entries, &id).map(|(name, text)| Peek { name, text });
     Ok(doc
-        .summary(format!("{} · {} members · {}", fmt.label(), entries.len(), util::size(total)))
+        .summary(format!(
+            "{} · {} · {}",
+            fmt.label(),
+            util::counted(entries.len(), "member", "members"),
+            util::size(total)
+        ))
         .body(Body::Archive { entries, peek }))
 }
 

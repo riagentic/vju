@@ -154,7 +154,7 @@ pub fn core(
     let lines = text.lines().count();
     let mut doc = fmt
         .for_file(path, name, size)
-        .summary(format!("{} · {lines} lines · {encoding}", fmt.label()))
+        .summary(format!("{} · {} · {}", fmt.label(), util::counted(lines, "line", "lines"), encoding))
         .meta("size", util::size(size))
         .meta("encoding", encoding)
         .meta("lines", lines.to_string());
@@ -173,9 +173,9 @@ pub fn core(
         "rtf" => {
             let plain = rtf_plain(&text);
             let words = plain.split_whitespace().count();
-            (plain, format!("{} · {words} words", fmt.label()))
+            (plain, format!("{} · {}", fmt.label(), util::counted(words, "word", "words")))
         }
-        _ => (text, format!("{} · {lines} lines · {encoding}", fmt.label())),
+        _ => (text, format!("{} · {} · {}", fmt.label(), util::counted(lines, "line", "lines"), encoding)),
     };
     doc = doc.summary(summary);
     if id == "ps" {

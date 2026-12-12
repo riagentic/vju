@@ -101,7 +101,12 @@ pub fn core(doc: &Doc, id: &str, bytes: &[u8], size: u64) -> Result<Doc, String>
         .meta("rows", (total - usize::from(header)).to_string())
         .meta("header", if header { "first row" } else { "none (columns numbered)" });
     if ragged > 0 {
-        doc = doc.note(format!("{ragged} rows have fewer than {width} columns"));
+        doc = doc.note(format!(
+            "{} {} fewer than {}",
+            util::counted(ragged, "row", "rows"),
+            if ragged == 1 { "has" } else { "have" },
+            util::counted(width, "column", "columns")
+        ));
     }
     if cut {
         doc = doc.note(cut_note());
@@ -110,7 +115,12 @@ pub fn core(doc: &Doc, id: &str, bytes: &[u8], size: u64) -> Result<Doc, String>
         doc = doc.note(format!("more than {ROW_CAP} rows: only the first are shown"));
     }
     Ok(doc
-        .summary(format!("{} · {} rows × {width} columns", fmt.label(), total - usize::from(header)))
+        .summary(format!(
+            "{} · {} × {}",
+            fmt.label(),
+            util::counted(total - usize::from(header), "row", "rows"),
+            util::counted(width, "column", "columns")
+        ))
         .body(Body::Table { columns, rows: body_rows, total: total - usize::from(header), mono: id != "csv" }))
 }
 

@@ -84,17 +84,18 @@ pub fn tool(bin: &str) -> Result<PathBuf, String> {
 pub async fn read(path: String) -> Result<Read, String> {
     // On the blocking pool, so the read does not hold the runtime's thread.
     let probe = path.clone();
+    let shown = crate::links::shorten(&path, 200);
     let said = aio::effect::blocking("view: stat", move |_| std::fs::metadata(&probe))
         .await
-        .map_err(|e| format!("cannot open {path}: {e}"))?;
-    let meta = said.map_err(|e| format!("cannot open {path}: {e}"))?;
+        .map_err(|e| format!("cannot open {shown}: {e}"))?;
+    let meta = said.map_err(|e| format!("cannot open {shown}: {e}"))?;
     if meta.is_dir() {
-        return Err(format!("{path} is a folder: open a file"));
+        return Err(format!("{shown} is a folder: open a file"));
     }
     if !meta.is_file() {
         // Before any util is started: one would wait for a pipe's writer or
         // read a device forever, and the in-process readers refuse too.
-        return Err(format!("{path} is not a regular file: a pipe, device or socket holds no bytes"));
+        return Err(format!("{shown} is not a regular file: a pipe, device or socket holds no bytes"));
     }
     let Ok(detect) = tool("view-detect") else {
         return fallback(path, "the detector util is not installed".into(), None).await;
@@ -163,9 +164,9 @@ async fn fallback(path: String, why: String, detected: Option<Detected>) -> Resu
         let _ = with_preview(&mut doc, &path).await;
         return Ok(Read { doc });
     }
-    let Some(body) = own_bytes(&path).await else {
-        return Err(format!("cannot open {path}: {why}"));
-    };
+    // No bytes either: the file's own open-or-read failure is the reason —
+    // the true one, not a util's confusion framed around it.
+    let body = own_bytes(&path).await?;
     let fmt = detected
         .as_ref()
         .and_then(|d| view_doc::registry::by_id(&d.format))
@@ -192,29 +193,33 @@ async fn with_preview(doc: &mut Doc, path: &str) -> Option<()> {
     if !needs {
         return Some(());
     }
-    let body = own_bytes(path).await?;
-    if let view_doc::Body::Unsupported { preview, .. } = &mut doc.body {
+    if let Ok(body) = own_bytes(path).await
+        && let view_doc::Body::Unsupported { preview, .. } = &mut doc.body
+    {
         *preview = Some(Box::new(body));
     }
     Some(())
 }
 
 /// The file's first [`view_doc::schema::TEXT_CAP`] bytes as the source
-/// view shows them: text, else a hexdump. `None` when it cannot be read.
+/// view shows them: text, else a hexdump. The error is the file's own
+/// open-or-read failure: the true reason, in the window's words.
 #[cfg(not(target_os = "android"))]
-async fn own_bytes(path: &str) -> Option<view_doc::Body> {
+async fn own_bytes(path: &str) -> Result<view_doc::Body, String> {
     let p = path.to_string();
     aio::effect::blocking("view: source", move |_| {
         use std::io::Read as _;
-        let f = std::fs::File::open(&p).ok()?;
+        let shown = crate::links::shorten(&Path::new(&p).display().to_string(), 200);
+        let f = std::fs::File::open(&p).map_err(|e| format!("cannot open {shown}: {e}"))?;
         let total = f.metadata().ok().map(|m| m.len()).unwrap_or(0);
         let mut head = Vec::new();
-        f.take(view_doc::schema::TEXT_CAP as u64).read_to_end(&mut head).ok()?;
-        Some(view_doc::source::source(&head, total))
+        f.take(view_doc::schema::TEXT_CAP as u64)
+            .read_to_end(&mut head)
+            .map_err(|e| format!("cannot read {shown}: {e}"))?;
+        Ok(view_doc::source::source(&head, total))
     })
     .await
-    .ok()
-    .flatten()
+    .map_err(|e| e.to_string())?
 }
 
 /// [`read`] on Android: an APK holds the library, never the utils, so the
@@ -234,21 +239,22 @@ pub async fn source(path: String) -> Result<view_doc::Body, String> {
     // The same guard as the content read: `s` on a pipe or a device must
     // say why, not wait for bytes that cannot come.
     let probe = path.clone();
+    let shown = crate::links::shorten(&path, 200);
     let meta = aio::effect::blocking("view: stat", move |_| std::fs::metadata(&probe))
         .await
-        .map_err(|e| format!("cannot open {path}: {e}"))?
-        .map_err(|e| format!("cannot open {path}: {e}"))?;
+        .map_err(|e| format!("cannot open {shown}: {e}"))?
+        .map_err(|e| format!("cannot open {shown}: {e}"))?;
     if !meta.is_file() {
-        return Err(format!("{path} is not a regular file: a pipe, device or socket holds no bytes"));
+        return Err(format!("{shown} is not a regular file: a pipe, device or socket holds no bytes"));
     }
     aio::effect::blocking("view: source", move |_| {
         use std::io::Read as _;
-        let f = std::fs::File::open(&path).map_err(|e| format!("cannot open {path}: {e}"))?;
+        let f = std::fs::File::open(&path).map_err(|e| format!("cannot open {shown}: {e}"))?;
         let total = f.metadata().map(|m| m.len()).unwrap_or(0);
         let mut head = Vec::new();
         f.take(view_doc::schema::TEXT_CAP as u64)
             .read_to_end(&mut head)
-            .map_err(|e| format!("cannot read {path}: {e}"))?;
+            .map_err(|e| format!("cannot read {shown}: {e}"))?;
         Ok(view_doc::source::source(&head, total))
     })
     .await
@@ -322,11 +328,61 @@ mod tests {
         assert!(err.contains("not a regular file"), "{err}");
     }
 
+    /// A file nobody may read refuses with its own true reason — not a
+    /// util's confusion framed around it, and never a wait.
+    #[cfg(unix)]
+    #[test]
+    fn a_file_without_read_permission_says_why() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("view-noread-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("secret.txt");
+        std::fs::write(&p, b"hidden\n").unwrap();
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o000)).unwrap();
+        let err = aio::rt().block_on(read(p.to_string_lossy().into_owned())).unwrap_err();
+        assert!(err.contains("Permission denied"), "{err}");
+        assert!(err.contains("secret.txt"), "{err}");
+        std::fs::set_permissions(&p, std::fs::Permissions::from_mode(0o644)).unwrap();
+        _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A link that leads to itself never opens: the probe says why, and no
+    /// util is started on a path that cannot be resolved.
+    #[cfg(unix)]
+    #[test]
+    fn a_symlink_loop_says_why() {
+        let dir = std::env::temp_dir().join(format!("view-loop-{}", std::process::id()));
+        _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let p = dir.join("loop.md");
+        std::os::unix::fs::symlink(&p, &p).unwrap();
+        let err = aio::rt().block_on(read(p.to_string_lossy().into_owned())).unwrap_err();
+        assert!(err.contains("cannot open"), "{err}");
+        _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// A folder says so, in the window's own words.
     #[test]
     fn a_folder_says_so() {
         let dir = std::env::temp_dir().to_string_lossy().into_owned();
         let err = aio::rt().block_on(read(dir)).unwrap_err();
         assert!(err.contains("folder"), "{err}");
+    }
+
+    /// A path longer than any file can have — a dragged wall of text — is
+    /// refused with the file system's own reason, and the sentence the
+    /// window is told is bounded: the path's head and tail, never its
+    /// whole length, so the problem view stays a problem view.
+    #[cfg(unix)]
+    #[test]
+    fn a_wall_of_a_path_is_refused_with_a_bounded_reason() {
+        let long = format!("/{}", "a".repeat(100_000));
+        let err = aio::rt().block_on(read(long.clone())).unwrap_err();
+        assert!(err.chars().count() < 400, "the reason is bounded: {}", err.chars().count());
+        assert!(err.starts_with("cannot open /aaa"), "{err}");
+        assert!(err.contains("File name too long"), "the file system's own reason: {err}");
+        let err = aio::rt().block_on(source(long)).unwrap_err();
+        assert!(err.chars().count() < 400 && err.contains("File name too long"), "{err}");
     }
 }

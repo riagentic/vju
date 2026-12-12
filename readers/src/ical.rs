@@ -51,7 +51,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         .meta("size", util::size(bytes.len() as u64))
         .meta("encoding", encoding)
         .meta("events", cards.len().to_string())
-        .summary(format!("{} · {} events", fmt.label(), cards.len()))
+        .summary(format!("{} · {}", fmt.label(), util::counted(cards.len(), "event", "events")))
         .body(Body::Cards { cards }))
 }
 

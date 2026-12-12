@@ -59,7 +59,9 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     if exports > 0 {
         doc = doc.meta("exports", exports.to_string());
     }
-    Ok(doc.summary(format!("{} · {} sections", fmt.label(), sections.len())).body(Body::Sections { sections }))
+    Ok(doc
+        .summary(format!("{} · {}", fmt.label(), util::counted(sections.len(), "section", "sections")))
+        .body(Body::Sections { sections }))
 }
 
 fn name(kind: u8) -> &'static str {

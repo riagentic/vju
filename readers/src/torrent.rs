@@ -11,7 +11,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let id = crate::format_of(path, format);
     let fmt = registry::by_id(&id).unwrap_or_else(|| registry::by_id("torrent").unwrap());
     let bytes = crate::read_file(path)?;
-    let (value, _) = bencode(&bytes, 0).ok_or("not bencoded: the file is cut or not a torrent")?;
+    let (value, _) = bencode(&bytes, 0, 0).ok_or("not bencoded: the file is cut or not a torrent")?;
     let mut nodes = Vec::new();
     let mut total = 0u64;
     let mut files = 0usize;
@@ -101,7 +101,16 @@ enum B {
     Dict(Vec<(String, B)>),
 }
 
-fn bencode(b: &[u8], at: usize) -> Option<(B, usize)> {
+/// The deepest a bencode nest may go: a real torrent's deepest is the
+/// file path's list, five levels under the root. Past this the file is
+/// not a torrent but a stack bomb — each level is a stack frame, and
+/// the parser refuses it as "not bencoded" instead of running into it.
+const MAX_DEPTH: usize = 32;
+
+fn bencode(b: &[u8], at: usize, depth: usize) -> Option<(B, usize)> {
+    if depth >= MAX_DEPTH {
+        return None;
+    }
     let c = *b.get(at)?;
     match c {
         b'i' => {
@@ -113,7 +122,7 @@ fn bencode(b: &[u8], at: usize) -> Option<(B, usize)> {
             let mut out = Vec::new();
             let mut p = at + 1;
             while *b.get(p)? != b'e' {
-                let (v, next) = bencode(b, p)?;
+                let (v, next) = bencode(b, p, depth + 1)?;
                 out.push(v);
                 p = next;
             }
@@ -123,8 +132,8 @@ fn bencode(b: &[u8], at: usize) -> Option<(B, usize)> {
             let mut out = Vec::new();
             let mut p = at + 1;
             while *b.get(p)? != b'e' {
-                let (k, next) = bencode(b, p)?;
-                let (v, next2) = bencode(b, next)?;
+                let (k, next) = bencode(b, p, depth + 1)?;
+                let (v, next2) = bencode(b, next, depth + 1)?;
                 out.push((text(&k), v));
                 p = next2;
             }
@@ -190,5 +199,32 @@ mod tests {
         assert!(nodes.iter().any(|n| n.label == "tracker" && n.value.contains("t.example")), "{nodes:?}");
         assert!(nodes.iter().any(|n| n.label == "name" && n.value == "test"), "{nodes:?}");
         assert_eq!(doc.meta.iter().find(|m| m.k == "content").unwrap().v, "1.0 KB");
+    }
+
+    /// A stack bomb — a nest deeper than any real torrent — is refused
+    /// as not bencoded: every level of it is a stack frame, and the
+    /// parser turns it away at the depth cap instead of running into
+    /// the stack and dying on it.
+    #[test]
+    fn a_bencode_stack_bomb_is_refused() {
+        for (open, tag) in [(b'l', "list"), (b'd', "dict")] {
+            let mut b = vec![open; 100_000];
+            b.extend(std::iter::repeat(b'e').take(100_000));
+            let p = crate::scratch::file(&format!("bomb-{tag}.torrent"), &b);
+            let err = read(&p, Some("torrent")).unwrap_err();
+            assert!(err.contains("not bencoded"), "{tag}: {err}");
+        }
+    }
+
+    /// A torrent nested as deep as real ones go — a file's path list,
+    /// five levels under the root — still reads whole.
+    #[test]
+    fn a_torrent_nested_as_deep_as_real_ones_read() {
+        // d4:infod5:filesld4:pathl1:ae6:lengthi10eeeee
+        let p = crate::scratch::file("deep.torrent", b"d4:infod5:filesld4:pathl1:ae6:lengthi10eeeee");
+        let doc = read(&p, Some("torrent")).unwrap();
+        let Body::Tree { nodes } = doc.body else { panic!("no tree") };
+        assert!(nodes.iter().any(|n| n.label == "file" && n.value.starts_with("a ·")), "{nodes:?}");
+        assert_eq!(doc.meta.iter().find(|m| m.k == "files").unwrap().v, "1");
     }
 }

@@ -13,9 +13,16 @@ pub fn siblings(path: &str) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(dir) else { return Vec::new() };
     let mut names: Vec<String> = entries
         .filter_map(|e| e.ok())
-        // A link to a file is a file beside it; a link to a folder, or one
-        // that leads nowhere, is not. Followed, not guessed from the entry.
-        .filter(|e| std::fs::metadata(e.path()).map(|m| m.is_file()).unwrap_or(false))
+        // The entry's own type, from the directory read itself: a file
+        // stands, a folder does not, and a huge folder is not stat-trodden
+        // on every arrow key. A link's own type says nothing of its target
+        // — that one is followed, not guessed: a link to a file is a file
+        // beside it; a link to a folder, or one that leads nowhere, is not.
+        .filter(|e| match e.file_type() {
+            Ok(t) if t.is_file() => true,
+            Ok(t) if t.is_symlink() => std::fs::metadata(e.path()).map(|m| m.is_file()).unwrap_or(false),
+            _ => false,
+        })
         .filter_map(|e| e.file_name().to_str().map(str::to_owned))
         .collect();
     names.sort_by(|a, b| natural(a, b).then_with(|| a.cmp(b)));
@@ -178,5 +185,44 @@ mod tests {
         // The link stands where its name sorts: beside `one.txt`.
         assert_eq!(step(&f.path("link.txt"), 1).as_deref(), Some(f.path("one.txt").as_str()));
         assert_eq!(step(&f.path("link.txt"), -1).as_deref(), Some(f.path("two.txt").as_str()), "it wraps");
+    }
+
+    /// What the directory read itself says — a file, a folder, a socket —
+    /// decides the walk without a stat each; what needs a follow (a link)
+    /// is followed as before. A socket in the folder is no file beside it.
+    #[cfg(unix)]
+    #[test]
+    fn a_folder_of_every_kind_walks_only_its_files() {
+        let f = Folder::new(&["a.md", "b.md"]);
+        std::fs::create_dir(f.0.join("nest")).unwrap();
+        std::os::unix::fs::symlink(f.0.join("a.md"), f.0.join("link.md")).unwrap();
+        drop(std::os::unix::net::UnixListener::bind(f.0.join("sock")).unwrap());
+        let names = siblings(&f.path("a.md"));
+        let bases: Vec<&str> = names.iter().map(|n| Path::new(n).file_name().unwrap().to_str().unwrap()).collect();
+        assert_eq!(bases, ["a.md", "b.md", "link.md"], "{names:?}");
+    }
+
+    /// A file deleted while it is open — by another program, or by the
+    /// person themselves: the walk still walks, to the folder's ends.
+    #[test]
+    fn a_file_deleted_meanwhile_does_not_stop_the_walk() {
+        let f = Folder::new(&["a.md", "b.md", "c.md"]);
+        std::fs::remove_file(f.0.join("b.md")).unwrap();
+        let gone = f.path("b.md");
+        assert_eq!(step(&gone, 1).as_deref(), Some(f.path("a.md").as_str()), "the next is the first");
+        assert_eq!(step(&gone, -1).as_deref(), Some(f.path("c.md").as_str()), "the previous is the last");
+    }
+
+    /// A name no UTF-8 can hold is not in the walk: it neither opens as
+    /// a step nor breaks the order of the names beside it.
+    #[cfg(unix)]
+    #[test]
+    fn a_name_that_is_not_utf8_is_not_walked() {
+        let f = Folder::new(&["a.md", "b.md"]);
+        use std::os::unix::ffi::OsStringExt;
+        std::fs::write(f.0.join(std::ffi::OsString::from_vec(b"odd\xff.md".to_vec())), b"x").unwrap();
+        assert_eq!(siblings(&f.path("a.md")).len(), 2, "the odd name is skipped");
+        assert_eq!(step(&f.path("a.md"), 1).as_deref(), Some(f.path("b.md").as_str()));
+        assert_eq!(step(&f.path("b.md"), -1).as_deref(), Some(f.path("a.md").as_str()));
     }
 }

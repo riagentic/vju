@@ -29,7 +29,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     if let Some(last) = cues.last() {
         doc = doc.meta("ends at", last.to.clone());
     }
-    Ok(doc.summary(format!("{} · {} cues", fmt.label(), cues.len())).body(Body::Cues { cues }))
+    Ok(doc.summary(format!("{} · {}", fmt.label(), util::counted(cues.len(), "cue", "cues"))).body(Body::Cues { cues }))
 }
 
 /// `00:01:02,500` / `00:01:02.500` as `1:02.500`.

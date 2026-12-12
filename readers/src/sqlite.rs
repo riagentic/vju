@@ -65,7 +65,12 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let n_tables = objects.iter().filter(|(k, ..)| *k == "table").count();
     let n_views = objects.iter().filter(|(k, ..)| *k == "view").count();
     Ok(doc
-        .summary(format!("{} · {n_tables} tables · {n_views} views", fmt.label()))
+        .summary(format!(
+            "{} · {} · {}",
+            fmt.label(),
+            util::counted(n_tables, "table", "tables"),
+            util::counted(n_views, "view", "views")
+        ))
         .body(Body::Archive { entries: tables, peek: None }))
 }
 

@@ -4,6 +4,148 @@ All notable changes to view are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are
 SemVer tags that match the version the built app reports.
 
+## [0.1.48] - 2026-12-12
+
+The hostile-names pass: eleven files whose names carry tabs, C0
+controls and an ANSI escape, an RTL override, a zero-width space,
+quotes, a backslash, 255 bytes, an emoji and a literal `%41` were
+opened live — every one renders, the DOM's text is inert — and the
+window survives a 100 KB dragged path. What the pass fixed is what
+those runs showed: the wall a long path made, and a name a plain
+drag could not reach.
+
+### Fixed
+
+- A path longer than any file can have — a drag's text is as long
+  as its source makes it — no longer fills the problem view or the
+  title bar with its own characters: what the window shows of a
+  path is bounded, head and tail around an ellipsis, while the path
+  it holds and walks stays the true one.
+- The title's name takes the platform's own separator: a backslash
+  is a name on Linux, not a separator, so `back\slash.txt` is no
+  longer titled `slash.txt`.
+- A plain-text drag (a terminal, an editor) stands literal: only a
+  `file://` URL's percent-escapes are decoded, so a file named
+  `100%41.md` dragged as text stays reachable instead of opening
+  `100A.md` beside it.
+
+### Added
+
+- Tests: a shortened path keeps its heads and its tail (and never
+  panics on a budget of one); the title's name is the whole last
+  part and never a wall; a wall of a path is refused with a bounded
+  reason; a plain drag's `%XX` stays literal.
+
+## [0.1.46] - 2026-12-12
+
+The adversarial parser pass: every recursive-descent parser in the
+readers was checked for a depth bound, and every one carries one but
+the bencode reader — a crafted `.torrent` ran it into the stack and
+killed the util. It is refused as not bencoded now, live-proven for
+list and dict bombs alike.
+
+### Fixed
+
+- A `.torrent` nested deeper than any real torrent — a real one's
+  deepest is a file path's list, five levels down — is refused as
+  "not bencoded" instead of parsed: every nest level is a stack
+  frame, and a 200k-deep one killed the reader util with a stack
+  overflow (proven against the real binary, list and dict alike).
+  The depth is capped at 32; the window says why and shows the
+  file's bytes, never a dead-end.
+
+### Added
+
+- A test that a bencode stack bomb — list or dict, 100k deep — is
+  refused, never run into.
+- A test that a torrent nested as deep as real ones go still reads
+  whole.
+
+## [0.1.45] - 2026-12-12
+
+The adversarial filesystem pass: a folder of a hundred thousand files
+walks without stat-treading every entry, a dragged `~/` path reaches
+the home folder, and a file that cannot be read says its own true
+reason. Proven in a live window — the huge folder steps within a
+normal round-trip, and a mode-000 file and a self-linking symlink each
+land on the problem view with their reason, never a hang.
+
+### Fixed
+
+- The folder walk asks the directory read itself for each entry's
+  type: a plain file or folder costs no syscall, only a link — whose
+  own type says nothing of its target — is followed as before. On
+  100k entries the walk went from ~100 ms to ~10 ms per arrow key;
+  in the unoptimised dev build, from hundreds of ms.
+- A dragged `~/x` path is expanded to the home folder's `x` (read
+  sandbox-aware), not looked for as a folder called `~` beside the
+  app — a path the drag handler accepted no longer dead-ends.
+- When a util fails and the file's own bytes cannot be read either,
+  the window is told the file's own open-or-read failure — "Permission
+  denied" for a file nobody may read — not a util's confusion framed
+  around the path a second time.
+
+### Added
+
+- A test that a folder of every kind — files, a folder, a file-link, a
+  socket — walks only its files.
+- A test that a dragged `~/` path names the home folder, percent-
+  escapes decoded.
+- Tests that a file nobody may read says why, and that a symlink
+  leading to itself never opens.
+
+## [0.1.42] - 2026-12-12
+
+The window was driven hard and restarted on a hostile past: walks of
+its whole folder, rapid-fire steps against paced ones, mode and
+open/close storms, a read abandoned mid-Ghostscript — seven hundred
+interactions, nothing leaked (every util tree died with its read),
+nothing drifted (a storm lands where paced steps land), no dead-end
+(a vanished file, a folder or a device says why when the window
+restores onto it). The one fault the audit found is not this app's:
+a corrupt saved snapshot leaves the runtime up but the window never
+opening — an aio-rs matter. The two walk edges proved live now stand
+as tests of their own.
+
+### Added
+
+- A test that the walk survives its file being deleted meanwhile: the
+  next step is the folder's first, the previous its last.
+- A test that a name no UTF-8 can hold is skipped by the walk, and
+  the names beside it keep their order.
+
+## [0.1.41] - 2026-12-12
+
+### Added
+
+- A test that proves the window's keys reach the cell: real keys are
+  pressed at the mounted window — the arrows walk the folder, Enter
+  walks it in the content view and nowhere else, `c`, `s` and `m`
+  switch the view, `f` toggles fullscreen. The same keys were first
+  proven end to end in a live window (state and render alike); the
+  suite now holds the wiring too, so a swapped arrow or a stray Enter
+  cannot ship unseen.
+
+## [0.1.40] - 2026-12-12
+
+Every reader was swept against every format it knows — 29,700 runs over
+files truncated, bit-flipped, mangled, emptied, and stripped of their
+names: not one crash, hang, or malformed answer, and every refusal a
+reason. What the sweep did surface were two blemishes a person would
+see: every count of one read as a plural, and some summaries said the
+file's own label twice.
+
+### Fixed
+
+- Counts now take their noun's right form, in summaries and notes
+  alike: "1 entry", "2 entries", "1 triangle is drawn", "3 triangles
+  are drawn". A new `util::counted` carries each noun's pair through
+  all the readers.
+- A summary no longer repeats its own label: an executable reads
+  "Windows executable · x86-64" — its machine, not the label a second
+  time — and a Java class reads just "Java class", until a detail
+  adds to it.
+
 ## [0.1.39] - 2026-12-12
 
 The preview caches — drawn PDF pages, decoded pictures, PostScript first
