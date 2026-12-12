@@ -117,10 +117,13 @@ impl Family {
             ),
             Family::Img => (
                 "Pictures",
-                "As the picture. PNG, JPEG, GIF, WebP, BMP, ICO, SVG and AVIF are drawn by the window itself; \
-                 TIFF, TGA, DDS, Netpbm, OpenEXR, Radiance HDR, QOI, Photoshop (its composite) and Apple \
-                 icons are decoded first. HEIC, JPEG XL and GIMP files say their size, not their pixels. A \
-                 photo also says what its camera wrote (Exif); an animation counts its frames.",
+                "As the picture. PNG, JPEG, GIF, WebP, BMP, SVG and AVIF are drawn by the window itself; the \
+                 rest are decoded first: TIFF (every page), Photoshop (its composite), GIMP (its layers, \
+                 flattened), icons (their largest size), DDS, Netpbm, OpenEXR, Radiance HDR, QOI and the \
+                 rasters of older systems; a sprite or a layered drawing as its flattened picture; a palette \
+                 as a sheet of its colours. A camera RAW file shows the preview its camera kept inside; HEIC, \
+                 JPEG XL, JPEG 2000 and JPEG-LS are decoded by an installed tool. A photo also says what its \
+                 camera wrote (Exif); an animation counts its frames.",
             ),
             Family::Cad => (
                 "Drawings and 3D models",
@@ -592,14 +595,14 @@ const CORE: &[Format] = &[
     f("tiff", Family::Img, "image/tiff", "TIFF image", &["tif", "tiff"]),
     f("svg", Family::Img, "image/svg+xml", "SVG vector image", &["svg", "svgz"]),
     f("avif", Family::Img, "image/avif", "AVIF image", &["avif"]),
-    f("heic", Family::Img, "image/heic", "HEIC image", &["heic", "heif"]),
+    f("heic", Family::Img, "image/heic", "HEIC image", &["heic", "heif", "hif"]),
     f("jxl", Family::Img, "image/jxl", "JPEG XL image", &["jxl"]),
-    f("psd", Family::Img, "image/vnd.adobe.photoshop", "Photoshop document", &["psd"]),
+    f("psd", Family::Img, "image/vnd.adobe.photoshop", "Photoshop document", &["psd", "psb", "pdd"]),
     f("xcf", Family::Img, "image/x-xcf", "GIMP image", &["xcf"]),
     f("dds", Family::Img, "image/vnd-ms.dds", "DirectDraw surface", &["dds"]),
     f("tga", Family::Img, "image/x-tga", "Targa image", &["tga", "targa"]),
     f("qoi", Family::Img, "image/qoi", "QOI image", &["qoi"]),
-    f("pnm", Family::Img, "image/x-portable-anymap", "Netpbm image", &["pnm", "pbm", "pgm", "ppm"]),
+    f("pnm", Family::Img, "image/x-portable-anymap", "Netpbm image", &["pnm", "pbm", "pgm", "ppm", "pam"]),
     f("exr", Family::Img, "image/x-exr", "OpenEXR image", &["exr"]),
     f("hdr", Family::Img, "image/vnd.radiance", "Radiance HDR", &["hdr"]),
     f("icns", Family::Img, "image/icns", "Apple icon", &["icns"]),

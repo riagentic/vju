@@ -628,7 +628,11 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
     let ext = ext.map(str::to_string);
     // A whole name that is a format (`Makefile`, `CMakeLists.txt`) says
     // more than its extension.
-    let named = registry::of_name(name);
+    let named = registry::of_name(name)
+        // `COPYING.GPL` is the licence, not a GIMP palette.
+        .filter(|n| {
+            n.id != "gpl" || !head[..head.len().min(512)].to_ascii_uppercase().windows(7).any(|w| w == b"LICENSE")
+        });
     // 1. Magic bytes decide: a PNG named .txt is a PNG.
     if let Some((id, mime, why)) = magic(head) {
         // Every OLE2 file opens the same way; when its streams did not say
@@ -921,6 +925,13 @@ mod tests {
         assert_eq!(detect(&p).unwrap().format.id, "markdown");
     }
 
+    #[test]
+    fn a_licence_named_gpl_is_no_palette() {
+        let g = detect_name(b"GNU GENERAL PUBLIC LICENSE\n", "COPYING.GPL");
+        assert_eq!((g.format.id, g.mismatch()), ("txt", None));
+        assert_eq!(detect_name(b"GIMP Palette\nName: x\n", "x.gpl").format.id, "gpl");
+    }
+
     /// An Outlook message or a ZIP package is a container: a name cannot
     /// make other bytes one.
     #[test]
@@ -1125,7 +1136,8 @@ mod tests {
         // Thin signatures need their next bytes: a bitrate that does not
         // exist is no MP3, an IFF that is no AIFF is no sound.
         assert_eq!(detect_bytes(&pad(b"\xff\xfb\xf0\x00"), None).format.id, "bin");
-        assert_eq!(detect_bytes(b"FORM\0\0\0\x10ILBMBMHD", None).format.id, "bin");
+        assert_eq!(detect_bytes(b"FORM\0\0\0\x10ILBMBMHD", None).format.id, "ilbm");
+        assert_eq!(detect_bytes(b"FORM\0\0\0\x10XXXXBMHD", None).format.id, "bin");
         assert_eq!(detect_bytes(b"FORM\0\0\0\x10AIFFCOMM", None).format.id, "aiff");
         let mut mobi = vec![0u8; 60];
         mobi.extend_from_slice(b"BOOKMOBI");

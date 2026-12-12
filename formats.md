@@ -1,6 +1,6 @@
 # Formats
 
-view opens **747 formats** (1315 extensions, 124 file names) in 20 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+view opens **808 formats** (1414 extensions, 124 file names) in 20 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
 
@@ -373,9 +373,9 @@ As a table: real quoting, the delimiter the rows agree on (`,` `;` tab `|`), a h
 | NumPy archive | `.npz` by its content |
 | gettext catalog (compiled) | `.mo` `.gmo` |
 
-## Pictures (20)
+## Pictures (81)
 
-As the picture. PNG, JPEG, GIF, WebP, BMP, ICO, SVG and AVIF are drawn by the window itself; TIFF, TGA, DDS, Netpbm, OpenEXR, Radiance HDR, QOI, Photoshop (its composite) and Apple icons are decoded first. HEIC, JPEG XL and GIMP files say their size, not their pixels. A photo also says what its camera wrote (Exif); an animation counts its frames.
+As the picture. PNG, JPEG, GIF, WebP, BMP, SVG and AVIF are drawn by the window itself; the rest are decoded first: TIFF (every page), Photoshop (its composite), GIMP (its layers, flattened), icons (their largest size), DDS, Netpbm, OpenEXR, Radiance HDR, QOI and the rasters of older systems; a sprite or a layered drawing as its flattened picture; a palette as a sheet of its colours. A camera RAW file shows the preview its camera kept inside; HEIC, JPEG XL, JPEG 2000 and JPEG-LS are decoded by an installed tool. A photo also says what its camera wrote (Exif); an animation counts its frames.
 
 | format | extensions |
 |---|---|
@@ -388,17 +388,78 @@ As the picture. PNG, JPEG, GIF, WebP, BMP, ICO, SVG and AVIF are drawn by the wi
 | TIFF image | `.tif` `.tiff` |
 | SVG vector image | `.svg` `.svgz` |
 | AVIF image | `.avif` |
-| HEIC image | `.heic` `.heif` |
+| HEIC image | `.heic` `.heif` `.hif` |
 | JPEG XL image | `.jxl` |
-| Photoshop document | `.psd` |
+| Photoshop document | `.psd` `.psb` `.pdd` |
 | GIMP image | `.xcf` |
 | DirectDraw surface | `.dds` |
 | Targa image | `.tga` `.targa` |
 | QOI image | `.qoi` |
-| Netpbm image | `.pnm` `.pbm` `.pgm` `.ppm` |
+| Netpbm image | `.pnm` `.pbm` `.pgm` `.ppm` `.pam` |
 | OpenEXR image | `.exr` |
 | Radiance HDR | `.hdr` |
 | Apple icon | `.icns` |
+| Canon RAW image | `.cr2` |
+| Canon RAW 3 image | `.cr3` |
+| Nikon RAW image | `.nef` |
+| Nikon Coolpix RAW image | `.nrw` |
+| Sony RAW image | `.arw` `.sr2` `.srf` |
+| Digital Negative | `.dng` |
+| Olympus RAW image | `.orf` |
+| Panasonic RAW image | `.rw2` `.rwl` |
+| Pentax RAW image | `.pef` |
+| Samsung RAW image | `.srw` |
+| Fujifilm RAW image | `.raf` |
+| Hasselblad RAW image | `.3fr` `.fff` |
+| Epson RAW image | `.erf` |
+| Minolta RAW image | `.mrw` |
+| Kodak RAW image | `.kdc` |
+| Kodak professional RAW image | `.dcr` |
+| Mamiya RAW image | `.mef` |
+| Phase One RAW image | `.iiq` |
+| Sigma RAW image | `.x3f` |
+| JPEG 2000 image | `.jp2` `.j2k` `.j2c` `.jpc` `.jpf` `.jpx` `.jpm` |
+| JPEG-LS image | `.jls` |
+| Aseprite sprite | `.ase` `.aseprite` |
+| OpenRaster image | `.ora` |
+| Krita document | `.kra` |
+| MNG animation | `.mng` |
+| JNG image | `.jng` |
+| Multi-picture JPEG | `.mpo` |
+| GIMP brush | `.gbr` |
+| GIMP brush pipe | `.gih` |
+| GIMP pattern | `.pat` by its content |
+| GIMP palette | `.gpl` |
+| Adobe colour swatches | `.aco` |
+| Adobe colour table | `.act` |
+| Adobe swatch exchange | `.ase` by its content |
+| Animated cursor | `.ani` |
+| PC Paintbrush image | `.pcx` `.pcc` |
+| Multi-page Paintbrush image | `.dcx` |
+| Amiga IFF picture | `.lbm` `.ilbm` `.ham` `.ham6` `.ham8` `.bbm` |
+| Silicon Graphics image | `.sgi` `.rgb` `.rgba` `.bw` |
+| Sun raster image | `.ras` `.sun` `.rast` `.im1` `.im8` `.im24` `.im32` |
+| X bitmap | `.xbm` |
+| X pixmap | `.xpm` |
+| Wireless bitmap | `.wbmp` |
+| farbfeld image | `.ff` |
+| X window dump | `.xwd` |
+| MacPaint image | `.pntg` `.pnt` |
+| QuickDraw picture | `.pict` `.pct` |
+| Atari Degas picture | `.pi1` `.pi2` `.pi3` `.pc1` `.pc2` `.pc3` |
+| Atari NEOchrome picture | `.neo` |
+| Microsoft Paint image | `.msp` |
+| DPX film image | `.dpx` |
+| Cineon film image | `.cin` |
+| Portable float map | `.phm`, and `.pfm` by its content |
+| Sixel graphics | `.six` `.sixel` |
+| Khoros VIFF image | `.viff` `.xv` |
+| MTV ray tracer image | `.mtv` |
+| Nokia over-the-air bitmap | `.otb` |
+| PGX image | `.pgx` |
+| Alias PIX image | `.pix` `.alias` |
+| Kodak Photo CD image | `.pcd` |
+| PlayStation TIM texture | `.tim` |
 
 ## Drawings and 3D models (6)
 

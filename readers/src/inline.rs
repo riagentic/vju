@@ -146,8 +146,12 @@ fn source_preview(p: &std::path::Path) -> Option<Body> {
 }
 
 /// The picture as a `data:` URL of its own bytes (no decode: the browser
-/// already decodes PNG, JPEG, GIF, WebP, BMP, ICO, AVIF and SVG).
+/// already decodes PNG, JPEG, GIF, WebP, BMP, ICO, AVIF and SVG), or of
+/// what this crate's decoder makes of a format no browser draws.
 fn picture(doc: &Doc, id: &str, bytes: &[u8]) -> Doc {
+    if let Some(drawn) = crate::img::of_bytes(doc.clone(), id, bytes) {
+        return drawn;
+    }
     let (w, h) = dimensions(bytes, id);
     let src = util::data_url(&doc.mime, bytes);
     let label = registry::by_id(id).map(|f| f.label()).unwrap_or(id);
