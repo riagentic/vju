@@ -29,6 +29,10 @@ const NODE_CAP: usize = 20_000;
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
     let id = crate::format_of(path, format);
+    // The pack's other databases (Access, Redis, LMDB…).
+    if let Some(doc) = crate::dkit::read(path, &id) {
+        return doc;
+    }
     let fmt = registry::by_id(&id).unwrap_or_else(|| registry::by_id("sqlite").unwrap());
     let mut file = std::fs::File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     let size = file.metadata().map(|m| m.len()).unwrap_or(0);
@@ -57,6 +61,11 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         3 => "UTF-16 BE",
         _ => "—",
     };
+    let auto_vacuum = match (be32(52), be32(64)) {
+        (0, _) => "none",
+        (_, 0) => "full",
+        _ => "incremental",
+    };
     let mut doc = fmt
         .doc(path)
         .meta("size", util::size(size))
@@ -64,11 +73,18 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         .meta("pages", size.div_ceil(page_size as u64).to_string())
         .meta("journal mode", if write_version == 2 { "WAL (write ahead log)" } else { "rollback journal" })
         .meta("encoding", encoding)
+        .meta("schema format", be32(44).to_string())
+        .meta("schema cookie", be32(40).to_string())
         .meta("change counter", be32(24).to_string())
-        .meta("user version", be32(60).to_string());
-    if let Some(app) = std::str::from_utf8(&head[68..72]).ok().filter(|a| a.bytes().all(|b| b.is_ascii_alphanumeric()))
-    {
-        doc = doc.meta("application id", app);
+        .meta("user version", be32(60).to_string())
+        .meta("free pages", be32(36).to_string())
+        .meta("auto-vacuum", auto_vacuum);
+    if head[20] > 0 {
+        doc = doc.meta("reserved bytes per page", head[20].to_string());
+    }
+    let app = be32(68);
+    if app != 0 {
+        doc = doc.meta("application id", application(app, be32(60)));
     }
     // The library version that last wrote it: X.Y.Z as X*1e6 + Y*1e3 + Z.
     let v = be32(96);
@@ -78,8 +94,30 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     if read_version != write_version {
         doc = doc.note("the read and write versions differ: the file may be a copy of a WAL database");
     }
-    if write_version == 2 {
-        doc = doc.note("a WAL database: changes still in its -wal file are not in this file yet");
+    // The files a database keeps beside itself say what this one lacks.
+    let beside = |suffix: &str| {
+        let mut name = path.as_os_str().to_os_string();
+        name.push(suffix);
+        std::fs::metadata(name).ok().filter(|m| m.is_file()).map(|m| m.len())
+    };
+    match beside("-wal") {
+        Some(n) if n > 0 => {
+            doc = doc
+                .meta("write-ahead log", format!("beside it, {}", util::size(n)))
+                .note("a -wal file sits beside it: changes not yet checkpointed live there and are not shown");
+        }
+        _ if write_version == 2 => {
+            doc = doc.note("a WAL database with no -wal file beside it: this file holds all of it");
+        }
+        _ => {}
+    }
+    if let Some(n) = beside("-journal").filter(|n| *n > 0) {
+        doc = doc
+            .meta("rollback journal", format!("beside it, {}", util::size(n)))
+            .note("a -journal file sits beside it: a transaction was interrupted, and this file may hold half of it");
+    }
+    if let Some(n) = beside("-shm") {
+        doc = doc.meta("shared memory index", format!("beside it, {}", util::size(n)));
     }
     let mut db = Db {
         file,
@@ -99,36 +137,92 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         }
         objects.len() < 10_000
     });
+    // A virtual table's module, and the tables it keeps its data in.
+    let virtuals: Vec<(&str, String)> =
+        objects.iter().filter_map(|o| Some((o.name.as_str(), module(&o.sql)?))).collect();
+    let shadow_of = |name: &str| {
+        virtuals.iter().map(|(v, _)| *v).find(|v| {
+            name.strip_prefix(v).and_then(|rest| rest.strip_prefix('_')).is_some_and(|suffix| SHADOWS.contains(&suffix))
+        })
+    };
+    // What a person made first; the engine's own bookkeeping after it.
+    let low_key = |o: &Object| o.name.starts_with("sqlite_") || shadow_of(&o.name).is_some();
+    let ordered = objects.iter().filter(|o| !low_key(o)).chain(objects.iter().filter(|o| low_key(o)));
     let mut nodes: Vec<Node> = Vec::new();
     let mut partial = false;
-    for o in &objects {
+    // A map's own words about itself: MBTiles' `metadata`, GeoPackage's `gpkg_contents`.
+    let mut about: Vec<(String, String)> = Vec::new();
+    for o in ordered {
         if nodes.len() >= NODE_CAP {
             break;
         }
         if o.kind != "table" {
-            nodes.push(Node::new(0, format!("{} {}", o.kind, o.name), ""));
-            if !o.sql.is_empty() {
+            let auto = o.sql.is_empty();
+            nodes.push(Node::new(
+                0,
+                format!("{} {}", o.kind, o.name),
+                if auto { "made by the engine for a constraint" } else { "" },
+            ));
+            if !auto {
                 nodes.push(Node::new(1, "sql", one_line(&o.sql, 400)));
             }
             continue;
         }
+        if let Some(module) = module(&o.sql) {
+            let shadows = objects.iter().filter(|s| shadow_of(&s.name) == Some(o.name.as_str())).count();
+            nodes.push(Node::new(
+                0,
+                format!("virtual table {}", o.name),
+                format!(
+                    "module {module} · its data lives in {}",
+                    util::counted(shadows, "shadow table", "shadow tables")
+                ),
+            ));
+            nodes.push(Node::new(1, "sql", one_line(&o.sql, 400)));
+            continue;
+        }
         let columns = columns(&o.sql);
+        // The columns a record holds, in its order: a virtual generated
+        // column is computed, not stored; a table without row ids keeps
+        // its primary key first.
+        let stored: Vec<&str> = columns.iter().filter(|(_, kind)| !is_virtual(kind)).map(|(n, _)| n.as_str()).collect();
+        let without_rowid = o.sql.rsplit(')').next().is_some_and(|t| t.to_ascii_uppercase().contains("WITHOUT"));
+        let key = if without_rowid { primary_key(&o.sql, &columns) } else { Vec::new() };
+        let order: Vec<&str> = if without_rowid {
+            key.iter()
+                .map(String::as_str)
+                .filter(|k| stored.contains(k))
+                .chain(stored.iter().copied().filter(|c| !key.iter().any(|k| k == c)))
+                .collect()
+        } else {
+            stored
+        };
         // The column a rowid table keeps in the row's id, not its record.
-        let alias = columns.iter().position(|(_, kind)| kind.to_ascii_uppercase().starts_with("INTEGER PRIMARY KEY"));
-        let mut rows: Vec<String> = Vec::new();
+        let alias = columns
+            .iter()
+            .find(|(_, kind)| kind.to_ascii_uppercase().starts_with("INTEGER PRIMARY KEY"))
+            .and_then(|(name, _)| order.iter().position(|c| c == name));
+        let shadow = shadow_of(&o.name);
+        let wanted = match o.name.as_str() {
+            _ if shadow.is_some() => 0,
+            "metadata" | "gpkg_contents" => 200,
+            _ => SAMPLE,
+        };
+        let mut rows: Vec<Vec<String>> = Vec::new();
         let walked = db.walk(o.root, &mut |rowid, values| {
-            if rows.len() < SAMPLE {
-                let cells: Vec<String> = values
-                    .iter()
-                    .enumerate()
-                    .map(|(i, v)| match (v, rowid) {
-                        (Value::Null, Some(id)) if Some(i) == alias => id.to_string(),
-                        _ => v.shown(),
-                    })
-                    .collect();
-                rows.push(cells.join(" · "));
+            if rows.len() < wanted {
+                rows.push(
+                    values
+                        .iter()
+                        .enumerate()
+                        .map(|(i, v)| match (v, rowid) {
+                            (Value::Null, Some(id)) if Some(i) == alias => id.to_string(),
+                            _ => v.shown(),
+                        })
+                        .collect(),
+                );
             }
-            rows.len() < SAMPLE
+            rows.len() < wanted
         });
         partial |= !walked.whole;
         let count = if walked.whole {
@@ -136,13 +230,37 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         } else {
             format!("more than {} rows", walked.rows)
         };
-        nodes.push(Node::new(
-            0,
-            format!("table {}", o.name),
-            format!("{count} · {}", util::counted(columns.len(), "column", "columns")),
-        ));
+        let cell = |row: &[String], name: &str| {
+            order.iter().position(|c| c.eq_ignore_ascii_case(name)).and_then(|i| row.get(i)).cloned()
+        };
+        match o.name.as_str() {
+            "metadata" => about.extend(rows.iter().filter_map(|r| Some((cell(r, "name")?, cell(r, "value")?)))),
+            "gpkg_contents" => about.extend(rows.iter().filter_map(|r| {
+                Some(("layer".to_string(), format!("{} ({})", cell(r, "table_name")?, cell(r, "data_type")?)))
+            })),
+            _ => {}
+        }
+        let what = match (shadow, without_rowid) {
+            (Some(of), _) => format!("shadow table of {of} · {count}"),
+            (None, true) => format!("{count} · {} · without rowid", util::counted(columns.len(), "column", "columns")),
+            (None, false) => format!("{count} · {}", util::counted(columns.len(), "column", "columns")),
+        };
+        nodes.push(Node::new(0, format!("table {}", o.name), what));
+        if shadow.is_some() {
+            continue;
+        }
         nodes.extend(columns.iter().map(|(name, kind)| Node::new(1, name.clone(), kind.clone())));
-        nodes.extend(rows.into_iter().enumerate().map(|(i, row)| Node::new(1, format!("row {}", i + 1), row)));
+        nodes.extend(rows.into_iter().take(SAMPLE).enumerate().map(|(i, row)| {
+            let line: Vec<String> = row
+                .iter()
+                .enumerate()
+                .map(|(i, v)| match order.get(i) {
+                    Some(name) => format!("{name}: {v}"),
+                    None => v.clone(),
+                })
+                .collect();
+            Node::new(1, format!("row {}", i + 1), line.join(" · "))
+        }));
     }
     nodes.truncate(NODE_CAP);
     let count = |kind: &str| objects.iter().filter(|o| o.kind == kind).count();
@@ -156,6 +274,26 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         }
     }
     doc = doc.meta("tables", count("table").to_string());
+    // A map says what it is in its own tables.
+    let said = |k: &str| about.iter().find(|(key, _)| key == k).map(|(_, v)| v.clone());
+    let layers: Vec<&str> = about.iter().filter(|(k, _)| k == "layer").map(|(_, v)| v.as_str()).collect();
+    if !layers.is_empty() {
+        doc = doc.meta("layers", layers.join(", "));
+        parts.push(util::counted(layers.len(), "layer", "layers"));
+    } else if let Some(format) =
+        said("format").filter(|_| count("table") > 0 && objects.iter().any(|o| o.name == "tiles"))
+    {
+        for k in ["name", "format", "bounds", "minzoom", "maxzoom", "type", "attribution", "description"] {
+            if let Some(v) = said(k) {
+                doc = doc.meta(format!("map {k}"), v);
+            }
+        }
+        let zoom = match (said("minzoom"), said("maxzoom")) {
+            (Some(a), Some(b)) => format!(" · zoom {a}–{b}"),
+            _ => String::new(),
+        };
+        parts.push(format!("{} tiles{zoom}", said("name").map(|n| format!("{n}: {format}")).unwrap_or(format)));
+    }
     if partial {
         doc = doc.note(format!("a large database: rows are counted over its first {PAGE_BUDGET} pages only"));
     }
@@ -163,6 +301,60 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         doc = doc.note("its schema is empty, or could not be read");
     }
     Ok(doc.summary(format!("{} · {}", fmt.label(), parts.join(" · "))).body(Body::Tree { nodes }))
+}
+
+/// The tables a virtual table's module keeps beside it, by suffix
+/// (`<name>_data`): FTS3/4/5 and R*Tree.
+const SHADOWS: &[&str] =
+    &["data", "idx", "content", "docsize", "config", "segments", "segdir", "stat", "node", "rowid", "parent"];
+
+/// The application a header's id names (the ids SQLite's own registry
+/// lists), else the id as written.
+fn application(id: u32, user_version: u32) -> String {
+    let name = match id {
+        0x4750_4b47 => {
+            // GeoPackage 1.2 on keeps its version in the user version.
+            let v = user_version;
+            return format!("GeoPackage {}.{}.{} (GPKG)", v / 10000, v / 100 % 100, v % 100);
+        }
+        0x4750_3130 => "GeoPackage 1.0 (GP10)",
+        0x4750_3131 => "GeoPackage 1.1 (GP11)",
+        0x4d50_4258 => "MBTiles tileset (MPBX)",
+        0x0f05_5111 => "Fossil repository",
+        0x0f05_5112 => "Fossil checkout",
+        0x0f05_5113 => "Fossil global configuration",
+        0x4573_7269 => "Esri spatially-enabled database (Esri)",
+        0x4265_4462 => "Bentley BeSQLite database (BeDb)",
+        0x4265_4c6e => "Bentley localization database (BeLn)",
+        0x5f4d_544e => "Monotone repository (_MTN)",
+        0x5445_4953 => "TeXnicard card database (TEIS)",
+        _ => {
+            let ascii = id.to_be_bytes();
+            return if ascii.iter().all(|b| b.is_ascii_graphic()) {
+                format!("0x{id:08x} ({})", String::from_utf8_lossy(&ascii))
+            } else {
+                format!("0x{id:08x}")
+            };
+        }
+    };
+    name.to_string()
+}
+
+/// The module of a `CREATE VIRTUAL TABLE … USING module(…)`.
+fn module(sql: &str) -> Option<String> {
+    let upper = sql.to_ascii_uppercase();
+    if !upper.trim_start().starts_with("CREATE VIRTUAL TABLE") {
+        return None;
+    }
+    let rest = sql.get(upper.find(" USING ")? + 7..)?.trim_start();
+    Some(rest[..rest.find(|c: char| !(c.is_alphanumeric() || c == '_')).unwrap_or(rest.len())].to_string())
+}
+
+/// Whether a column's definition makes it computed on read (a generated
+/// column not `STORED`): a record holds no value for it.
+fn is_virtual(kind: &str) -> bool {
+    let k = kind.to_ascii_uppercase();
+    (k.contains("GENERATED ALWAYS") || k.contains(" AS (") || k.starts_with("AS (")) && !k.contains("STORED")
 }
 
 /// One row of the schema.
@@ -179,7 +371,8 @@ enum Value {
     Int(i64),
     Real(f64),
     Text(String),
-    Blob(usize),
+    /// Its size, and its first bytes.
+    Blob(usize, Vec<u8>),
 }
 
 impl Value {
@@ -190,7 +383,7 @@ impl Value {
             Value::Int(n) => n.to_string(),
             Value::Real(x) => x.to_string(),
             Value::Text(s) => one_line(s, 80),
-            Value::Blob(n) => format!("blob, {}", util::size(*n as u64)),
+            Value::Blob(n, head) => blob(*n, head),
         }
     }
 }
@@ -374,7 +567,7 @@ impl Db {
                     )
                 }
                 7 if raw.len() == 8 => Value::Real(f64::from_be_bytes(raw.try_into().unwrap_or_default())),
-                n if n >= 12 && n % 2 == 0 => Value::Blob(len),
+                n if n >= 12 && n % 2 == 0 => Value::Blob(len, raw[..raw.len().min(16)].to_vec()),
                 n if n >= 13 => Value::Text(match self.utf16 {
                     2 => String::from_utf16_lossy(
                         &raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>(),
@@ -391,12 +584,31 @@ impl Db {
     }
 }
 
-/// A table's columns from its `CREATE TABLE`: each one's name and what
-/// follows it (its type, its constraints). Table constraints are no
-/// columns and are left out.
-fn columns(sql: &str) -> Vec<(String, String)> {
+/// A blob as a person reads it: its size, what its first bytes say it
+/// is, and those bytes.
+fn blob(len: usize, head: &[u8]) -> String {
+    let kind = match head {
+        [0x89, b'P', b'N', b'G', ..] => "PNG image · ",
+        [0xff, 0xd8, 0xff, ..] => "JPEG image · ",
+        [b'G', b'I', b'F', b'8', ..] => "GIF image · ",
+        [b'R', b'I', b'F', b'F', ..] => "RIFF (WebP, WAV) · ",
+        [0x1f, 0x8b, ..] => "gzip · ",
+        [b'%', b'P', b'D', b'F', ..] => "PDF · ",
+        [b'P', b'K', 3, 4, ..] => "ZIP · ",
+        [b'G', b'P', _, _, ..] => "GeoPackage geometry · ",
+        [b'b', b'p', b'l', b'i', b's', b't', ..] => "binary property list · ",
+        [0x1a, ..] => "protobuf (a vector tile?) · ",
+        [b'{' | b'[', ..] if head.is_ascii() => "JSON text · ",
+        _ => "",
+    };
+    let hex: Vec<String> = head.iter().take(8).map(|b| format!("{b:02x}")).collect();
+    format!("blob {} · {kind}{}{}", util::size(len as u64), hex.join(" "), if len > 8 { " …" } else { "" })
+}
+
+/// The parts between the outer parentheses of a `CREATE TABLE`, split
+/// on its commas outside quotes and inner parentheses.
+fn parts(sql: &str) -> Vec<&str> {
     let Some(open) = sql.find('(') else { return Vec::new() };
-    // Split on the commas of the outer parentheses only, outside quotes.
     let mut parts = Vec::new();
     let (mut depth, mut quote, mut start) = (0usize, None::<char>, open + 1);
     for (i, c) in sql.char_indices().skip_while(|(i, _)| *i < open) {
@@ -407,7 +619,7 @@ fn columns(sql: &str) -> Vec<(String, String)> {
             (None, '[') => quote = Some(']'),
             (None, '(') => depth += 1,
             (None, ')') => {
-                depth -= 1;
+                depth = depth.saturating_sub(1);
                 if depth == 0 {
                     parts.push(&sql[start..i]);
                     break;
@@ -421,18 +633,56 @@ fn columns(sql: &str) -> Vec<(String, String)> {
         }
     }
     parts
+}
+
+/// A definition's leading name and what follows it: a quoted name may
+/// hold spaces; a bare one ends at the first.
+fn named(part: &str) -> Option<(&str, &str)> {
+    let part = part.trim();
+    Some(match part.chars().next()? {
+        q @ ('"' | '`' | '\'') => part[1..].split_once(q)?,
+        '[' => part[1..].split_once(']')?,
+        _ => part.split_once(|c: char| c.is_whitespace() || c == '(').unwrap_or((part, "")),
+    })
+}
+
+const CONSTRAINTS: [&str; 5] = ["PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"];
+
+/// A table's columns from its `CREATE TABLE`: each one's name and what
+/// follows it (its type, its constraints). Table constraints are no
+/// columns and are left out.
+fn columns(sql: &str) -> Vec<(String, String)> {
+    parts(sql)
         .into_iter()
         .filter_map(|part| {
-            let part = part.trim();
-            // A quoted name may hold spaces; a bare one ends at the first.
-            let (name, rest) = match part.chars().next()? {
-                q @ ('"' | '`' | '\'') => part[1..].split_once(q)?,
-                '[' => part[1..].split_once(']')?,
-                _ => part.split_once(char::is_whitespace).unwrap_or((part, "")),
-            };
-            let constraint = ["PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"];
-            (!constraint.contains(&name.to_ascii_uppercase().as_str())).then(|| (name.to_string(), one_line(rest, 120)))
+            let (name, _) = named(part)?;
+            // What follows the name as written: `named` may have cut a `(`.
+            let rest =
+                part.trim().get(part.trim().find(name)? + name.len()..)?.trim_start_matches(['"', '`', '\'', ']']);
+            (!CONSTRAINTS.contains(&name.to_ascii_uppercase().as_str()))
+                .then(|| (name.to_string(), one_line(rest, 120)))
         })
+        .collect()
+}
+
+/// The columns of a table's primary key, in the key's order: its table
+/// constraint's, else the column that declares itself the key.
+fn primary_key(sql: &str, columns: &[(String, String)]) -> Vec<String> {
+    for part in parts(sql) {
+        let upper = part.to_ascii_uppercase();
+        let is_constraint = named(part).is_some_and(|(n, _)| CONSTRAINTS.contains(&n.to_ascii_uppercase().as_str()));
+        if let Some(at) = upper.find("PRIMARY KEY").filter(|_| is_constraint)
+            && let Some(open) = part[at..].find('(')
+        {
+            let inner = &part[at + open + 1..];
+            let inner = &inner[..inner.rfind(')').unwrap_or(inner.len())];
+            return inner.split(',').filter_map(|c| named(c).map(|(n, _)| n.to_string())).collect();
+        }
+    }
+    columns
+        .iter()
+        .filter(|(_, kind)| kind.to_ascii_uppercase().contains("PRIMARY KEY"))
+        .map(|(n, _)| n.clone())
         .collect()
 }
 
@@ -552,8 +802,8 @@ mod tests {
                 (1, "name", "TEXT"),
                 (1, "age", "INT"),
                 // The id lives in the row's key, and is shown in its column.
-                (1, "row 1", "1 · Ada · 36"),
-                (1, "row 2", "2 · Bob · -2"),
+                (1, "row 1", "id: 1 · name: Ada · age: 36"),
+                (1, "row 2", "id: 2 · name: Bob · age: -2"),
             ]
         );
     }

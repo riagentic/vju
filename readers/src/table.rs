@@ -24,6 +24,10 @@ const KEEP: usize = ROW_CAP + 1;
 /// over numeric columns.
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
+    // The pack's own tables (statistics files, catalogs, columnar data…).
+    if let Some(doc) = crate::dkit::read(path, &crate::format_of(path, format)) {
+        return doc;
+    }
     let size = doc_size(path);
     let bytes = if size > TABLE_HEAD as u64 { head_lines(path, size)? } else { crate::read_file(path)? };
     let id = crate::format_of(path, format);
@@ -33,6 +37,36 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         size,
     );
     core(&doc, &id, &bytes, size)
+}
+
+/// A closer look at what the core named `id`: a table behind a byte
+/// order mark, which the core calls plain text.
+pub fn refine(id: &str, head: &[u8]) -> Option<crate::sig::Hit> {
+    let bom = [&b"\xef\xbb\xbf"[..], b"\xff\xfe", b"\xfe\xff"].iter().any(|b| head.starts_with(b));
+    if id != "txt" || !bom {
+        return None;
+    }
+    // Whole code units of the first 64 KB, and whole lines of them.
+    let (text, _) = util::decode(&head[..head.len().min(64 * 1024) & !1]);
+    let whole = if head.len() > 64 * 1024 { &text[..text.rfind('\n')?] } else { &text[..] };
+    let lines: Vec<&str> = whole.lines().filter(|l| !l.trim().is_empty()).take(10).collect();
+    if lines.len() < 3 {
+        return None;
+    }
+    // Every line splits the same way, and its first cell is not empty
+    // (a tab that indents is no delimiter).
+    let agree = |d: char| {
+        let count = |l: &str| l.split('"').step_by(2).map(|part| part.matches(d).count()).sum::<usize>();
+        let n = count(lines[0]);
+        n > 0 && lines.iter().all(|l| count(l) == n && !l.starts_with(d))
+    };
+    if agree(',') {
+        Some(("csv", "comma-separated rows behind a byte order mark"))
+    } else if agree('\t') {
+        Some(("tsv", "tab-separated rows behind a byte order mark"))
+    } else {
+        None
+    }
 }
 
 /// The head of a big table file, cut on a line boundary so no row is
@@ -65,6 +99,9 @@ fn head_lines(path: &Path, size: u64) -> Result<Vec<u8>, String> {
 /// The table reader's own work, for bytes in hand: `size` is the file's
 /// true size, which `bytes` may only be the head of.
 pub fn core(doc: &Doc, id: &str, bytes: &[u8], size: u64) -> Result<Doc, String> {
+    if let Some(doc) = crate::dkit::read_bytes(doc, id, bytes) {
+        return doc;
+    }
     let fmt = registry::by_id(id).unwrap_or_else(|| registry::by_id("csv").unwrap());
     let (text, encoding) = util::decode(bytes);
     let delim = delimiter(id, &text);
@@ -83,44 +120,69 @@ pub fn core(doc: &Doc, id: &str, bytes: &[u8], size: u64) -> Result<Doc, String>
         return Ok(doc.summary(format!("{} · empty", fmt.label())));
     }
     rows.truncate(ROW_CAP);
-    let ragged = rows.iter().filter(|r| r.len() != width).count();
     let header = looks_like_header(&rows);
+    // The width most rows have is the table's; the others are ragged.
+    let mut widths = std::collections::HashMap::new();
+    for r in &rows {
+        *widths.entry(r.len()).or_insert(0usize) += 1;
+    }
+    let usual =
+        if header { rows[0].len() } else { widths.iter().max_by_key(|(w, n)| (**n, **w)).map_or(width, |(w, _)| *w) };
+    let (short, long) =
+        (rows.iter().filter(|r| r.len() < usual).count(), rows.iter().filter(|r| r.len() > usual).count());
+    // A column past the header's last has no name of its own.
+    let numbered = |i: usize| format!("col {}", i + 1);
     let columns: Vec<String> = if header {
-        (0..width).map(|i| rows[0].get(i).cloned().unwrap_or_default()).collect()
+        (0..width)
+            .map(|i| rows[0].get(i).filter(|c| !c.trim().is_empty()).cloned().unwrap_or_else(|| numbered(i)))
+            .collect()
     } else {
-        (0..width).map(|i| format!("col {}", i + 1)).collect()
+        (0..width).map(numbered).collect()
     };
+    // Past the head the rows are not counted: their number is the head's
+    // rate over the file's size, and is said to be an estimate.
+    let read = total - usize::from(header);
+    let total = if cut {
+        (total as u128 * u128::from(size) / bytes.len().max(1) as u128) as usize - usize::from(header)
+    } else {
+        read
+    };
+    let count = if cut { format!("about {total} rows (estimated)") } else { util::counted(total, "row", "rows") };
     let body_rows: Vec<Vec<String>> = if header { rows.into_iter().skip(1).collect() } else { rows };
     let mut doc = doc
         .clone()
         .meta("size", util::size(size))
-        .meta("encoding", encoding)
+        .meta("encoding", if encoding == "8-bit" { "8-bit (not UTF-8: each byte read as Latin-1)" } else { encoding })
         .meta("delimiter", delimiter_name(delim))
         .meta("columns", width.to_string())
-        .meta("rows", (total - usize::from(header)).to_string())
+        .meta(
+            "rows",
+            if cut {
+                format!("about {total} (estimated from the {read} in the first part)")
+            } else {
+                total.to_string()
+            },
+        )
         .meta("header", if header { "first row" } else { "none (columns numbered)" });
-    if ragged > 0 {
-        doc = doc.note(format!(
-            "{} {} fewer than {}",
-            util::counted(ragged, "row", "rows"),
-            if ragged == 1 { "has" } else { "have" },
-            util::counted(width, "column", "columns")
-        ));
+    for (n, what) in [(short, "fewer"), (long, "more")] {
+        if n > 0 {
+            doc = doc.note(format!(
+                "{} {} {what} than {}",
+                util::counted(n, "row", "rows"),
+                if n == 1 { "has" } else { "have" },
+                util::counted(usual, "column", "columns")
+            ));
+        }
     }
     if cut {
         doc = doc.note(cut_note());
     }
-    if total > ROW_CAP {
+    if read > ROW_CAP {
         doc = doc.note(format!("more than {ROW_CAP} rows: only the first are shown"));
     }
     Ok(doc
-        .summary(format!(
-            "{} · {} × {}",
-            fmt.label(),
-            util::counted(total - usize::from(header), "row", "rows"),
-            util::counted(width, "column", "columns")
-        ))
-        .body(Body::Table { columns, rows: body_rows, total: total - usize::from(header), mono: id != "csv" }))
+        .summary(format!("{} · {count} × {}", fmt.label(), util::counted(width, "column", "columns")))
+        .body(Body::Table { columns, rows: body_rows, total, mono: id != "csv" }))
 }
 
 /// The delimiter of `text`: a TSV's is its tab; any other table's is the
@@ -340,6 +402,59 @@ mod tests {
         let p = temp("r.csv", "a,b,c\n1,2\n");
         let doc = read(&p, Some("csv")).unwrap();
         assert!(doc.notes.iter().any(|n| n.contains("fewer")), "{:?}", doc.notes);
+        // A long row is said too, and its extra column is numbered.
+        let p = temp("l.csv", "a,b\n1,2\n3,4\n5,6,7\n8\n");
+        let doc = read(&p, Some("csv")).unwrap();
+        assert!(doc.notes.iter().any(|n| n == "1 row has fewer than 2 columns"), "{:?}", doc.notes);
+        assert!(doc.notes.iter().any(|n| n == "1 row has more than 2 columns"), "{:?}", doc.notes);
+        let Body::Table { columns, .. } = doc.body else { panic!("not a table") };
+        assert_eq!(columns, ["a", "b", "col 3"]);
+    }
+
+    /// A byte order mark, UTF-16 either way, bytes that are no UTF-8, a
+    /// line break inside quotes: each is the same table, its encoding said.
+    #[test]
+    fn every_encoding_reads_the_same_table() {
+        let text = "name,note\nada,\"two\nlines\"\nb\u{e9},3\n";
+        let utf16 = |unit: fn(u16) -> [u8; 2], bom: &[u8]| {
+            let mut v = bom.to_vec();
+            v.extend(text.encode_utf16().flat_map(unit));
+            v
+        };
+        let latin1: Vec<u8> = text.chars().map(|c| c as u8).collect();
+        for (bytes, encoding) in [
+            ([b"\xef\xbb\xbf", text.as_bytes()].concat(), "UTF-8"),
+            (utf16(u16::to_le_bytes, b"\xff\xfe"), "UTF-16 LE"),
+            (utf16(u16::to_be_bytes, b"\xfe\xff"), "UTF-16 BE"),
+            (latin1, "8-bit (not UTF-8: each byte read as Latin-1)"),
+        ] {
+            let p = temp("e.csv", &bytes);
+            let doc = read(&p, Some("csv")).unwrap();
+            assert!(doc.meta.iter().any(|m| m.k == "encoding" && m.v == encoding), "{:?}", doc.meta);
+            let Body::Table { columns, rows, total, .. } = doc.body else { panic!("not a table") };
+            assert_eq!(columns, ["col 1", "col 2"], "{encoding}");
+            assert_eq!(rows[1], ["ada", "two\nlines"], "{encoding}");
+            assert_eq!(rows[2], ["b\u{e9}", "3"], "{encoding}");
+            assert_eq!(total, 3);
+        }
+    }
+
+    /// The core calls a file behind a byte order mark plain text before
+    /// its name is asked: rows that agree on their delimiter are a table.
+    #[test]
+    fn a_table_behind_a_byte_order_mark_is_a_table() {
+        let detect = |bytes: &[u8], name: &str| crate::detect::detect_name(bytes, name).format.id;
+        assert_eq!(detect(b"\xef\xbb\xbfa,b\n1,2\n3,4\n", "a.csv"), "csv");
+        assert_eq!(detect(b"\xef\xbb\xbfa\tb\n1\t2\n3\t4\n", "a.tsv"), "tsv");
+        let mut wide = b"\xff\xfe".to_vec();
+        wide.extend("a,b\r\n1,2\r\n3,\"x, y\"\r\n".encode_utf16().flat_map(u16::to_le_bytes));
+        assert_eq!(detect(&wide, "a.csv"), "csv");
+        // Prose, two lines, an indent of tabs and uneven rows are no table.
+        assert_eq!(detect(b"\xef\xbb\xbfhello, world\nmore words\nand more\n", "a.txt"), "txt");
+        assert_eq!(detect(b"\xef\xbb\xbfa,b\n1,2\n", "a.txt"), "txt");
+        assert_eq!(detect(b"\xef\xbb\xbf\tx\n\ty\n\tz\n", "a.txt"), "txt");
+        assert!(refine("txt", b"\xff\xfe\x00").is_none() && refine("txt", b"a,b\n1,2\n3,4\n").is_none());
+        assert!(refine("xml", b"\xef\xbb\xbfa,b\n1,2\n3,4\n").is_none());
     }
 
     /// Past [`ROW_CAP`] the row count stays exact (the parse keeps a small
@@ -375,7 +490,11 @@ mod tests {
         assert!(size > super::TABLE_HEAD as u64);
         let doc = read(&p, Some("csv")).unwrap();
         let Body::Table { rows: shown, total, .. } = doc.body else { panic!("not a table") };
-        assert_eq!(total, 16 * 1024 * 1024 / 6, "the head's whole rows, cut on a line");
+        // The head's whole rows, cut on a line, scaled to the file: said
+        // as an estimate, and here it is the true count.
+        assert_eq!(total, rows, "the estimate");
+        assert!(doc.summary.contains("about") && doc.summary.contains("estimated"), "{}", doc.summary);
+        assert!(doc.meta.iter().any(|m| m.k == "rows" && m.v.contains(&format!("{}", 16 * 1024 * 1024 / 6))));
         assert_eq!(shown.len(), ROW_CAP);
         assert!(doc.size == size, "the file's true size is reported");
         assert!(doc.notes.iter().any(|n| n.contains("only the first part is parsed")), "{:?}", doc.notes);
@@ -394,8 +513,10 @@ mod tests {
         let doc = read(&p, Some("csv")).unwrap();
         let Body::Table { rows, total, .. } = doc.body else { panic!("not a table") };
         assert!(doc.notes.iter().any(|n| n.contains("only the first part is parsed")), "{:?}", doc.notes);
-        // The BOM takes 2 bytes, so the head holds whole 8-byte rows only.
-        assert_eq!(total, (16 * 1024 * 1024 - 2) / 8, "whole rows of a 2-byte-per-char table");
+        // The BOM takes 2 bytes, so the head holds whole 8-byte rows only:
+        // the estimate lands within a row of the file's 2 500 000.
+        assert!(total.abs_diff(2_500_000) <= 1, "{total}");
+        assert!(doc.meta.iter().any(|m| m.k == "rows" && m.v.contains(&format!("{}", (16 * 1024 * 1024 - 2) / 8))));
         assert!(rows.iter().all(|r| r == &vec!["a".to_string(), "b".to_string()]), "no split characters");
     }
 

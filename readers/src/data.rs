@@ -2,10 +2,15 @@
 //! XML, TOML, YAML, INI and their kin, shown as an expandable tree; a
 //! notebook as the page it is.
 
+use crate::dkit::{self, Val};
 use crate::registry;
 use crate::schema::{Body, Doc, Node};
 use crate::util;
 use std::path::Path;
+
+mod json;
+mod toml;
+mod yaml;
 
 /// The most nodes one document sends.
 const NODE_CAP: usize = 20_000;
@@ -23,6 +28,10 @@ const TEXT_HEAD: usize = crate::schema::TEXT_CAP * 4;
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
     let id = crate::format_of(path, format);
+    // The pack's own formats (binary serializations, feeds, models…).
+    if let Some(doc) = crate::dkit::read(path, &id) {
+        return doc;
+    }
     let size = doc_size(path);
     let doc = registry::by_id(&id).unwrap_or_else(|| registry::by_id("bin").unwrap()).for_file(
         path.to_string_lossy().into_owned(),
@@ -58,10 +67,61 @@ fn too_big(doc: Doc, id: &str, path: &Path, size: u64) -> Result<Doc, String> {
 
 /// The data reader's own work, for bytes in hand.
 pub fn core(doc: &Doc, id: &str, bytes: &[u8]) -> Result<Doc, String> {
+    if let Some(doc) = crate::dkit::read_bytes(doc, id, bytes) {
+        return doc;
+    }
     let fmt = registry::by_id(id).unwrap_or_else(|| registry::by_id("bin").unwrap());
     let (decoded, _) = util::decode(bytes);
     let text = decoded;
     let mut doc = doc.clone().meta("size", util::size(bytes.len() as u64));
+    // Strict JSON keeps every number as it is written; rows of like
+    // objects are a table.
+    if id == "json"
+        && let Ok(parsed) = json::parse(&text)
+    {
+        return Ok(json_doc(doc, fmt.label(), parsed));
+    }
+    if matches!(id, "jsonl" | "ndjson")
+        && let Some(doc) = json_lines(&doc, fmt.label(), &text)
+    {
+        return Ok(doc);
+    }
+    if id == "xml" {
+        return Ok(xml_doc(doc, fmt.label(), &text));
+    }
+    if id == "yaml" {
+        match yaml::parse(&text) {
+            Ok(value) => {
+                let (nodes, total) = dkit::nodes(&value);
+                if total > NODE_CAP {
+                    doc = doc.note(format!("{total} entries: the first {NODE_CAP} are shown"));
+                }
+                return Ok(doc
+                    .meta("entries", total.to_string())
+                    .summary(format!("{} · {}", fmt.label(), util::counted(total, "entry", "entries")))
+                    .body(Body::Tree { nodes }));
+            }
+            // Not YAML this reader follows: its lines, by their indents,
+            // with the reason.
+            Err(why) => {
+                doc = doc.note(format!("it does not parse as YAML ({why}): its lines are shown by their indentation"))
+            }
+        }
+    }
+    if id == "toml" {
+        let (value, why) = toml::parse(&text);
+        let (nodes, total) = dkit::nodes(&value);
+        if let Some(why) = why {
+            doc = doc.note(format!("it stops parsing as TOML: {why}; what came before is shown"));
+        }
+        if total > NODE_CAP {
+            doc = doc.note(format!("{total} entries: the first {NODE_CAP} are shown"));
+        }
+        return Ok(doc
+            .meta("entries", total.to_string())
+            .summary(format!("{} · {}", fmt.label(), util::counted(total, "entry", "entries")))
+            .body(Body::Tree { nodes }));
+    }
     let (nodes, note) = match id {
         "json" | "geojson" | "ipynb" | "hjson" | "json5" => {
             // Strict JSON first; what people write by hand (comments,
@@ -116,8 +176,6 @@ pub fn core(doc: &Doc, id: &str, bytes: &[u8]) -> Result<Doc, String> {
             }
             (nodes, None)
         }
-        "xml" => xml_tree(&text),
-        "toml" => toml_tree(&text),
         "yaml" => yaml_tree(&text),
         "ini" | "env" => ini_tree(&text),
         "csv" => csv_tree(&text),
@@ -501,90 +559,190 @@ fn scalar(v: &serde_json::Value) -> String {
     }
 }
 
-/// Tags of an XML document as a tree (no DTD, no namespace work: the
-/// shape is what a person reads).
-fn xml_tree(text: &str) -> (Vec<Node>, Option<String>) {
-    let mut nodes = Vec::new();
-    let mut depth = 0usize;
-    let mut at = 0usize;
-    while let Some(open) = text[at..].find('<') {
-        let open = at + open;
-        let before = text[at..open].trim();
-        if !before.is_empty() && depth > 0 {
-            nodes.push(Node::new(depth, "#text", entities(before).chars().take(120).collect::<String>()));
-        }
-        // A comment or a CDATA block ends at its own closer: a `>` inside
-        // it closes nothing.
-        let whole = [("<!--", "-->", "#comment"), ("<![CDATA[", "]]>", "#text")]
-            .into_iter()
-            .find(|(start, ..)| text[open..].starts_with(start));
-        if let Some((start, end, label)) = whole {
-            let body = &text[open + start.len()..];
-            let len = body.find(end).unwrap_or(body.len());
-            nodes.push(Node::new(depth, label, body[..len].trim().chars().take(120).collect::<String>()));
-            at = (open + start.len() + len + end.len()).min(text.len());
-            if nodes.len() >= NODE_CAP {
-                return (nodes, Some("more than 20,000 nodes: only the first are shown".into()));
+/// The most columns a table of objects shows.
+const COLUMNS: usize = 200;
+
+/// Objects that share their keys, as a table's columns and rows: at
+/// least two, each an object, and no wider together than twice the
+/// first (a list of unlike things stays a tree).
+fn uniform(items: &[Val]) -> Option<(Vec<String>, Vec<Vec<String>>)> {
+    let [Val::Map(first), _, ..] = items else { return None };
+    let mut columns: Vec<String> = Vec::new();
+    for item in items {
+        let Val::Map(pairs) = item else { return None };
+        for (k, _) in pairs {
+            let k = k.shown();
+            if !columns.contains(&k) {
+                columns.push(k);
             }
-            continue;
         }
-        let Some(close) = text[open..].find('>') else { break };
-        let close = open + close;
-        let body = &text[open + 1..close];
-        if body.starts_with('?') || body.starts_with('!') {
-            // declaration, doctype: shown flat
-            nodes.push(Node::new(depth, "#decl", body.chars().take(120).collect::<String>()));
-        } else if body.starts_with('/') {
-            depth = depth.saturating_sub(1);
-        } else if body.ends_with('/') {
-            nodes.push(Node::new(depth, tag_name(body), attributes(body)));
-        } else {
-            nodes.push(Node::new(depth, tag_name(body), attributes(body)));
-            depth += 1;
-        }
-        at = close + 1;
-        if nodes.len() >= NODE_CAP {
-            return (nodes, Some("more than 20,000 nodes: only the first are shown".into()));
+        if columns.len() > COLUMNS.min((first.len() * 2).max(first.len() + 8)) {
+            return None;
         }
     }
-    (nodes, None)
-}
-
-/// XML's five named entities, as the characters they stand for.
-fn entities(text: &str) -> String {
-    if !text.contains('&') {
-        return text.to_string();
+    if columns.is_empty() {
+        return None;
     }
-    text.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"").replace("&apos;", "'").replace("&amp;", "&")
+    let cell = |v: &Val| match v {
+        Val::List(_) | Val::Map(_) => {
+            let mut out = String::new();
+            json::compact(v, &mut out);
+            out
+        }
+        Val::Null => String::new(),
+        other => other.shown(),
+    };
+    let rows = items
+        .iter()
+        .take(dkit::ROW_CAP)
+        .map(|item| columns.iter().map(|c| item.get(c).map(cell).unwrap_or_default()).collect())
+        .collect();
+    Some((columns, rows))
 }
 
-fn tag_name(body: &str) -> String {
-    body.split_whitespace().next().unwrap_or(body).trim_end_matches('/').to_string()
+/// A table of like objects as its document; `what` says where the rows
+/// came from.
+fn objects_table(doc: Doc, label: &str, columns: Vec<String>, rows: Vec<Vec<String>>, total: usize, what: &str) -> Doc {
+    let mut doc = doc
+        .meta("rows", total.to_string())
+        .meta("columns", columns.len().to_string())
+        .summary(format!(
+            "{label} · {} × {}",
+            util::counted(total, "row", "rows"),
+            util::counted(columns.len(), "column", "columns")
+        ))
+        .note(format!("{what}: shown as a table, a row per object (nested values as JSON)"));
+    if total > rows.len() {
+        doc = doc.note(format!("{total} rows: the first {} are shown", rows.len()));
+    }
+    doc.body(Body::Table { columns, rows, total, mono: false })
 }
 
-fn attributes(body: &str) -> String {
-    let rest = body.split_once(char::is_whitespace).map(|(_, r)| r).unwrap_or("");
-    rest.trim_end_matches('/').trim().chars().take(200).collect()
+/// A strict JSON document: a table when it is rows of like objects,
+/// else its tree, every number as written.
+fn json_doc(doc: Doc, label: &str, parsed: json::Parsed) -> Doc {
+    let mut doc = doc;
+    if parsed.deep {
+        doc = doc.note(format!("nested deeper than {}: what is below is left out", dkit::DEPTH));
+    }
+    if let Val::List(items) = &parsed.value
+        && let Some((columns, rows)) = uniform(items)
+    {
+        return objects_table(doc, label, columns, rows, items.len(), "an array of objects with the same keys");
+    }
+    let (nodes, total) = dkit::nodes(&parsed.value);
+    if total > NODE_CAP {
+        doc = doc.note(format!("{total} entries: the first {NODE_CAP} are shown"));
+    }
+    doc.meta("entries", total.to_string())
+        .summary(format!("{label} · {}", util::counted(total, "entry", "entries")))
+        .body(Body::Tree { nodes })
 }
 
-/// TOML: `value` as one line, `[table]` as a heading.
-fn toml_tree(text: &str) -> (Vec<Node>, Option<String>) {
+/// JSON lines whose every line is a like object, as a table; `None`
+/// when they are not (the tree shows them line by line).
+fn json_lines(doc: &Doc, label: &str, text: &str) -> Option<Doc> {
+    let mut items = Vec::new();
+    let mut total = 0usize;
+    for line in text.lines().filter(|l| !l.trim().is_empty()) {
+        total += 1;
+        if items.len() < dkit::ROW_CAP {
+            items.push(json::parse(line).ok()?.value);
+        }
+    }
+    let (columns, rows) = uniform(&items)?;
+    Some(objects_table(doc.clone(), label, columns, rows, total, "every line is an object with the same keys"))
+}
+
+/// An XML document as its tree: an element with its text as its value,
+/// its attributes as `@name` rows, mixed text and comments in place.
+/// Its DOCTYPE is never followed.
+fn xml_doc(doc: Doc, label: &str, text: &str) -> Doc {
+    let parsed = match dkit::xml::parse(text) {
+        Ok(p) => p,
+        Err(why) => {
+            let (shown, _) = util::cap_text(text);
+            return doc
+                .summary(format!("{label} · its text"))
+                .note(format!("it does not parse as XML: {why}"))
+                .body(Body::Text { text: shown, lang: Some("xml".into()), mono: true, lines: text.lines().count() });
+        }
+    };
     let mut nodes = Vec::new();
-    for line in text.lines() {
-        let t = line.trim();
-        if t.is_empty() || t.starts_with('#') {
-            continue;
+    let mut total = 0usize;
+    xml_rows(&parsed.root, 0, &mut nodes, &mut total);
+    let mut doc = doc;
+    if !parsed.decl.is_empty() {
+        doc = doc.meta("declaration", parsed.decl.clone());
+    }
+    let spaces: Vec<String> = parsed
+        .root
+        .attrs
+        .iter()
+        .filter(|(k, _)| k == "xmlns" || k.starts_with("xmlns:"))
+        .map(|(k, v)| match k.strip_prefix("xmlns:") {
+            Some(prefix) => format!("{prefix} = {v}"),
+            None => v.clone(),
+        })
+        .collect();
+    if !spaces.is_empty() {
+        doc = doc.meta("namespaces", spaces.join(", "));
+    }
+    doc = doc.meta("root", parsed.root.name.clone()).meta("entries", total.to_string());
+    if !parsed.doctype.is_empty() {
+        doc = doc.note(format!(
+            "a DOCTYPE ({}) is present: it is not fetched, and its entities are not expanded",
+            parsed.doctype
+        ));
+    }
+    if parsed.cut {
+        doc = doc.note("the document is cut: it is larger or nested deeper than is read");
+    }
+    if total > NODE_CAP {
+        doc = doc.note(format!("{total} entries: the first {NODE_CAP} are shown"));
+    }
+    doc.summary(format!("{label} · {}", util::counted(total, "entry", "entries"))).body(Body::Tree { nodes })
+}
+
+/// One element's rows (the parser bounds the depth).
+fn xml_rows(e: &dkit::xml::El, depth: usize, out: &mut Vec<Node>, total: &mut usize) {
+    use dkit::xml::Kid;
+    let mut push = |depth: usize, label: &str, value: String| {
+        *total += 1;
+        if out.len() < NODE_CAP {
+            out.push(Node::new(depth, label, value));
         }
-        if t.starts_with('[') {
-            nodes.push(Node::new(0, t, ""));
-        } else if let Some((k, v)) = t.split_once('=') {
-            nodes.push(Node::new(1, k.trim(), v.trim().chars().take(200).collect::<String>()));
-        }
-        if nodes.len() >= NODE_CAP {
-            break;
+    };
+    // Text alone is the element's value; among elements it is a row.
+    let nested = e.kids.iter().any(|k| !matches!(k, Kid::Text(_)));
+    let one_line = |t: &str| t.split_whitespace().collect::<Vec<_>>().join(" ");
+    push(depth, &e.name, if nested { String::new() } else { one_line(&e.text()) });
+    for (k, v) in &e.attrs {
+        push(depth + 1, &format!("@{k}"), v.clone());
+    }
+    if !nested {
+        return;
+    }
+    for kid in &e.kids {
+        match kid {
+            Kid::El(child) => xml_rows(child, depth + 1, out, total),
+            Kid::Text(t) => {
+                let mut push = |value: String| {
+                    *total += 1;
+                    if out.len() < NODE_CAP {
+                        out.push(Node::new(depth + 1, "#text", value));
+                    }
+                };
+                push(one_line(t));
+            }
+            Kid::Comment(c) => {
+                *total += 1;
+                if out.len() < NODE_CAP {
+                    out.push(Node::new(depth + 1, "#comment", one_line(c)));
+                }
+            }
         }
     }
-    (nodes, None)
 }
 
 /// YAML: indentation is the depth; a plain one-key-per-line reader that
@@ -674,26 +832,133 @@ mod tests {
         assert!(flat.contains(&(0, "n", "3")));
     }
 
+    fn tree(doc: &Doc) -> Vec<(usize, &str, &str)> {
+        let Body::Tree { nodes } = &doc.body else { panic!("{:?}", doc.body) };
+        nodes.iter().map(|n| (n.depth, n.label.as_str(), n.value.as_str())).collect()
+    }
+
     #[test]
     fn xml_nests_by_its_tags() {
         let p = temp("a.xml", b"<rss><channel><title>Hi</title></channel></rss>");
         let doc = read(&p, Some("xml")).unwrap();
-        let Body::Tree { nodes } = doc.body else { panic!("not a tree") };
-        assert_eq!(nodes[0].label, "rss");
-        assert_eq!(nodes[1].label, "channel");
-        assert_eq!(nodes[2].label, "title");
-        assert_eq!(nodes[3].label, "#text");
-        assert_eq!(nodes[3].depth, 3);
+        assert_eq!(tree(&doc), [(0, "rss", ""), (1, "channel", ""), (2, "title", "Hi")]);
     }
 
     #[test]
-    fn toml_keeps_its_table_names() {
-        let p = temp("a.toml", b"title = \"x\"\n[a]\nb = 2\n");
+    fn xml_shows_attributes_namespaces_and_mixed_content() {
+        let src = "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<!DOCTYPE doc [<!ENTITY lol \"lol\"><!ENTITY big \"&lol;&lol;\">]>\n\
+                   <doc xmlns=\"urn:d\" xmlns:x=\"urn:x\" id=\"1\"><x:item a='b &amp; c'>one</x:item>\
+                   <p>mixed <b>bold</b> tail &big; &#233;</p><empty/></doc>";
+        let p = temp("a.xml", src.as_bytes());
+        let doc = read(&p, Some("xml")).unwrap();
+        assert_eq!(
+            tree(&doc),
+            [
+                (0, "doc", ""),
+                (1, "@xmlns", "urn:d"),
+                (1, "@xmlns:x", "urn:x"),
+                (1, "@id", "1"),
+                (1, "x:item", "one"),
+                (2, "@a", "b & c"),
+                (1, "p", ""),
+                (2, "#text", "mixed"),
+                (2, "b", "bold"),
+                (2, "#text", "tail &big; \u{e9}"),
+                (1, "empty", ""),
+            ]
+        );
+        let meta = |k: &str| doc.meta.iter().find(|m| m.k == k).map(|m| m.v.as_str()).unwrap();
+        assert_eq!(meta("namespaces"), "urn:d, x = urn:x");
+        assert_eq!(meta("declaration"), "version=\"1.0\" encoding=\"UTF-8\"");
+        // The DOCTYPE's entities are said, never expanded.
+        assert!(doc.notes.iter().any(|n| n.contains("not expanded")), "{:?}", doc.notes);
+        // Words under the name open as text with the reason.
+        let p = temp("b.xml", b"no tags here");
+        let doc = read(&p, Some("xml")).unwrap();
+        assert!(matches!(doc.body, Body::Text { .. }) && doc.notes[0].contains("does not parse as XML"));
+    }
+
+    #[test]
+    fn json_keeps_big_numbers_and_tables_like_objects() {
+        let p =
+            temp("n.json", br#"{"big": 123456789012345678901234567890, "f": 0.1000000000000000000001, "e": 1e400}"#);
+        let doc = read(&p, Some("json")).unwrap();
+        assert_eq!(
+            tree(&doc),
+            [(0, "big", "123456789012345678901234567890"), (0, "f", "0.1000000000000000000001"), (0, "e", "1e400")]
+        );
+        // Rows of like objects are a table; unlike things stay a tree.
+        let p = temp(
+            "rows.json",
+            br#"[{"id": 1, "name": "ada", "tags": ["x"]}, {"id": 2, "name": null, "extra": {"k": 1}}]"#,
+        );
+        let doc = read(&p, Some("json")).unwrap();
+        let Body::Table { columns, rows, total, .. } = &doc.body else { panic!("{:?}", doc.body) };
+        assert_eq!(columns, &["id", "name", "tags", "extra"]);
+        assert_eq!(rows, &[vec!["1", "ada", "[\"x\"]", ""], vec!["2", "", "", "{\"k\":1}"]]);
+        assert_eq!(*total, 2);
+        assert!(doc.notes.iter().any(|n| n.contains("shown as a table")), "{:?}", doc.notes);
+        let p = temp("mixed.json", br#"[{"a": 1}, 2, "x"]"#);
+        assert!(matches!(read(&p, Some("json")).unwrap().body, Body::Tree { .. }));
+        // A wall of brackets is cut and said, never followed down the stack.
+        let p = temp("deep.json", "[".repeat(50_000).as_bytes());
+        _ = read(&p, Some("json")).unwrap();
+        let deep = format!("{}1{}", "[".repeat(500), "]".repeat(500));
+        let p = temp("deep2.json", deep.as_bytes());
+        let doc = read(&p, Some("json")).unwrap();
+        assert!(doc.notes.iter().any(|n| n.contains("nested deeper")), "{:?}", doc.notes);
+    }
+
+    /// The expected tree is what Python's `tomllib` loads from the same text.
+    #[test]
+    fn toml_parses_tables_arrays_and_every_string() {
+        let src = "# top\ntitle = \"TOML \\\"x\\\" \\u00e9\"\nn = 0xDEAD_BEEF\nwhen = 1979-05-27T07:32:00-08:00\nflag = true\n\
+                   [owner]\nname = 'Tom'\n\"quoted key\".sub = 1\n[[fruit]]\nname = \"apple\"\ncolors = [\"red\",\n  \"green\", # c\n]\n\
+                   [fruit.physical]\nshape = \"round\"\n[[fruit]]\nname = \"banana\"\npoint = { x = 1, y = { z = 2 } }\n\
+                   multi = \"\"\"\nline one \\\n   joined\ntwo\"\"\"\nlit = '''\nraw \\n'''\n";
+        let p = temp("a.toml", src.as_bytes());
         let doc = read(&p, Some("toml")).unwrap();
-        let Body::Tree { nodes } = doc.body else { panic!("not a tree") };
-        assert_eq!((nodes[0].label.as_str(), nodes[0].value.as_str()), ("title", "\"x\""));
-        assert_eq!(nodes[1].label, "[a]");
-        assert_eq!((nodes[2].label.as_str(), nodes[2].value.as_str()), ("b", "2"));
+        assert!(doc.notes.is_empty(), "{:?}", doc.notes);
+        assert_eq!(
+            tree(&doc),
+            [
+                (0, "title", "TOML \"x\" \u{e9}"),
+                (0, "n", "0xDEAD_BEEF"),
+                (0, "when", "1979-05-27T07:32:00-08:00"),
+                (0, "flag", "true"),
+                (0, "owner", ""),
+                (1, "name", "Tom"),
+                (1, "quoted key", ""),
+                (2, "sub", "1"),
+                (0, "fruit", ""),
+                (1, "[0]", ""),
+                (2, "name", "apple"),
+                (2, "colors", ""),
+                (3, "[0]", "red"),
+                (3, "[1]", "green"),
+                (2, "physical", ""),
+                (3, "shape", "round"),
+                (1, "[1]", ""),
+                (2, "name", "banana"),
+                (2, "point", ""),
+                (3, "x", "1"),
+                (3, "y", ""),
+                (4, "z", "2"),
+                (2, "multi", "line one joined\u{21b5}two"),
+                (2, "lit", "raw \\n"),
+            ]
+        );
+        // A break keeps what came before it, and says its line.
+        let p = temp("b.toml", b"a = 1\n[t]\nb = \nc = 3\n");
+        let doc = read(&p, Some("toml")).unwrap();
+        assert_eq!(tree(&doc), [(0, "a", "1"), (0, "t", "")]);
+        assert!(doc.notes[0].contains("line 3"), "{:?}", doc.notes);
+        for bad in ["a = 1\na = 2\n", "a = \"open\n", "[t\n", "a = [1, 2\n", "a = {x = 1\n", "= 1\n", "a = 1 b = 2\n"] {
+            let p = temp("c.toml", bad.as_bytes());
+            assert!(!read(&p, Some("toml")).unwrap().notes.is_empty(), "{bad}");
+        }
+        let p = temp("d.toml", format!("a = {}", "[".repeat(100_000)).as_bytes());
+        assert!(read(&p, Some("toml")).unwrap().notes[0].contains("too deep"));
     }
 
     /// A JSON file's keys read in the file's order, not the alphabet's.
@@ -759,31 +1024,146 @@ mod tests {
         assert_eq!(flat, [(0, "a"), (1, "b"), (2, "c"), (1, "d"), (0, "e")]);
     }
 
+    fn yaml(src: &str) -> Doc {
+        let p = temp("a.yaml", src.as_bytes());
+        read(&p, Some("yaml")).unwrap()
+    }
+
     #[test]
-    fn xml_comments_and_cdata_end_at_their_own_closers() {
-        let (nodes, _) = xml_tree("<a><!-- x > y --><b><![CDATA[1 < 2 > 0]]></b><c>&lt;tag&gt; &amp; more</c></a>");
-        let flat: Vec<(usize, &str, &str)> =
-            nodes.iter().map(|n| (n.depth, n.label.as_str(), n.value.as_str())).collect();
+    fn yaml_parses_blocks_flows_and_scalars() {
+        let doc = yaml(
+            "# a config\nname: view  # trailing\nurl: http://example.org/a#frag\nquoted: \"a # b\\n\\u00e9\"\nsingle: 'it''s'\n\
+             empty:\nnull_value: ~\nflag: true\nlist:\n- one\n- two: 2\n  three: 3\n- - nested\n  - deeper\nmap:\n    a: 1\n    b:\n        - x\n\
+             flow: {k: [1, 2, {z: 'q'}], \"s\": yes}\nmulti: [a,\n  b,\n  c]\nplain: several words\n  go on here\n\
+             literal: |\n  line 1\n    indented # kept\n\n  line 3\nfolded: >-\n  joined\n  words\n\n  new para\nlast: 12:30\n",
+        );
+        assert!(doc.notes.is_empty(), "{:?}", doc.notes);
         assert_eq!(
-            flat,
+            tree(&doc),
             [
-                (0, "a", ""),
-                (1, "#comment", "x > y"),
+                (0, "name", "view"),
+                (0, "url", "http://example.org/a#frag"),
+                (0, "quoted", "a # b\u{21b5}\u{e9}"),
+                (0, "single", "it's"),
+                (0, "empty", "null"),
+                (0, "null_value", "null"),
+                (0, "flag", "true"),
+                (0, "list", ""),
+                (1, "[0]", "one"),
+                (1, "[1]", ""),
+                (2, "two", "2"),
+                (2, "three", "3"),
+                (1, "[2]", ""),
+                (2, "[0]", "nested"),
+                (2, "[1]", "deeper"),
+                (0, "map", ""),
+                (1, "a", "1"),
                 (1, "b", ""),
-                (2, "#text", "1 < 2 > 0"),
-                (1, "c", ""),
-                (2, "#text", "<tag> & more")
+                (2, "[0]", "x"),
+                (0, "flow", ""),
+                (1, "k", ""),
+                (2, "[0]", "1"),
+                (2, "[1]", "2"),
+                (2, "[2]", ""),
+                (3, "z", "q"),
+                (1, "s", "yes"),
+                (0, "multi", ""),
+                (1, "[0]", "a"),
+                (1, "[1]", "b"),
+                (1, "[2]", "c"),
+                (0, "plain", "several words go on here"),
+                (0, "literal", "line 1\u{21b5}  indented # kept\u{21b5}\u{21b5}line 3\u{21b5}"),
+                (0, "folded", "joined words\u{21b5}new para"),
+                (0, "last", "12:30"),
             ]
         );
     }
 
+    /// What follows a dash, a `?` or a `:` is a node at its own column,
+    /// under the mark's: a block scalar's lines, an anchored mapping.
     #[test]
-    fn jsonl_counts_its_lines() {
-        let p = temp("a.jsonl", b"{\"a\":1}\n{\"a\":2}\n");
+    fn yaml_measures_a_node_from_its_mark() {
+        let has = |doc: &Doc, d: usize, k: &str, v: &str| {
+            assert!(doc.notes.iter().all(|n| !n.contains("does not parse")), "{:?}", doc.notes);
+            let nodes = tree(doc);
+            assert!(nodes.iter().any(|n| *n == (d, k, v)), "{d} {k} {v}: {nodes:?}");
+        };
+        let ci = yaml(
+            "script:\n  - |\n    set -e\n      run\n  - &a\n    name: one\n    with: 2\n  - !T\n    url: x\nlast: 1\n",
+        );
+        has(&ci, 1, "[0]", "set -e↵  run↵");
+        has(&ci, 2, "with", "2");
+        has(&ci, 2, "url", "x");
+        has(&ci, 0, "last", "1");
+        has(&yaml("&id\na: 1\nb: 2\n"), 0, "b", "2");
+        has(&yaml("--- !Foo\na: 1\nb: 2\n"), 0, "b", "2");
+        has(&yaml("? - x\n  - y\n:\n  - z\nk: 1\n"), 0, "k", "1");
+    }
+
+    #[test]
+    fn yaml_shows_anchors_aliases_tags_and_documents() {
+        let doc = yaml(
+            "%YAML 1.2\n---\nbase: &base\n  x: 1\nuse:\n  <<: *base\n  y: !!str 2\nref: *base\n? complex\n: value\n...\n--- # second\n- a\n---\njust text\n",
+        );
+        assert!(doc.notes.is_empty(), "{:?}", doc.notes);
+        assert_eq!(
+            tree(&doc),
+            [
+                (0, "document 1", ""),
+                (1, "base", "&base"),
+                (2, "x", "1"),
+                (1, "use", ""),
+                (2, "<<", "*base"),
+                (2, "y", "!!str 2"),
+                (1, "ref", "*base"),
+                (1, "complex", "value"),
+                (0, "document 2", ""),
+                (1, "[0]", "a"),
+                (0, "document 3", "just text"),
+            ]
+        );
+        // A billion laughs is its own few lines: aliases are never expanded.
+        let bomb = "a: &a [x, x]\nb: &b [*a, *a]\nc: &c [*b, *b]\nd: [*c, *c, *c, *c]\n";
+        assert!(tree(&yaml(bomb)).len() < 20);
+        // What it cannot follow opens by indentation, with the reason.
+        for bad in ["a: [1, 2\n", "a: \"open\n", "a: 1\n  stray: 2\nb\n"] {
+            let doc = yaml(bad);
+            assert!(doc.notes.iter().any(|n| n.contains("does not parse as YAML")), "{bad}: {:?}", doc.notes);
+            assert!(matches!(doc.body, Body::Tree { .. }));
+        }
+        let deep = (0..5000).map(|i| format!("{}k:\n", " ".repeat(i))).collect::<String>();
+        assert!(yaml(&deep).notes.iter().any(|n| n.contains("too deep")));
+        _ = yaml(&"- ".repeat(50_000));
+        _ = yaml(&"[".repeat(50_000));
+        // A closer of the wrong kind ends the parse; it never loops.
+        assert!(yaml("a: [1, }, 2]\n").notes[0].contains("stray closer"));
+        assert!(yaml("{a: 1, ]}\n").notes[0].contains("stray closer"));
+    }
+
+    #[test]
+    fn xml_comments_and_cdata_end_at_their_own_closers() {
+        let p = temp("c.xml", b"<a><!-- x > y --><b><![CDATA[1 < 2 > 0]]></b><c>&lt;tag&gt; &amp; more</c></a>");
+        let doc = read(&p, Some("xml")).unwrap();
+        assert_eq!(
+            tree(&doc),
+            [(0, "a", ""), (1, "#comment", "x > y"), (1, "b", "1 < 2 > 0"), (1, "c", "<tag> & more")]
+        );
+    }
+
+    #[test]
+    fn jsonl_is_a_table_of_like_objects_or_a_tree_of_lines() {
+        let p = temp("a.jsonl", b"{\"a\":1,\"b\":\"x\"}\n\n{\"a\":2}\n");
+        let doc = read(&p, Some("jsonl")).unwrap();
+        let Body::Table { columns, rows, total, .. } = &doc.body else { panic!("{:?}", doc.body) };
+        assert_eq!((columns.as_slice(), *total), (&["a".to_string(), "b".to_string()][..], 2));
+        assert_eq!(rows, &[vec!["1", "x"], vec!["2", ""]]);
+        // A line that is no object, or no JSON, keeps the tree of lines.
+        let p = temp("b.jsonl", b"{\"a\":1}\n[2]\nnot json\n");
         let doc = read(&p, Some("jsonl")).unwrap();
         let Body::Tree { nodes } = doc.body else { panic!("not a tree") };
-        assert!(nodes.iter().any(|n| n.label == "line 1"));
-        assert!(nodes.iter().any(|n| n.label == "line 2"));
+        assert!(
+            nodes.iter().any(|n| n.label == "line 1") && nodes.iter().any(|n| n.label.starts_with("line 3 (not JSON"))
+        );
     }
 
     /// A data file past the parse cap opens as its text, with the reason:

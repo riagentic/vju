@@ -101,13 +101,19 @@ impl Family {
             ),
             Family::Data => (
                 "Structured data",
-                "As a tree, keys in the file's own order. JSON5, JSONC and Hjson parse like JSON; a Jupyter \
-                 notebook reads as its page (markdown, code, outputs).",
+                "As a tree, keys in the file's own order, every number as written. JSON5, JSONC and Hjson parse \
+                 like JSON; a Jupyter notebook reads as its page (markdown, code, outputs). Binary \
+                 serializations (MessagePack, CBOR, BSON, UBJSON, property lists, Protocol Buffers, Bencode) \
+                 are decoded into the same tree; RON, KDL, HOCON, CSON, Java properties and registry files \
+                 parse into theirs; a feed shows its items as cards. A pickle is walked, never loaded: what it \
+                 would build and what it would import. GGUF and safetensors show their tensors.",
             ),
             Family::Table => (
                 "Tables",
                 "As a table: real quoting, the delimiter the rows agree on (`,` `;` tab `|`), a header row \
-                 when there is one.",
+                 when there is one. A translation catalog is source beside translation, with what is \
+                 untranslated counted; a dBase table, an ARFF dataset and a NumPy array show their rows; an \
+                 HTTP archive its requests; a sitemap its URLs; an access log and a system log their lines.",
             ),
             Family::Img => (
                 "Pictures",
@@ -476,7 +482,7 @@ const CORE: &[Format] = &[
     f("thrift", Family::Text, "text/x-thrift", "Thrift", &["thrift"]),
     f("gcode", Family::Text, "text/x-gcode", "G-code", &["gcode", "gco", "ngc"]),
     f("openscad", Family::Text, "text/x-openscad", "OpenSCAD", &["scad"]),
-    f("gettext", Family::Text, "text/x-gettext-translation", "gettext translation", &["po", "pot"]),
+    f("gettext", Family::Table, "text/x-gettext-translation", "gettext translation", &["po", "pot"]),
     f("autohotkey", Family::Text, "text/x-autohotkey", "AutoHotkey", &["ahk"]),
     f("applescript", Family::Text, "text/x-applescript", "AppleScript", &["applescript"]),
     f("nsis", Family::Text, "text/x-nsis", "Installer script", &["nsi", "nsh", "iss"]),
@@ -486,7 +492,7 @@ const CORE: &[Format] = &[
         Family::Data,
         "application/json",
         "JSON",
-        &["json", "gltf", "webmanifest", "jsonld", "har", "map", "topojson", "tfstate", "avsc", "code-workspace"],
+        &["json", "gltf", "webmanifest", "jsonld", "map", "topojson", "tfstate", "avsc", "code-workspace"],
     ),
     f("jsonl", Family::Data, "application/x-ndjson", "JSON lines", &["jsonl", "ndjson"]),
     f("geojson", Family::Data, "application/geo+json", "GeoJSON", &["geojson"]),
@@ -500,9 +506,6 @@ const CORE: &[Format] = &[
             "xsd",
             "xsl",
             "xslt",
-            "rss",
-            "atom",
-            "plist",
             "kml",
             "gpx",
             "fb2",
@@ -514,10 +517,6 @@ const CORE: &[Format] = &[
             "props",
             "targets",
             "nuspec",
-            "resx",
-            "xlf",
-            "xliff",
-            "opml",
             "dae",
             "x3d",
             "wsdl",
@@ -529,7 +528,6 @@ const CORE: &[Format] = &[
             "storyboard",
             "xib",
             "glade",
-            "tmx",
             "rdf",
             "owl",
             "urdf",
@@ -550,21 +548,7 @@ const CORE: &[Format] = &[
         Family::Data,
         "text/plain",
         "INI / config",
-        &[
-            "ini",
-            "cfg",
-            "conf",
-            "cnf",
-            "properties",
-            "reg",
-            "desktop",
-            "service",
-            "timer",
-            "socket",
-            "inf",
-            "url",
-            "ovpn",
-        ],
+        &["ini", "cfg", "conf", "cnf", "desktop", "service", "timer", "socket", "inf", "url", "ovpn"],
     ),
     f("env", Family::Data, "text/x-env", "Environment file", &["env"]),
     f("ipynb", Family::Data, "application/x-ipynb+json", "Jupyter notebook", &["ipynb"]),
@@ -800,9 +784,9 @@ const CORE: &[Format] = &[
     f("lnk", Family::Bin, "application/x-ms-shortcut", "Windows shortcut", &["lnk"]),
     f("kdbx", Family::Bin, "application/x-keepass2", "KeePass database", &["kdbx"]),
     f("jks", Family::Bin, "application/x-java-keystore", "Java keystore", &["jks", "keystore"]),
-    f("gguf", Family::Bin, "application/x-gguf", "GGUF model", &["gguf"]),
-    f("safetensors", Family::Bin, "application/x-safetensors", "Safetensors weights", &["safetensors"]),
-    f("npy", Family::Bin, "application/x-npy", "NumPy array", &["npy"]),
+    f("gguf", Family::Data, "application/x-gguf", "GGUF model", &["gguf"]),
+    f("safetensors", Family::Data, "application/x-safetensors", "Safetensors weights", &["safetensors"]),
+    f("npy", Family::Table, "application/x-npy", "NumPy array", &["npy"]),
     f("hdf5", Family::Bin, "application/x-hdf5", "HDF5 data", &["h5", "hdf5", "he5", "nc"]),
     f("shp", Family::Bin, "application/x-esri-shape", "Shapefile", &["shp", "shx"]),
     f("wasm", Family::Wasm, "application/wasm", "WebAssembly module", &["wasm"]),
@@ -877,7 +861,12 @@ const NAMES: &[(&str, &str)] = &[
 pub fn by_name(name: &str) -> Option<&'static Format> {
     let name = name.to_ascii_lowercase();
     let id = names().find(|(n, _)| *n == name).map(|(_, id)| id).or_else(|| {
-        // A variant keeps its family: `Dockerfile.dev`, `.env.local`.
+        // A variant keeps its family: `Dockerfile.dev`, `.env.local` —
+        // unless its extension is a format's own: `Makefile.toml` is TOML.
+        let (_, ext) = name.rsplit_once('.')?;
+        if by_ext(ext).is_some() {
+            return None;
+        }
         [("dockerfile.", "docker"), (".env.", "env"), ("makefile.", "make")]
             .into_iter()
             .find(|(prefix, _)| name.starts_with(prefix))
@@ -914,6 +903,7 @@ pub fn formats_md() -> String {
         for f in formats {
             let code = |exts: &[&str]| exts.iter().map(|e| format!("`.{e}`")).collect::<Vec<_>>().join(" ");
             let exts = match (f.exts, f.shares) {
+                ([], []) => "by its name or content".to_string(),
                 (own, []) => code(own),
                 ([], shared) => format!("{} by its content", code(shared)),
                 (own, shared) => format!("{}, and {} by its content", code(own), code(shared)),
@@ -1024,6 +1014,8 @@ mod tests {
         for (name, id) in NAMES {
             assert!(by_id(id).is_some(), "{name} names {id}, which is no format");
         }
+        // An extension that is a format's own says more than a prefix.
+        assert_eq!(of_name("Makefile.toml").unwrap().id, "toml");
     }
 
     /// Every format has a name, a MIME and a family; every extension finds
@@ -1038,8 +1030,10 @@ mod tests {
             for e in f.exts {
                 assert_eq!(by_ext(e).unwrap().id, f.id, "extension .{e} does not find {}", f.id);
             }
-            // A format no extension names says which ones it shares.
-            assert!(!f.exts.is_empty() || !f.shares.is_empty(), "{} has no extension", f.id);
+            // A format no extension names is named by a whole file name, or
+            // says which extensions it shares.
+            let named = names().any(|(_, id)| id == f.id);
+            assert!(!f.exts.is_empty() || !f.shares.is_empty() || named, "{} has no extension", f.id);
             for e in f.shares {
                 assert!(!f.exts.contains(e), "{} both owns and shares .{e}", f.id);
             }

@@ -1,10 +1,10 @@
 # Formats
 
-view opens **624 formats** (1163 extensions, 103 file names) in 19 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+view opens **661 formats** (1194 extensions, 111 file names) in 19 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
 
-## Text, code and prose (296)
+## Text, code and prose (295)
 
 As text, its lines numbered and its syntax coloured by the format's own grammar. Markdown, HTML and man pages are rendered (their source one key away); RTF is read as its plain text; a PostScript or EPS first page is drawn by Ghostscript when it is installed; an email names its sender, subject and date.
 
@@ -110,7 +110,6 @@ As text, its lines numbered and its syntax coloured by the format's own grammar.
 | Thrift | `.thrift` |
 | G-code | `.gcode` `.gco` `.ngc` |
 | OpenSCAD | `.scad` |
-| gettext translation | `.po` `.pot` |
 | AutoHotkey | `.ahk` |
 | AppleScript | `.applescript` |
 | Installer script | `.nsi` `.nsh` `.iss` |
@@ -307,33 +306,74 @@ As text, its lines numbered and its syntax coloured by the format's own grammar.
 | Haml template | `.haml` |
 | Slim template | `.slim` |
 
-## Structured data (11)
+## Structured data (34)
 
-As a tree, keys in the file's own order. JSON5, JSONC and Hjson parse like JSON; a Jupyter notebook reads as its page (markdown, code, outputs).
+As a tree, keys in the file's own order, every number as written. JSON5, JSONC and Hjson parse like JSON; a Jupyter notebook reads as its page (markdown, code, outputs). Binary serializations (MessagePack, CBOR, BSON, UBJSON, property lists, Protocol Buffers, Bencode) are decoded into the same tree; RON, KDL, HOCON, CSON, Java properties and registry files parse into theirs; a feed shows its items as cards. A pickle is walked, never loaded: what it would build and what it would import. GGUF and safetensors show their tensors.
 
 | format | extensions |
 |---|---|
-| JSON | `.json` `.gltf` `.webmanifest` `.jsonld` `.har` `.map` `.topojson` `.tfstate` `.avsc` `.code-workspace` |
+| JSON | `.json` `.gltf` `.webmanifest` `.jsonld` `.map` `.topojson` `.tfstate` `.avsc` `.code-workspace` |
 | JSON lines | `.jsonl` `.ndjson` |
 | GeoJSON | `.geojson` |
-| XML | `.xml` `.xsd` `.xsl` `.xslt` `.rss` `.atom` `.plist` `.kml` `.gpx` `.fb2` `.xaml` `.csproj` `.vbproj` `.fsproj` `.vcxproj` `.props` `.targets` `.nuspec` `.resx` `.xlf` `.xliff` `.opml` `.dae` `.x3d` `.wsdl` `.drawio` `.ui` `.qrc` `.pom` `.iml` `.storyboard` `.xib` `.glade` `.tmx` `.rdf` `.owl` `.urdf` `.ncx` `.opf` `.xmp` `.mpd` `.wxs` `.fodt` `.fods` `.fodp` |
+| XML | `.xml` `.xsd` `.xsl` `.xslt` `.kml` `.gpx` `.fb2` `.xaml` `.csproj` `.vbproj` `.fsproj` `.vcxproj` `.props` `.targets` `.nuspec` `.dae` `.x3d` `.wsdl` `.drawio` `.ui` `.qrc` `.pom` `.iml` `.storyboard` `.xib` `.glade` `.rdf` `.owl` `.urdf` `.ncx` `.opf` `.xmp` `.mpd` `.wxs` `.fodt` `.fods` `.fodp` |
 | TOML | `.toml` |
 | YAML | `.yaml` `.yml` |
-| INI / config | `.ini` `.cfg` `.conf` `.cnf` `.properties` `.reg` `.desktop` `.service` `.timer` `.socket` `.inf` `.url` `.ovpn` |
+| INI / config | `.ini` `.cfg` `.conf` `.cnf` `.desktop` `.service` `.timer` `.socket` `.inf` `.url` `.ovpn` |
 | Environment file | `.env` |
 | Jupyter notebook | `.ipynb` |
 | HJSON | `.hjson` |
 | JSON5 | `.json5` `.jsonc` |
+| GGUF model | `.gguf` |
+| Safetensors weights | `.safetensors` |
+| MessagePack | `.msgpack` `.mpk` |
+| CBOR | `.cbor` |
+| BSON | `.bson` |
+| UBJSON | `.ubj` `.ubjson` `.bjd` |
+| Property list | `.plist` `.stringsdict` |
+| Protocol Buffers message | `.binpb` `.pb` `.protobin` |
+| Bencode | `.bencode` |
+| Python pickle | `.pickle`, and `.pkl` by its content |
+| Mozilla LZ4 JSON | `.mozlz4` `.jsonlz4` `.baklz4` |
+| RON | `.ron` |
+| KDL | `.kdl` |
+| HOCON | `.hocon` |
+| CSON | `.cson` |
+| Java properties | `.properties` |
+| Registry export | `.reg` |
+| Registry hive | `.hiv` `.hive` |
+| Registry policy | `.pol` |
+| RSS feed | `.rss` |
+| Atom feed | `.atom` |
+| JSON Feed | by its name or content |
+| OPML outline | `.opml` |
 
-## Tables (3)
+## Tables (21)
 
-As a table: real quoting, the delimiter the rows agree on (`,` `;` tab `|`), a header row when there is one.
+As a table: real quoting, the delimiter the rows agree on (`,` `;` tab `|`), a header row when there is one. A translation catalog is source beside translation, with what is untranslated counted; a dBase table, an ARFF dataset and a NumPy array show their rows; an HTTP archive its requests; a sitemap its URLs; an access log and a system log their lines.
 
 | format | extensions |
 |---|---|
+| gettext translation | `.po` `.pot` |
 | CSV table | `.csv` |
 | TSV table | `.tsv` `.tab` |
 | Delimited table | `.psv` `.ssv` `.dsv` |
+| NumPy array | `.npy` |
+| Web server access log | `.log` by its content |
+| System log | `.log` by its content |
+| GNU recfile | `.rec` |
+| Sitemap | by its name or content |
+| HTTP archive | `.har` |
+| XLIFF translation | `.xlf` `.xliff` |
+| TMX translation memory | `.tmx` |
+| Qt translation source | `.ts` by its content |
+| .NET resources | `.resx` `.resw` |
+| Android string resources | by its name or content |
+| Apple strings | `.strings` |
+| Flutter ARB | `.arb` |
+| dBase table | `.dbf` |
+| ARFF dataset | `.arff` |
+| NumPy archive | `.npz` by its content |
+| gettext catalog (compiled) | `.mo` `.gmo` |
 
 ## Pictures (20)
 
@@ -661,7 +701,7 @@ As timed cues: each with its start, its end and its text, markup dropped and a s
 | GPAC timed text | `.ttxt` |
 | MPlayer subtitles | `.sub` by its content |
 
-## Executables and binary containers (45)
+## Executables and binary containers (42)
 
 The header's own facts (machine, version, sizes, counts), sections or streams where the format has them, else a hexdump of its first bytes.
 
@@ -707,9 +747,6 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | Windows shortcut | `.lnk` |
 | KeePass database | `.kdbx` |
 | Java keystore | `.jks` `.keystore` |
-| GGUF model | `.gguf` |
-| Safetensors weights | `.safetensors` |
-| NumPy array | `.npy` |
 | HDF5 data | `.h5` `.hdf5` `.he5` `.nc` |
 | Shapefile | `.shp` `.shx` |
 
@@ -870,3 +907,11 @@ Names that are a format by themselves, whatever their extension.
 | `earthfile` | Earthfile |
 | `kconfig` | Kconfig |
 | `cabal.project` | Cabal package |
+| `ntuser.dat` | Registry hive |
+| `usrclass.dat` | Registry hive |
+| `access.log` | Web server access log |
+| `access_log` | Web server access log |
+| `syslog` | System log |
+| `feed.json` | JSON Feed |
+| `sitemap.xml` | Sitemap |
+| `strings.xml` | Android string resources |
