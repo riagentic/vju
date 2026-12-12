@@ -623,9 +623,11 @@ const CORE: &[Format] = &[
         Family::Archive,
         "application/zip",
         "ZIP archive",
-        &["zip", "zipx", "cbz", "kmz", "appx", "msix", "egg", "sb3", "pk3", "usdz", "npz", "oxt"],
-    ),
-    f("tar", Family::Archive, "application/x-tar", "TAR archive", &["tar", "cbt", "ova", "gem"]),
+        &["zip", "zipx", "cbz", "kmz", "sb3", "pk3", "usdz", "npz", "oxt"],
+    )
+    // A self-extracting archive is a program by name, an archive by content.
+    .sharing(&["exe"]),
+    f("tar", Family::Archive, "application/x-tar", "TAR archive", &["tar", "cbt", "ova", "gem", "pax", "gtar", "ustar"]),
     f("gzip", Family::Archive, "application/gzip", "gzip archive", &["gz", "tgz", "unitypackage", "crate", "emz"]),
     f("bzip2", Family::Archive, "application/x-bzip2", "bzip2 archive", &["bz2", "tbz2", "tbz"]),
     f("xz", Family::Archive, "application/x-xz", "XZ archive", &["xz", "txz", "lzma"]),
@@ -652,8 +654,13 @@ const CORE: &[Format] = &[
     f("ipa", Family::Archive, "application/zip", "iOS app", &["ipa"]).kind_of("zip"),
     f("3mf", Family::Archive, "model/3mf", "3MF model", &["3mf"]).kind_of("zip"),
     f("dwf", Family::Archive, "model/vnd.dwf", "DWF drawing", &["dwf"]).kind_of("zip"),
-    f("arj", Family::Archive, "application/x-arj", "ARJ archive", &["arj"]),
+    f("arj", Family::Archive, "application/x-arj", "ARJ archive", &["arj"]).sharing(&["exe"]),
     f("lzh", Family::Archive, "application/x-lzh-compressed", "LHA archive", &["lzh", "lha"]),
+    // Taken over from the binary containers: read through its block map here.
+    f("vhd", Family::Archive, "application/x-vhd", "Virtual disk", &["vhd", "vhdx", "vmdk", "vdi", "qcow", "qcow2"]),
+    f("snap", Family::Archive, "application/vnd.squashfs", "SquashFS image", &["snap", "squashfs", "sqfs", "sfs"]),
+    f("pkg", Family::Archive, "application/x-newton-compatible-pkg", "macOS package", &["pkg", "mpkg", "xar", "safariextz"]),
+    f("wim", Family::Archive, "application/x-ms-wim", "Windows image", &["wim", "swm", "esd"]),
     // ---- office documents ----
     f(
         "docx",
@@ -746,7 +753,6 @@ const CORE: &[Format] = &[
     f("dex", Family::Bin, "application/x-dex", "Dalvik executable", &["dex"]),
     f("msi", Family::Bin, "application/x-msi", "Windows installer", &["msi"]),
     f("dmg", Family::Bin, "application/x-apple-diskimage", "macOS disk image", &["dmg"]),
-    f("pkg", Family::Bin, "application/x-newton-compatible-pkg", "macOS package", &["pkg", "mpkg"]),
     f("appimage", Family::Bin, "application/x-executable", "AppImage", &["appimage"]),
     f(
         "rom",
@@ -774,9 +780,6 @@ const CORE: &[Format] = &[
     f("orc", Family::Bin, "application/vnd.apache.orc", "ORC table", &["orc"]),
     f("pcap", Family::Bin, "application/vnd.tcpdump.pcap", "Packet capture", &["pcap", "pcapng", "cap"]),
     f("dcm", Family::Bin, "application/dicom", "DICOM image", &["dcm"]),
-    f("wim", Family::Bin, "application/x-ms-wim", "Windows image", &["wim", "swm", "esd"]),
-    f("vhd", Family::Bin, "application/x-vhd", "Virtual disk", &["vhd", "vhdx", "vmdk", "vdi", "qcow", "qcow2"]),
-    f("snap", Family::Bin, "application/x-snap", "Snap package", &["snap"]),
     f("mdb", Family::Bin, "application/x-msaccess", "Access database", &["mdb", "accdb"]),
     f("djvu", Family::Bin, "image/vnd.djvu", "DjVu document", &["djvu", "djv"]),
     f("chm", Family::Bin, "application/vnd.ms-htmlhelp", "CHM help", &["chm"]),

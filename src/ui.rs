@@ -646,6 +646,9 @@ mod document {
     }
 
     fn archive_view(entries: Vec<Entry>, peek: Option<view_doc::Peek>) -> View {
+        // What else the archive says of a member (its date, its rights)
+        // gets a column when one does.
+        let noted = entries.iter().any(|e| !e.note.is_empty());
         let rows = entries
             .into_iter()
             .enumerate()
@@ -658,6 +661,9 @@ mod document {
                         td { class: "num", "{size}" }
                         td { class: "num", "{packed}" }
                         td { "{e.method}" }
+                        if noted {
+                            td { class: "about", "{e.note}" }
+                        }
                     }
                 }
             })
@@ -666,7 +672,7 @@ mod document {
             div { class: "archive-body", "data-t": "archive",
                 div { class: "scroll",
                     table { class: "cells mono",
-                        thead { tr { th { "name" } th { "size" } th { "packed" } th { "method" } } }
+                        thead { tr { th { "name" } th { "size" } th { "packed" } th { "method" } if noted { th { "details" } } } }
                         tbody { {rows} }
                     }
                 }

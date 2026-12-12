@@ -1,6 +1,6 @@
 # Formats
 
-view opens **686 formats** (1222 extensions, 111 file names) in 19 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+view opens **725 formats** (1295 extensions, 119 file names) in 19 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
 
@@ -575,14 +575,14 @@ In a player, with duration, size, codecs, frame rate, tracks, chapters and tags 
 | Premiere Pro project | `.prproj` |
 | OpenShot project | `.osp` |
 
-## Archives and packages (29)
+## Archives and packages (72)
 
 As a list of members with sizes and methods, and the member that explains a package (a manifest, a control file). ZIP, TAR, cpio, ar, deb, RPM, ISO 9660 and the gzip, xz, lzma, bzip2, zstd, LZ4 and compress streams are read here; 7z, RAR, CAB, ARJ and LHA through the 7-Zip tool when it is installed.
 
 | format | extensions |
 |---|---|
-| ZIP archive | `.zip` `.zipx` `.cbz` `.kmz` `.appx` `.msix` `.egg` `.sb3` `.pk3` `.usdz` `.npz` `.oxt` |
-| TAR archive | `.tar` `.cbt` `.ova` `.gem` |
+| ZIP archive | `.zip` `.zipx` `.cbz` `.kmz` `.sb3` `.pk3` `.usdz` `.npz` `.oxt`, and `.exe` by its content |
+| TAR archive | `.tar` `.cbt` `.ova` `.gem` `.pax` `.gtar` `.ustar` |
 | gzip archive | `.gz` `.tgz` `.unitypackage` `.crate` `.emz` |
 | bzip2 archive | `.bz2` `.tbz2` `.tbz` |
 | XZ archive | `.xz` `.txz` `.lzma` |
@@ -608,8 +608,51 @@ As a list of members with sizes and methods, and the member that explains a pack
 | iOS app | `.ipa` |
 | 3MF model | `.3mf` |
 | DWF drawing | `.dwf` |
-| ARJ archive | `.arj` |
+| ARJ archive | `.arj`, and `.exe` by its content |
 | LHA archive | `.lzh` `.lha` |
+| Virtual disk | `.vhd` `.vhdx` `.vmdk` `.vdi` `.qcow` `.qcow2` |
+| SquashFS image | `.snap` `.squashfs` `.sqfs` `.sfs` |
+| macOS package | `.pkg` `.mpkg` `.xar` `.safariextz` |
+| Windows image | `.wim` `.swm` `.esd` |
+| lzip archive | `.lz` `.tlz` |
+| zlib stream | `.zz` `.zlib` |
+| Snappy stream | `.sz` |
+| lzop archive | `.lzo` `.tzo` |
+| bzip3 archive | `.bz3` `.tbz3` |
+| lrzip archive | `.lrz` |
+| rzip archive | `.rz` |
+| ZPAQ archive | `.zpaq` |
+| MS-DOS compressed file | `.ex_` `.dl_` `.sy_` |
+| dictzip data | `.dz` |
+| Python egg | `.egg` |
+| Web archive collection | `.wacz` |
+| Conda package | `.conda` |
+| Opkg package | `.ipk` `.opk` |
+| Java module | `.jmod` |
+| Windows app package | `.appx` `.msix` `.appxbundle` `.msixbundle` |
+| Android split-APK bundle | `.xapk` `.apks` `.apkm` |
+| FAT filesystem image | `.ima` `.vfd` `.fat`, and `.img` `.raw` `.dd` `.bin` by its content |
+| exFAT filesystem image | `.exfat`, and `.img` `.raw` `.dd` `.bin` by its content |
+| ext2/3/4 filesystem image | `.ext2` `.ext3` `.ext4`, and `.img` `.raw` `.dd` `.bin` by its content |
+| NTFS filesystem image | `.ntfs`, and `.img` `.raw` `.dd` `.bin` by its content |
+| XFS filesystem image | `.xfs`, and `.img` `.raw` `.dd` `.bin` by its content |
+| Btrfs filesystem image | `.btrfs`, and `.img` `.raw` `.dd` `.bin` by its content |
+| F2FS filesystem image | `.f2fs`, and `.img` `.raw` `.dd` `.bin` by its content |
+| cramfs image | `.cramfs`, and `.img` `.raw` `.dd` `.bin` by its content |
+| Partitioned disk image (MBR) | `.mbr`, and `.img` `.raw` `.dd` `.bin` `.vhd` `.vmdk` by its content |
+| Partitioned disk image (GPT) | `.gpt`, and `.img` `.raw` `.dd` `.bin` `.vhd` `.vmdk` by its content |
+| uuencoded file | `.uu` `.uue` |
+| Base64-encoded file | `.b64` `.base64` |
+| yEnc-encoded file | `.ync` `.yenc` |
+| BinHex-encoded file | `.hqx` |
+| Checksum list | `.md5` `.sha1` `.sha224` `.sha256` `.sha384` `.sha512` `.md5sum` `.sha1sum` `.sha256sum` `.sha512sum` `.b2sum` |
+| SFV checksum list | `.sfv` |
+| PAR2 recovery set | `.par2` |
+| NZB Usenet index | `.nzb` |
+| Web archive (WARC) | `.warc` |
+| asar archive | `.asar` |
+| Android backup | `.ab` |
+| Nix archive | `.nar` |
 
 ## Office documents and books (41)
 
@@ -728,7 +771,7 @@ As timed cues: each with its start, its end and its text, markup dropped and a s
 | GPAC timed text | `.ttxt` |
 | MPlayer subtitles | `.sub` by its content |
 
-## Executables and binary containers (40)
+## Executables and binary containers (36)
 
 The header's own facts (machine, version, sizes, counts), sections or streams where the format has them, else a hexdump of its first bytes.
 
@@ -743,7 +786,6 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | Dalvik executable | `.dex` |
 | Windows installer | `.msi` |
 | macOS disk image | `.dmg` |
-| macOS package | `.pkg` `.mpkg` |
 | AppImage | `.appimage` |
 | ROM image | `.nes` `.gba` `.gbc` `.gb` `.sfc` `.smc` `.n64` `.z64` `.nds` |
 | Binary data | `.bin` `.dat` `.img` `.raw` `.dump` `.mem` `.hex` |
@@ -759,9 +801,6 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | ORC table | `.orc` |
 | Packet capture | `.pcap` `.pcapng` `.cap` |
 | DICOM image | `.dcm` |
-| Windows image | `.wim` `.swm` `.esd` |
-| Virtual disk | `.vhd` `.vhdx` `.vmdk` `.vdi` `.qcow` `.qcow2` |
-| Snap package | `.snap` |
 | Access database | `.mdb` `.accdb` |
 | DjVu document | `.djvu` `.djv` |
 | CHM help | `.chm` |
@@ -932,6 +971,14 @@ Names that are a format by themselves, whatever their extension.
 | `earthfile` | Earthfile |
 | `kconfig` | Kconfig |
 | `cabal.project` | Cabal package |
+| `md5sums` | Checksum list |
+| `sha1sums` | Checksum list |
+| `sha256sums` | Checksum list |
+| `sha512sums` | Checksum list |
+| `b2sums` | Checksum list |
+| `checksums` | Checksum list |
+| `checksums.txt` | Checksum list |
+| `sha256sums.txt` | Checksum list |
 | `ntuser.dat` | Registry hive |
 | `usrclass.dat` | Registry hive |
 | `access.log` | Web server access log |

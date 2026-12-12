@@ -102,6 +102,7 @@ pre.code i::before {
   font-weight: 600;
 }
 .cells .num { width: 1%; white-space: nowrap; text-align: right; color: var(--aio-muted); font-variant-numeric: tabular-nums; }
+.cells .about { color: var(--aio-muted); white-space: nowrap; }
 .cells .amount { text-align: right; font-variant-numeric: tabular-nums; }
 .cells.mono { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; font-size: 12.5px; }
 

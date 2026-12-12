@@ -34,3 +34,5 @@ image = { version = "0.25", default-features = false, features = [
 lzma-rs = "0.3.0"
 bzip2-rs = "0.1.2"
 ruzstd = "0.9.1"
+# Brotli (RFC 7932) with its built-in dictionary: `.br` files, WOFF2 tables.
+brotli-decompressor = "5"
