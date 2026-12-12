@@ -1,6 +1,6 @@
 # Formats
 
-view opens **983 formats** (1638 extensions, 131 file names) in 21 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+view opens **1041 formats** (1725 extensions, 131 file names) in 23 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
 
@@ -301,16 +301,15 @@ As text, its lines numbered and its syntax coloured by the format's own grammar.
 | Haml template | `.haml` |
 | Slim template | `.slim` |
 
-## Structured data (34)
+## Structured data (33)
 
 As a tree, keys in the file's own order, every number as written. JSON5, JSONC and Hjson parse like JSON; a Jupyter notebook reads as its page (markdown, code, outputs). Binary serializations (MessagePack, CBOR, BSON, UBJSON, property lists, Protocol Buffers, Bencode) are decoded into the same tree; RON, KDL, HOCON, CSON, Java properties and registry files parse into theirs; a feed shows its items as cards. A pickle is walked, never loaded: what it would build and what it would import. GGUF and safetensors show their tensors.
 
 | format | extensions |
 |---|---|
-| JSON | `.json` `.webmanifest` `.jsonld` `.map` `.topojson` `.tfstate` `.avsc` `.code-workspace` |
+| JSON | `.json` `.webmanifest` `.jsonld` `.map` `.tfstate` `.avsc` `.code-workspace` |
 | JSON lines | `.jsonl` `.ndjson` |
-| GeoJSON | `.geojson` |
-| XML | `.xml` `.xsd` `.xsl` `.xslt` `.kml` `.gpx` `.xaml` `.csproj` `.vbproj` `.fsproj` `.vcxproj` `.props` `.targets` `.nuspec` `.wsdl` `.drawio` `.ui` `.qrc` `.pom` `.iml` `.storyboard` `.xib` `.glade` `.rdf` `.owl` `.urdf` `.ncx` `.opf` `.xmp` `.mpd` `.wxs` |
+| XML | `.xml` `.xsd` `.xsl` `.xslt` `.xaml` `.csproj` `.vbproj` `.fsproj` `.vcxproj` `.props` `.targets` `.nuspec` `.wsdl` `.drawio` `.ui` `.qrc` `.pom` `.iml` `.storyboard` `.xib` `.glade` `.rdf` `.owl` `.urdf` `.ncx` `.opf` `.xmp` `.mpd` `.wxs` |
 | TOML | `.toml` |
 | YAML | `.yaml` `.yml` |
 | INI / config | `.ini` `.cfg` `.conf` `.cnf` `.desktop` `.service` `.timer` `.socket` `.inf` `.url` `.ovpn` |
@@ -669,7 +668,7 @@ As a list of members with sizes and methods, and the member that explains a pack
 
 | format | extensions |
 |---|---|
-| ZIP archive | `.zip` `.zipx` `.kmz` `.sb3` `.pk3` `.usdz` `.npz` `.oxt`, and `.exe` by its content |
+| ZIP archive | `.zip` `.zipx` `.sb3` `.pk3` `.usdz` `.npz` `.oxt`, and `.exe` by its content |
 | TAR archive | `.tar` `.ova` `.gem` `.pax` `.gtar` `.ustar` |
 | gzip archive | `.gz` `.tgz` `.unitypackage` `.crate` `.emz` |
 | bzip2 archive | `.bz2` `.tbz2` `.tbz` |
@@ -862,7 +861,7 @@ As timed cues: each with its start, its end and its text, markup dropped and a s
 | GPAC timed text | `.ttxt` |
 | MPlayer subtitles | `.sub` by its content |
 
-## Executables and binary containers (31)
+## Executables and binary containers (29)
 
 The header's own facts (machine, version, sizes, counts), sections or streams where the format has them, else a hexdump of its first bytes.
 
@@ -886,7 +885,6 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | Avro data | `.avro` |
 | ORC table | `.orc` |
 | Packet capture | `.pcap` `.pcapng` `.cap` |
-| DICOM image | `.dcm` |
 | Access database | `.mdb` `.accdb` |
 | DjVu document | `.djvu` `.djv` |
 | CHM help | `.chm` |
@@ -898,7 +896,6 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | KeePass database | `.kdbx` |
 | Java keystore | `.jks` `.keystore` |
 | HDF5 data | `.h5` `.hdf5` `.he5` `.nc` |
-| Shapefile | `.shp` `.shx` |
 
 ## WebAssembly (1)
 
@@ -954,6 +951,81 @@ Its pages, drawn by Poppler when it is installed, and their text; the text alone
 | format | extensions |
 |---|---|
 | PDF document | `.pdf` |
+
+## Maps and geodata (23)
+
+As a map drawn from the file's own shapes — points, lines and areas on a graticule with a scale bar and a few names — with its bounds, counts and names beside it. A track (GPX, TCX, FIT, IGC, NMEA, OziExplorer) also says its length, climb, times and speed; a shapefile reads the `.dbf` and `.prj` beside it; an OpenStreetMap extract draws its ways; a LAS cloud is seen from above; elevation grids are shaded relief inside their coordinates. PMTiles and LASzip say their header's facts; a coordinate system is a tree of its definition; a world file explains its six numbers.
+
+| format | extensions |
+|---|---|
+| GPX track | `.gpx`, and `.xml` by its content |
+| KML map | `.kml`, and `.xml` by its content |
+| KMZ map | `.kmz`, and `.zip` by its content |
+| GeoJSON | `.geojson` `.geojsonl` `.geojsons`, and `.json` by its content |
+| TopoJSON | `.topojson`, and `.json` by its content |
+| GML features | `.gml`, and `.xml` by its content |
+| OpenStreetMap XML | `.osm`, and `.xml` by its content |
+| Garmin TCX activity | `.tcx`, and `.xml` by its content |
+| WKT geometry | `.wkt`, and `.txt` by its content |
+| IGC flight log | `.igc` |
+| NMEA log | `.nmea`, and `.txt` `.log` by its content |
+| OziExplorer track or waypoints | `.wpt`, and `.plt` by its content |
+| Shapefile | `.shp` `.shx` |
+| Garmin FIT activity | `.fit` |
+| WKB geometry | `.wkb` |
+| OpenStreetMap PBF | `.pbf` |
+| PMTiles archive | `.pmtiles` |
+| LAS point cloud | `.las` `.laz` |
+| SRTM elevation | `.hgt` |
+| ESRI ASCII grid | `.asc` by its content |
+| Surfer grid | `.grd` |
+| Coordinate system | `.prj` |
+| World file | `.tfw` `.pgw` `.jgw` `.gfw` `.bpw`, and `.wld` by its content |
+
+## Science (38)
+
+What the file measures or describes, read from its own records. A protein or nucleic acid (PDB, mmCIF) is drawn as its backbone, one colour a chain, with its title, method, resolution and chains. A molecule (Molfile, SDF, MOL2, XYZ, CML) is drawn as a chemist draws it — a skeletal formula from its atoms and bonds — with its formula and weight; an SDF of many structures is a table of them with their data fields. A JCAMP-DX spectrum is drawn as a plot with its axes; a CIF says its cell and symmetry and lists its atom sites. Sequences (FASTA, FASTQ, 2bit, GenBank, EMBL), alignments (SAM, BAM), variants (VCF), intervals and features (BED, GFF, GTF) are tables of their records with the file's totals: lengths, N50, GC content, quality encoding, mapped reads, kinds of variant. A Newick file is its tree. SMILES, InChI, PQR, GROMACS and Mascot peak lists are tables. A FITS file lists its HDUs and draws its first image in grey between its 1st and 99th percentiles (a spectrum as a line), else shows its first table; a VOTable is its first table, a ROOT file its keys, a set of orbital elements one row a satellite with its period and altitudes. A DICOM file says how its picture was made and draws it (plain, run-length packed or baseline JPEG); a NIfTI, Analyze, NRRD or MetaImage volume is drawn by its three middle slices; an EDF or BDF recording as its traces, a lane a signal. What names a patient, a study or a place, and every date, is never shown: the view says it is withheld. A gzipped file opens as what it holds.
+
+| format | extensions |
+|---|---|
+| FASTA sequences | `.fasta` `.fa` `.fna` `.faa` `.ffn` `.frn` `.fas` `.a2m` `.a3m`, and `.txt` `.gz` by its content |
+| FASTQ reads | `.fastq` `.fq`, and `.txt` `.gz` by its content |
+| FASTA index | `.fai` |
+| 2bit genome | `.2bit` |
+| GenBank record | `.gbk` `.genbank` `.gbff` `.gpff`, and `.gb` `.txt` `.gz` by its content |
+| EMBL record | `.embl`, and `.txt` `.dat` by its content |
+| SAM alignments | `.sam`, and `.txt` by its content |
+| BAM alignments | `.bam` |
+| VCF variants | `.vcf` `.gz` by its content |
+| BED intervals | `.bed` `.bedgraph` `.bdg`, and `.txt` `.gz` by its content |
+| GFF features | `.gff` `.gff3`, and `.txt` `.gz` by its content |
+| GTF features | `.gtf`, and `.txt` `.gz` by its content |
+| Newick tree | `.nwk` `.newick` `.tre` `.tree`, and `.txt` by its content |
+| PDB structure | `.pdb` `.ent`, and `.txt` `.gz` by its content |
+| mmCIF structure | `.mmcif` `.mcif`, and `.cif` `.gz` by its content |
+| MDL Molfile | `.mol`, and `.txt` by its content |
+| SDF structures | `.sdf` `.sd`, and `.txt` by its content |
+| Tripos MOL2 | `.mol2` |
+| XYZ molecule | `.xyz`, and `.txt` by its content |
+| Chemical Markup Language | `.cml`, and `.xml` by its content |
+| SMILES list | `.smiles`, and `.smi` `.txt` by its content |
+| InChI identifiers | `.inchi`, and `.txt` by its content |
+| PQR structure | `.pqr` |
+| GROMACS structure | `.gro` |
+| CIF crystal structure | `.cif`, and `.txt` by its content |
+| JCAMP-DX spectrum | `.jdx` `.dx` `.jcamp` `.jcm`, and `.txt` by its content |
+| Mascot peak list | `.mgf`, and `.txt` by its content |
+| DICOM image | `.dcm` `.dicom` |
+| NIfTI volume | `.nii`, and `.hdr` `.gz` by its content |
+| Analyze 7.5 volume | `.hdr` by its content |
+| NRRD volume | `.nrrd` `.nhdr` |
+| MetaImage volume | `.mha` `.mhd` |
+| EDF biosignal recording | `.edf` |
+| BDF biosignal recording | `.bdf` |
+| FITS data | `.fits` `.fts`, and `.fit` `.gz` by its content |
+| VOTable | `.vot` `.votable`, and `.xml` by its content |
+| ROOT file | `.root` |
+| Orbital elements (TLE) | `.tle`, and `.txt` by its content |
 
 ## Games and emulation (149)
 

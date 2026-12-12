@@ -216,11 +216,33 @@ impl Family {
             }
             Family::Geo => (
                 "Maps and geodata",
-                "A track, a route or a set of shapes drawn as a map, with its bounds, counts and names.",
+                "As a map drawn from the file's own shapes — points, lines and areas on a graticule with a scale \
+                 bar and a few names — with its bounds, counts and names beside it. A track (GPX, TCX, FIT, IGC, \
+                 NMEA, OziExplorer) also says its length, climb, times and speed; a shapefile reads the `.dbf` \
+                 and `.prj` beside it; an OpenStreetMap extract draws its ways; a LAS cloud is seen from above; \
+                 elevation grids are shaded relief inside their coordinates. PMTiles and LASzip say their \
+                 header's facts; a coordinate system is a tree of its definition; a world file explains its \
+                 six numbers.",
             ),
             Family::Sci => (
                 "Science",
-                "What the file measures or describes, read from its own records: sequences, molecules, spectra, images of the sky, instrument data.",
+                "What the file measures or describes, read from its own records. A protein or nucleic acid \
+                 (PDB, mmCIF) is drawn as its backbone, one colour a chain, with its title, method, resolution \
+                 and chains. A molecule (Molfile, SDF, MOL2, XYZ, CML) is drawn as a chemist draws it — a \
+                 skeletal formula from its atoms and bonds — with its formula and weight; an SDF of many \
+                 structures is a table of them with their data fields. A JCAMP-DX spectrum is drawn as a plot \
+                 with its axes; a CIF says its cell and symmetry and lists its atom sites. Sequences (FASTA, \
+                 FASTQ, 2bit, GenBank, EMBL), alignments (SAM, BAM), variants (VCF), intervals and features \
+                 (BED, GFF, GTF) are tables of their records with the file's totals: lengths, N50, GC content, \
+                 quality encoding, mapped reads, kinds of variant. A Newick file is its tree. SMILES, InChI, \
+                 PQR, GROMACS and Mascot peak lists are tables. A FITS file lists its HDUs and draws its first image in grey \
+                 between its 1st and 99th percentiles (a spectrum as a line), else shows its first table; a \
+                 VOTable is its first table, a ROOT file its keys, a set of orbital elements one row a \
+                 satellite with its period and altitudes. A DICOM file says how its picture was made and \
+                 draws it (plain, run-length packed or baseline JPEG); a NIfTI, Analyze, NRRD or MetaImage \
+                 volume is drawn by its three middle slices; an EDF or BDF recording as its traces, a lane a \
+                 signal. What names a patient, a study or a place, and every date, is never shown: the view \
+                 says it is withheld. A gzipped file opens as what it holds.",
             ),
             Family::Game => (
                 "Games and emulation",
@@ -534,10 +556,9 @@ const CORE: &[Format] = &[
         Family::Data,
         "application/json",
         "JSON",
-        &["json", "webmanifest", "jsonld", "map", "topojson", "tfstate", "avsc", "code-workspace"],
+        &["json", "webmanifest", "jsonld", "map", "tfstate", "avsc", "code-workspace"],
     ),
     f("jsonl", Family::Data, "application/x-ndjson", "JSON lines", &["jsonl", "ndjson"]),
-    f("geojson", Family::Data, "application/geo+json", "GeoJSON", &["geojson"]),
     f(
         "xml",
         Family::Data,
@@ -548,8 +569,6 @@ const CORE: &[Format] = &[
             "xsd",
             "xsl",
             "xslt",
-            "kml",
-            "gpx",
             "xaml",
             "csproj",
             "vbproj",
@@ -659,7 +678,7 @@ const CORE: &[Format] = &[
         Family::Archive,
         "application/zip",
         "ZIP archive",
-        &["zip", "zipx", "kmz", "sb3", "pk3", "usdz", "npz", "oxt"],
+        &["zip", "zipx", "sb3", "pk3", "usdz", "npz", "oxt"],
     )
     // A self-extracting archive is a program by name, an archive by content.
     .sharing(&["exe"]),
@@ -807,7 +826,6 @@ const CORE: &[Format] = &[
     f("avro", Family::Bin, "application/avro", "Avro data", &["avro"]),
     f("orc", Family::Bin, "application/vnd.apache.orc", "ORC table", &["orc"]),
     f("pcap", Family::Bin, "application/vnd.tcpdump.pcap", "Packet capture", &["pcap", "pcapng", "cap"]),
-    f("dcm", Family::Bin, "application/dicom", "DICOM image", &["dcm"]),
     f("mdb", Family::Bin, "application/x-msaccess", "Access database", &["mdb", "accdb"]),
     f("djvu", Family::Bin, "image/vnd.djvu", "DjVu document", &["djvu", "djv"]),
     f("chm", Family::Bin, "application/vnd.ms-htmlhelp", "CHM help", &["chm"]),
@@ -822,7 +840,6 @@ const CORE: &[Format] = &[
     f("safetensors", Family::Data, "application/x-safetensors", "Safetensors weights", &["safetensors"]),
     f("npy", Family::Table, "application/x-npy", "NumPy array", &["npy"]),
     f("hdf5", Family::Bin, "application/x-hdf5", "HDF5 data", &["h5", "hdf5", "he5", "nc"]),
-    f("shp", Family::Bin, "application/x-esri-shape", "Shapefile", &["shp", "shx"]),
     f("wasm", Family::Wasm, "application/wasm", "WebAssembly module", &["wasm"]),
     f("torrent", Family::Torrent, "application/x-bittorrent", "BitTorrent file", &["torrent"]),
     f("diff", Family::Diff, "text/x-diff", "Diff / patch", &["diff", "patch"]),

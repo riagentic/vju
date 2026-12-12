@@ -311,6 +311,11 @@ fn core_magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
             best = Some(("key", "application/pkcs8", "a DER private key (PKCS #8)"));
         }
     }
+    // A shapefile's spatial index opens as the shapefile does, then says
+    // -400 where that has zeros.
+    if best.map(|(id, ..)| id) == Some("shp") && m.get(4..8) == Some(b"\xff\xff\xfe\x70") {
+        best = None;
+    }
     // An AppImage is an ELF whose header carries its own magic at 8.
     if best.map(|(id, ..)| id) == Some("elf") && m.len() >= 11 && &m[8..10] == b"AI" && matches!(m[10], 1 | 2) {
         best = Some(("appimage", "application/x-appimage", "AppImage header"));
@@ -821,6 +826,12 @@ fn refuted(id: &str, head: &[u8]) -> bool {
         "step" => head.len() > 64 && !says(b"ISO-10303") && !says(b"HEADER;"),
         // A Commodore or CPC tape has the name of a drill's program.
         "obj" | "gcode" => !is_text(head),
+        // A SMILES list is `.smi` too; an entity file of a DTD `.ent`.
+        "sami" => std::str::from_utf8(&head[..head.len().min(2048)])
+            .ok()
+            .and_then(|t| crate::chem::smiles_atoms(t.split_whitespace().next()?))
+            .is_some(),
+        "pdb" => says(b"<!") || says(b"<?XML"),
         // Formats whose first bytes are fixed: a name alone is no proof
         // (words under such a name are told, and called a mismatch).
         // Apple's and TLS private keys are `.p8` too.
@@ -985,6 +996,11 @@ mod tests {
             detect_name(&[0, 0, 1, 0, 8, 0, 9, 9, 9, 9, 0, 0, 9, 9, 9, 9, 9, 9, 1, 0, 0, 0], "a.lut").format.id,
             "bin"
         );
+        assert_eq!(detect_name(b"CC(=O)Oc1ccccc1C(=O)O aspirin\n", "a.smi").format.id, "smiles");
+        assert_eq!(detect_name(b"<SAMI><BODY><SYNC Start=1><P>hi", "a.smi").format.id, "sami");
+        assert_eq!(detect_name(b"<!-- entities -->\n<!ENTITY a \"b\">\n", "a.ent").format.id, "txt");
+        assert_eq!(detect_name(b"30.0\n0.0\n0.0\n-30.0\n440720.0\n3751320.0\n", "a.wld").format.id, "worldfile");
+        assert_eq!(detect_name(b"\0\0\x27\x0a\xff\xff\xfe\x70\0\0\0\0", "a.sbn").format.id, "bin");
         assert_ne!(detect_name(b"\x1d\x00,COMMANDO\0\0\x01\xff\x02", "a.tap").format.id, "gcode");
         let script = "/* a tapset */\nprobe kernel.function(\"vfs_read\") { printf(\"%s\", execname()) }\n";
         assert_eq!(detect_name(script.as_bytes(), "io.stp").format.id, "txt");
