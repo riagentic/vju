@@ -1,28 +1,28 @@
 # Formats
 
-view opens **432 formats** (834 extensions, 47 file names) in 19 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+view opens **624 formats** (1163 extensions, 103 file names) in 19 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
 
-## Text, code and prose (104)
+## Text, code and prose (296)
 
-As text. Markdown and HTML are rendered; RTF is read as its plain text; a PostScript or EPS first page is drawn by Ghostscript when it is installed; an email names its sender, subject and date.
+As text, its lines numbered and its syntax coloured by the format's own grammar. Markdown, HTML and man pages are rendered (their source one key away); RTF is read as its plain text; a PostScript or EPS first page is drawn by Ghostscript when it is installed; an email names its sender, subject and date.
 
 | format | extensions |
 |---|---|
-| Plain text | `.txt` `.text` `.log` `.nfo` `.me` `.man` `.readme` `.out` `.err` `.lst` `.1` `.2` `.3` `.4` `.5` `.6` `.7` `.8` `.9` |
-| Markdown | `.md` `.markdown` `.mdown` `.mkdn` `.mkd` `.mdx` |
+| Plain text | `.txt` `.text` `.log` `.nfo` `.me` `.readme` `.out` `.err` `.lst` |
+| Markdown | `.md` `.markdown` `.mdown` `.mkdn` `.mkd` `.mdx` `.qmd` |
 | reStructuredText | `.rst` |
 | AsciiDoc | `.adoc` `.asciidoc` |
 | Org mode | `.org` |
-| TeX / LaTeX | `.tex` `.latex` `.ltx` `.bib` |
+| TeX / LaTeX | `.tex` `.latex` `.ltx` `.sty` `.dtx` |
 | Rich Text | `.rtf` |
 | PostScript / EPS | `.ps` `.eps` `.ai` |
 | STEP model | `.step` `.stp` |
 | IGES model | `.iges` `.igs` |
 | Email message | `.eml` `.mbox` |
 | HTML | `.html` `.htm` `.xhtml` `.shtml` `.mht` `.mhtml` |
-| CSS | `.css` |
+| CSS | `.css` `.pcss` |
 | Sass / SCSS | `.scss` `.sass` |
 | Less | `.less` |
 | JavaScript | `.js` `.mjs` `.cjs` |
@@ -30,76 +30,76 @@ As text. Markdown and HTML are rendered; RTF is read as its plain text; a PostSc
 | JSX | `.jsx` |
 | TSX | `.tsx` |
 | C source | `.c` `.h` |
-| C++ source | `.cpp` `.cxx` `.cc` `.hpp` `.hxx` `.hh` |
+| C++ source | `.cpp` `.cxx` `.cc` `.hpp` `.hxx` `.hh` `.c++` `.h++` `.ipp` `.tpp` `.inl` `.cu` `.cuh` `.ino` |
 | Rust source | `.rs` |
 | Go source | `.go` |
 | Python source | `.py` `.pyw` `.pyi` |
-| Ruby source | `.rb` `.rake` `.gemspec` |
+| Ruby source | `.rb` `.rake` `.gemspec` `.ru` `.podspec` `.rbw` |
 | PHP source | `.php` `.phtml` |
 | Java source | `.java` |
 | Kotlin source | `.kt` `.kts` |
 | Swift source | `.swift` |
 | C# source | `.cs` |
 | F# source | `.fs` `.fsx` `.fsi` |
-| SQL | `.sql` |
-| Shell script | `.sh` `.bash` `.zsh` `.fish` `.ksh` `.csh` `.command` |
+| SQL | `.sql` `.ddl` `.pgsql` `.psql` `.mysql` `.plsql` |
+| Shell script | `.sh` `.bash` `.zsh` `.ksh` `.command` `.ash` `.dash` `.bats` |
 | PowerShell | `.ps1` `.psm1` `.psd1` |
 | Batch file | `.bat` `.cmd` |
-| Lua source | `.lua` |
+| Lua source | `.lua` `.rockspec` |
 | Perl source | `.pl` `.pm` |
 | Vim script | `.vim` |
-| Assembly | `.asm` `.s` `.nasm` |
+| Assembly | `.asm` `.s` `.nasm` `.masm` `.fasm` |
 | Makefile | `.mk` `.make` `.mak` |
 | CMake | `.cmake` |
 | Gradle | `.gradle` |
 | Protocol Buffers | `.proto` |
-| GraphQL | `.graphql` `.gql` |
+| GraphQL | `.graphql` `.gql` `.graphqls` |
 | R source | `.r` `.rmd` |
 | Objective-C | `.m` `.mm` |
 | Visual Basic | `.vb` `.vbs` `.bas` `.cls` |
-| Pascal | `.pas` `.pp` |
-| Erlang | `.erl` `.hrl` |
+| Pascal | `.pas` `.dpr` `.lpr` |
+| Erlang | `.erl` `.hrl` `.escript` |
 | Elixir | `.ex` `.exs` |
-| Haskell | `.hs` `.lhs` |
+| Haskell | `.hs` `.lhs` `.hsc` |
 | OCaml | `.ml` `.mli` |
 | Clojure | `.clj` `.cljs` `.cljc` `.edn` |
-| Scala | `.scala` `.sc` |
-| Terraform / HCL | `.tf` `.tfvars` `.hcl` |
+| Scala | `.scala` `.sc` `.sbt` |
+| Terraform / HCL | `.tf` `.tfvars` `.hcl` `.nomad` |
 | Nix | `.nix` |
-| Zig | `.zig` |
+| Zig | `.zig` `.zon` |
 | Dart | `.dart` |
-| D | `.d` |
-| AWK | `.awk` |
-| Tcl | `.tcl` |
-| COBOL | `.cob` `.cbl` `.cpy` |
-| Ada | `.adb` `.ads` |
+| D | `.d` `.di` |
+| AWK | `.awk` `.gawk` |
+| Tcl | `.tcl` `.tk` |
+| COBOL | `.cob` `.cbl` `.cpy` `.cobol` |
+| Ada | `.adb` `.ads` `.ada` |
 | Vala | `.vala` `.vapi` |
 | Prolog | `.prolog` `.pro` |
-| GLSL shader | `.glsl` `.vert` `.frag` `.comp` `.geom` |
+| GLSL shader | `.glsl` `.vert` `.frag` `.comp` `.geom` `.tesc` `.tese` |
 | WGSL shader | `.wgsl` |
-| HLSL shader | `.hlsl` `.fx` `.fxh` |
+| HLSL shader | `.hlsl` `.fx` `.fxh` `.hlsli` `.cginc` |
 | Solidity | `.sol` |
-| Nim | `.nim` |
+| Nim | `.nim` `.nims` `.nimble` |
 | Crystal | `.cr` |
 | Haxe | `.hx` |
 | Processing | `.pde` |
-| QML | `.qml` |
-| WebAssembly text | `.wat` |
+| QML | `.qml` `.qbs` |
+| WebAssembly text | `.wat` `.wast` |
 | HTTP message | `.http` `.rest` |
 | To-do list | `.todo` |
 | Dockerfile | `.dockerfile` `.containerfile` |
 | Julia | `.jl` |
-| Groovy | `.groovy` `.gvy` |
-| Lisp | `.lisp` `.lsp` `.cl` `.el` |
-| Scheme / Racket | `.scm` `.ss` `.rkt` |
-| Fortran | `.f` `.for` `.f90` `.f95` `.f03` `.f08` |
-| Verilog / SystemVerilog | `.v` `.vh` `.sv` `.svh` |
+| Groovy | `.groovy` `.gvy` `.gsh` |
+| Lisp | `.lisp` `.lsp` `.cl` |
+| Scheme | `.scm` `.ss` `.sld` `.sls` |
+| Fortran | `.f` `.for` `.f90` `.f95` `.f03` `.f08` `.f77` `.fpp` |
+| Verilog | `.v` `.vh` |
 | VHDL | `.vhdl` |
 | Elm | `.elm` |
 | Svelte component | `.svelte` |
 | Vue component | `.vue` |
 | Astro component | `.astro` |
-| Template | `.j2` `.jinja` `.jinja2` `.hbs` `.handlebars` `.mustache` `.ejs` `.erb` `.twig` `.liquid` `.njk` `.pug` `.haml` |
+| Go template | `.tmpl` `.gotmpl` `.gohtml` |
 | Starlark / Bazel | `.bzl` `.bazel` `.star` |
 | Justfile | `.just` |
 | Ninja build | `.ninja` |
@@ -114,6 +114,198 @@ As text. Markdown and HTML are rendered; RTF is read as its plain text; a PostSc
 | AutoHotkey | `.ahk` |
 | AppleScript | `.applescript` |
 | Installer script | `.nsi` `.nsh` `.iss` |
+| Fish script | `.fish` |
+| C shell script | `.csh` `.tcsh` |
+| Nushell script | `.nu` |
+| Elvish script | `.elv` |
+| Xonsh script | `.xsh` `.xonsh` |
+| Cython | `.pyx` `.pxd` `.pxi` |
+| Mojo | `.mojo` |
+| Vyper | `.vy` |
+| Hy | `.hy` |
+| Fennel | `.fnl` |
+| Janet | `.janet` |
+| CoffeeScript | `.coffee` |
+| LiveScript | `.ls` |
+| ActionScript | `.as` |
+| ReScript | `.res` `.resi` |
+| Reason | `.re` `.rei` |
+| Jsonnet | `.jsonnet` `.libsonnet` |
+| Imba | `.imba` |
+| OpenCL C | `.opencl` |
+| Metal shader | `.metal` |
+| SystemVerilog | `.sv` `.svh` |
+| C3 | `.c3` `.c3i` `.c3t` |
+| Carbon | `.carbon` |
+| Chapel | `.chpl` |
+| Odin | `.odin` |
+| Hare | `.ha` |
+| V | `.vsh` `.vv` |
+| Gleam | `.gleam` |
+| Pony | `.pony` |
+| Hack | `.hack` `.hhi` |
+| Apex | `.apex` `.trigger` |
+| Ballerina | `.bal` |
+| Squirrel | `.nut` |
+| Wren | `.wren` |
+| Pike | `.pike` `.pmod` |
+| SourcePawn | `.sp` `.sma` |
+| Linden Scripting Language | `.lsl` |
+| UnrealScript | `.uc` |
+| Maya Embedded Language | `.mel` |
+| POV-Ray scene | `.pov` |
+| Unity ShaderLab | `.shader` |
+| Godot shader | `.gdshader` `.gdshaderinc` |
+| Q# | `.qs` |
+| Dafny | `.dfy` |
+| Linker script | `.ld` `.lds` |
+| Windows resource script | `.rc` `.rc2` |
+| LLVM TableGen | `.td` |
+| Standard ML | `.sml` `.fun` |
+| Coq | `.coq` |
+| Idris | `.idr` `.lidr` |
+| Agda | `.agda` |
+| F* | `.fst` `.fsti` |
+| Isabelle theory | `.thy` |
+| Dhall | `.dhall` |
+| Koka | `.kk` |
+| Roc | `.roc` |
+| Unison | `.u` |
+| Futhark | `.fut` |
+| TLA+ | `.tla` |
+| Emacs Lisp | `.el` |
+| Racket | `.rkt` `.rktl` `.rktd` |
+| SMT-LIB | `.smt2` `.smt` |
+| PDDL | `.pddl` |
+| APL | `.apl` `.dyalog` |
+| J | `.ijs` |
+| BQN | `.bqn` |
+| Uiua | `.ua` |
+| Eiffel | `.e` |
+| Smalltalk | `.st` |
+| Forth | `.fth` `.4th` `.forth` |
+| Factor | `.factor` |
+| Logo | `.logo` `.lgo` |
+| REXX | `.rexx` `.rex` |
+| Io | `.io` |
+| MoonScript | `.moon` |
+| Luau | `.luau` |
+| Teal | `.tl` |
+| MATLAB / Octave | `.matlab` |
+| Scilab | `.sci` `.sce` |
+| Stata | `.do` `.ado` |
+| SAS | `.sas` |
+| Wolfram Language | `.wl` `.wls` |
+| Gnuplot script | `.gp` `.gnuplot` `.gpi` |
+| MiniZinc | `.mzn` `.dzn` |
+| GAMS | `.gms` |
+| LLVM IR | `.ll` |
+| MLIR | `.mlir` |
+| Smali | `.smali` |
+| CIL assembly | `.il` |
+| Devicetree source | `.dts` `.dtsi` |
+| SPICE netlist | `.cir` `.ckt` `.spice` |
+| ABAP | `.abap` |
+| Harbour / xBase | `.hb` |
+| PL/I | `.pli` `.pl1` |
+| JCL | `.jcl` |
+| AutoIt | `.au3` |
+| MAXScript | `.ms` `.mcr` |
+| SuperCollider | `.scd` |
+| ChucK | `.ck` |
+| Faust | `.dsp` |
+| Ren'Py script | `.rpy` |
+| Inform 7 | `.ni` `.i7x` |
+| nginx configuration | `.nginx` `.nginxconf` `.vhost` |
+| Apache configuration | `.htaccess` |
+| Caddyfile | `.caddyfile` |
+| Crontab | `.cron` `.crontab` |
+| Ignore file | `.gitignore` `.dockerignore` `.npmignore` `.eslintignore` `.prettierignore` `.hgignore` `.stylelintignore` `.vscodeignore` `.gcloudignore` `.helmignore` |
+| Git attributes | `.gitattributes` |
+| Hosts file | `.hosts` |
+| tmux configuration | `.tmux` |
+| X resources | `.xresources` `.xdefaults` |
+| Readline configuration | `.inputrc` |
+| DNS zone file | `.zone` |
+| Varnish configuration | `.vcl` |
+| RPM spec | `.spec` |
+| Gentoo ebuild | `.ebuild` `.eclass` |
+| BitBake recipe | `.bb` `.bbappend` `.bbclass` |
+| Earthfile | `.earth` |
+| Kconfig | `.kconfig` |
+| GN build | `.gn` `.gni` |
+| Cabal package | `.cabal` |
+| opam package | `.opam` |
+| Puppet manifest | `.pp` |
+| Bicep | `.bicep` |
+| Pkl | `.pkl` |
+| Module definition | `.def` |
+| sed script | `.sed` |
+| jq filter | `.jq` |
+| Rego policy | `.rego` |
+| Gherkin feature | `.feature` |
+| Robot Framework | `.robot` `.resource` |
+| Prisma schema | `.prisma` |
+| Cypher query | `.cypher` `.cql` |
+| SPARQL query | `.rq` `.sparql` |
+| PromQL | `.promql` |
+| Kusto query | `.kql` `.csl` |
+| EdgeQL | `.edgeql` `.esdl` |
+| XQuery | `.xq` `.xquery` `.xqy` |
+| Cap'n Proto schema | `.capnp` |
+| FlatBuffers schema | `.fbs` |
+| Avro IDL | `.avdl` |
+| Smithy model | `.smithy` |
+| ASN.1 | `.asn` `.asn1` |
+| WebAssembly interface (WIT) | `.wit` |
+| Interface definition (IDL) | `.idl` `.webidl` `.midl` |
+| EBNF grammar | `.ebnf` `.bnf` `.abnf` |
+| PEG grammar | `.peg` `.pegjs` `.peggy` |
+| Lex grammar | `.l` `.lex` |
+| Yacc grammar | `.y` `.yacc` `.yy` |
+| ANTLR grammar | `.g4` |
+| RELAX NG compact | `.rnc` |
+| roff / man page | `.roff` `.man` `.mdoc` `.nroff` `.troff` `.1` `.2` `.3` `.4` `.5` `.6` `.7` `.8` `.9` |
+| Texinfo | `.texi` `.texinfo` `.txi` |
+| BibTeX | `.bib` `.bibtex` |
+| Textile | `.textile` |
+| MediaWiki | `.mediawiki` `.wiki` `.wikitext` |
+| Creole | `.creole` |
+| Perl POD | `.pod` |
+| RDoc | `.rdoc` |
+| Djot | `.dj` `.djot` |
+| Gemtext | `.gmi` `.gemini` |
+| Fountain screenplay | `.fountain` `.spmd` |
+| BBCode | `.bbcode` |
+| SGML | `.sgml` `.sgm` |
+| DTD | `.dtd` |
+| Typst | `.typ` |
+| Graphviz DOT | `.gv` |
+| PlantUML | `.puml` `.plantuml` `.pu` `.iuml` |
+| Mermaid diagram | `.mmd` `.mermaid` |
+| ABC notation | `.abc` |
+| LilyPond | `.ly` `.ily` |
+| RIS citations | `.ris` |
+| Ledger journal | `.ledger` `.hledger` |
+| Beancount | `.beancount` `.bean` |
+| Twee story | `.twee` `.tw` |
+| Ink story | `.ink` |
+| Jinja template | `.j2` `.jinja` `.jinja2` |
+| Nunjucks template | `.njk` |
+| Twig template | `.twig` |
+| Liquid template | `.liquid` |
+| Handlebars template | `.hbs` `.handlebars` |
+| Mustache template | `.mustache` |
+| EJS template | `.ejs` |
+| ERB template | `.erb` `.rhtml` |
+| EEx template | `.eex` `.heex` `.leex` |
+| JSP page | `.jsp` |
+| Classic ASP page | `.asp` `.asa` |
+| ASP.NET page | `.aspx` `.ascx` `.master` |
+| FreeMarker template | `.ftl` `.ftlh` |
+| Pug template | `.pug` `.jade` |
+| Haml template | `.haml` |
+| Slim template | `.slim` |
 
 ## Structured data (11)
 
@@ -124,10 +316,10 @@ As a tree, keys in the file's own order. JSON5, JSONC and Hjson parse like JSON;
 | JSON | `.json` `.gltf` `.webmanifest` `.jsonld` `.har` `.map` `.topojson` `.tfstate` `.avsc` `.code-workspace` |
 | JSON lines | `.jsonl` `.ndjson` |
 | GeoJSON | `.geojson` |
-| XML | `.xml` `.xsd` `.xsl` `.xslt` `.rss` `.atom` `.plist` `.kml` `.gpx` `.fb2` `.xspf` `.xaml` `.csproj` `.vbproj` `.fsproj` `.vcxproj` `.props` `.targets` `.nuspec` `.resx` `.xlf` `.xliff` `.opml` `.dae` `.x3d` `.wsdl` `.musicxml` `.drawio` `.ui` `.qrc` `.pom` `.iml` `.storyboard` `.xib` `.glade` `.tmx` `.rdf` `.owl` `.urdf` `.ncx` `.opf` `.smil` `.ttml` `.dfxp` `.xmp` `.mpd` `.wxs` `.fodt` `.fods` `.fodp` |
+| XML | `.xml` `.xsd` `.xsl` `.xslt` `.rss` `.atom` `.plist` `.kml` `.gpx` `.fb2` `.xaml` `.csproj` `.vbproj` `.fsproj` `.vcxproj` `.props` `.targets` `.nuspec` `.resx` `.xlf` `.xliff` `.opml` `.dae` `.x3d` `.wsdl` `.drawio` `.ui` `.qrc` `.pom` `.iml` `.storyboard` `.xib` `.glade` `.tmx` `.rdf` `.owl` `.urdf` `.ncx` `.opf` `.xmp` `.mpd` `.wxs` `.fodt` `.fods` `.fodp` |
 | TOML | `.toml` |
 | YAML | `.yaml` `.yml` |
-| INI / config | `.ini` `.cfg` `.conf` `.cnf` `.properties` `.reg` `.pls` `.desktop` `.service` `.timer` `.socket` `.inf` `.url` `.ovpn` |
+| INI / config | `.ini` `.cfg` `.conf` `.cnf` `.properties` `.reg` `.desktop` `.service` `.timer` `.socket` `.inf` `.url` `.ovpn` |
 | Environment file | `.env` |
 | Jupyter notebook | `.ipynb` |
 | HJSON | `.hjson` |
@@ -210,7 +402,7 @@ In a player, with duration, size, codecs, frame rate, tracks, chapters and tags 
 | AIFF audio | `.aiff` `.aif` |
 | MIDI | `.mid` `.midi` `.kar` |
 | AMR audio | `.amr` |
-| MPEG transport stream | `.m2ts` `.m2t` `.trp` `.tp` |
+| MPEG transport stream | `.m2ts` `.m2t` `.trp` `.tp`, and `.ts` by its content |
 | RealMedia | `.rm` `.rmvb` `.ra` |
 | MXF video | `.mxf` |
 | Dolby Digital audio | `.ac3` |
@@ -229,7 +421,7 @@ In a player, with duration, size, codecs, frame rate, tracks, chapters and tags 
 | Amiga 8SVX audio | `.8svx` `.16sv` `.svx` |
 | GSM 06.10 audio | `.gsm` |
 | Speex audio | `.spx` |
-| DTS audio | `.dts` |
+| DTS audio | `.dts` by its content |
 | Dolby TrueHD audio | `.thd` `.truehd` |
 | Meridian Lossless audio | `.mlp` |
 | Dolby Digital Plus audio | `.eac3` `.ec3` |
@@ -254,7 +446,7 @@ In a player, with duration, size, codecs, frame rate, tracks, chapters and tags 
 | AV1 video stream | `.obu` |
 | MPEG video stream | `.m2v` `.m1v` `.mpv` |
 | Dirac video stream | `.drc` |
-| NUT video | `.nut` |
+| NUT video | `.nut` by its content |
 | IVF video | `.ivf` |
 | YUV4MPEG video | `.y4m` |
 | DV video | `.dv` `.dif` |
@@ -287,7 +479,7 @@ In a player, with duration, size, codecs, frame rate, tracks, chapters and tags 
 | Commodore 64 SID tune | `.sid` `.psid` `.rsid` |
 | NES sound file | `.nsf` |
 | Extended NES sound file | `.nsfe` |
-| SNES SPC700 sound file | by its content |
+| SNES SPC700 sound file | `.spc` by its content |
 | Game Boy sound file | `.gbs` |
 | Video Game Music log | `.vgm` |
 | Video Game Music log (gzipped) | `.vgz` |
@@ -308,23 +500,23 @@ In a player, with duration, size, codecs, frame rate, tracks, chapters and tags 
 | Nintendo DS sound file (2SF) | `.2sf` `.mini2sf` |
 | Nintendo DS sound file (NCSF) | `.ncsf` `.minincsf` |
 | Capcom QSound file (QSF) | `.qsf` `.miniqsf` |
-| PLS playlist | by its content |
-| XSPF playlist | by its content |
+| PLS playlist | `.pls` |
+| XSPF playlist | `.xspf` |
 | JSPF playlist | `.jspf` |
 | ASX playlist | `.asx` `.wax` `.wvx` |
 | Windows Media playlist | `.wpl` `.zpl` |
 | Winamp playlist | `.b4s` |
-| SMIL presentation | by its content |
+| SMIL presentation | `.smil` |
 | RealAudio metafile | `.ram` |
 | PotPlayer playlist | `.dpl` |
 | Media Player Classic playlist | `.mpcpl` |
 | AIMP playlist | `.aimppl4` |
-| MusicXML score | by its content |
+| MusicXML score | `.musicxml` |
 | Compressed MusicXML score | `.mxl` |
 | MuseScore score | `.mscx` |
 | MuseScore score (compressed) | `.mscz` |
 | Guitar Pro tab | `.gp3` `.gp4` `.gp5` |
-| Guitar Pro 7 tab | `.gp` |
+| Guitar Pro 7 tab | `.gp` by its content |
 | Power Tab document | `.ptb` |
 | Finale document | `.musx` |
 | NoteWorthy Composer score | `.nwctxt` |
@@ -423,12 +615,12 @@ Field by field: a certificate's subject, issuer, validity, key, names and SHA-25
 | X.509 certificate | `.crt` `.cer` |
 | DER certificate | `.der` |
 | PKCS#12 bundle | `.p12` `.pfx` |
-| PEM key | by its content |
+| PEM key | `.key` by its content |
 | Certificate request | `.csr` |
 | Revocation list | `.crl` |
 | PKCS#7 bundle | `.p7b` `.p7c` `.p7s` `.p7m` |
 | PGP data | `.asc` `.gpg` `.pgp` `.sig` |
-| SSH public key | by its content |
+| SSH public key | `.pub` by its content |
 
 ## Databases (1)
 
@@ -451,23 +643,23 @@ As timed cues: each with its start, its end and its text, markup dropped and a s
 | MicroDVD subtitles | `.sub` |
 | MPL2 subtitles | `.mpl` |
 | SAMI subtitles | `.smi` `.sami` |
-| TTML subtitles | `.itt` |
-| SubViewer subtitles | by its content |
+| TTML subtitles | `.ttml` `.dfxp` `.itt` |
+| SubViewer subtitles | `.sub` `.txt` by its content |
 | YouTube SBV subtitles | `.sbv` |
 | Scenarist closed captions | `.scc` |
-| EBU STL subtitles | by its content |
-| Spruce STL subtitles | by its content |
+| EBU STL subtitles | `.stl` by its content |
+| Spruce STL subtitles | `.stl` by its content |
 | Universal Subtitle Format | `.usf` |
 | JACOsub subtitles | `.jss` |
 | RealText subtitles | `.rt` |
 | PJS subtitles | `.pjs` |
-| VPlayer subtitles | by its content |
+| VPlayer subtitles | `.txt` by its content |
 | AQTitle subtitles | `.aqt` |
-| QuickTime text | by its content |
-| VobSub subtitles | `.idx` |
+| QuickTime text | `.txt` by its content |
+| VobSub subtitles | `.idx`, and `.sub` by its content |
 | PGS subtitles | `.sup` |
 | GPAC timed text | `.ttxt` |
-| MPlayer subtitles | by its content |
+| MPlayer subtitles | `.sub` by its content |
 
 ## Executables and binary containers (45)
 
@@ -622,3 +814,59 @@ Names that are a format by themselves, whatever their extension.
 | `.vimrc` | Vim script |
 | `go.mod` | Plain text |
 | `go.sum` | Plain text |
+| `buck` | Starlark / Bazel |
+| `tiltfile` | Starlark / Bazel |
+| `snakefile` | Python source |
+| `wscript` | Python source |
+| `sconscript` | Python source |
+| `makefile.am` | Makefile |
+| `makefile.in` | Makefile |
+| `kbuild` | Makefile |
+| `.zlogin` | Shell script |
+| `.zlogout` | Shell script |
+| `.bash_logout` | Shell script |
+| `.kshrc` | Shell script |
+| `.cshrc` | C shell script |
+| `.tcshrc` | C shell script |
+| `.login` | C shell script |
+| `.emacs` | Emacs Lisp |
+| `.gvimrc` | Vim script |
+| `_vimrc` | Vim script |
+| `.exrc` | Vim script |
+| `guardfile` | Ruby source |
+| `capfile` | Ruby source |
+| `thorfile` | Ruby source |
+| `berksfile` | Ruby source |
+| `fastfile` | Ruby source |
+| `appfile` | Ruby source |
+| `dangerfile` | Ruby source |
+| `mix.lock` | Elixir |
+| `rebar.config` | Erlang |
+| `.justfile` | Justfile |
+| `nginx.conf` | nginx configuration |
+| `.htaccess` | Apache configuration |
+| `httpd.conf` | Apache configuration |
+| `apache2.conf` | Apache configuration |
+| `caddyfile` | Caddyfile |
+| `crontab` | Crontab |
+| `.gitignore` | Ignore file |
+| `.dockerignore` | Ignore file |
+| `.npmignore` | Ignore file |
+| `.eslintignore` | Ignore file |
+| `.prettierignore` | Ignore file |
+| `.hgignore` | Ignore file |
+| `.ignore` | Ignore file |
+| `.gcloudignore` | Ignore file |
+| `.helmignore` | Ignore file |
+| `.vscodeignore` | Ignore file |
+| `.stylelintignore` | Ignore file |
+| `.gitattributes` | Git attributes |
+| `hosts` | Hosts file |
+| `.tmux.conf` | tmux configuration |
+| `tmux.conf` | tmux configuration |
+| `.xresources` | X resources |
+| `.xdefaults` | X resources |
+| `.inputrc` | Readline configuration |
+| `earthfile` | Earthfile |
+| `kconfig` | Kconfig |
+| `cabal.project` | Cabal package |

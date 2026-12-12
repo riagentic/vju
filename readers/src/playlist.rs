@@ -1048,8 +1048,10 @@ mod tests {
         assert_eq!(doc.summary, "XSPF playlist · 2 entries · 1:30");
         assert_eq!(meta(&doc, "title"), "Mix & more");
         assert_eq!(rows(&doc)[0], ["1", "One", "Ada", "LP", "1:30", "file:///a.mp3"]);
-        // The name alone is the core's: XML that is no playlist stays XML.
-        assert_eq!(id(b"<?xml version=\"1.0\"?><x/>", "a.xspf"), "xml");
+        // XML with another root goes by its name, and lists nothing.
+        let other = b"<?xml version=\"1.0\"?><x/>";
+        assert_eq!(id(other, "a.xspf"), "xspf");
+        assert_eq!(open("a.xspf", other).summary, "XSPF playlist \u{b7} 0 entries");
         let j = br#"{"playlist":{"title":"J","track":[{"location":["http://example.org/a"],"title":"One","duration":2000}]}}"#;
         assert_eq!(id(j, "a.jspf"), "jspf");
         assert_eq!(id(j, "a.json"), "jspf");

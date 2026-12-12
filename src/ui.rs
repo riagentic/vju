@@ -213,6 +213,8 @@ fn Waiting() -> View {
 /// The file's own bytes: text, or a hexdump of a binary's start.
 #[component]
 fn Source(path: String) -> View {
+    // The name says which language the text is coloured as.
+    let lang = view_doc::registry::of_name(&file_name(&path)).map(|f| f.id).unwrap_or_default();
     let read = resource(move || {
         let path = path.clone();
         async move {
@@ -229,14 +231,14 @@ fn Source(path: String) -> View {
         }
     });
     rsx! {
-        Suspense { fallback: rsx! { Waiting {} }, Sourced { read } }
+        Suspense { fallback: rsx! { Waiting {} }, Sourced { read, lang } }
     }
 }
 
 #[component]
-fn Sourced(read: Prop<Resource<Result<Body, String>>>) -> View {
+fn Sourced(read: Prop<Resource<Result<Body, String>>>, lang: &'static str) -> View {
     match read.with(|r| *r).suspend()? {
-        Ok(Body::Text { text, .. }) => rsx! { pre { class: "pre", "data-t": "source", {text} } },
+        Ok(Body::Text { text, .. }) => code("source", &text, lang),
         Ok(Body::Hex { lines, .. }) => rsx! { pre { class: "pre hex", "data-t": "source", {lines.join("\n")} } },
         Ok(_) => rsx! {},
         Err(why) => problem(why),
@@ -251,6 +253,16 @@ fn Loading(read: Prop<Resource<Result<Read, String>>>, meta: bool) -> View {
         Ok(read) => document::body(read.doc),
         Err(why) => problem(why),
     }
+}
+
+/// Text as code: every line numbered, its tokens coloured as `lang`
+/// reads them (`view_doc::highlight`). The page is made of the text
+/// escaped, so nothing a file holds is markup; `--digits` is the width
+/// the line numbers take.
+fn code(t: &'static str, text: &str, lang: &str) -> View {
+    let digits = text.lines().count().max(1).to_string().len();
+    let html = view_doc::highlight::page(text, lang);
+    rsx! { pre { class: "pre code", "data-t": t, style: "--digits: {digits}", dangerous_inner_html: html } }
 }
 
 fn problem(why: String) -> View {
@@ -344,12 +356,9 @@ mod document {
     /// One body, by kind: the reader decided, the window paints.
     fn content(name: String, body: Body) -> View {
         match body {
-            Body::Text { text, mono, .. } => rsx! {
-                pre { class: if mono { "pre" } else { "pre prose" }, "data-t": "text", {text} }
-            },
-            Body::Markdown { source } => rsx! {
-                div { class: "md", "data-t": "md", aio::kit::Markdown { source } }
-            },
+            Body::Text { text, lang, mono: true, .. } => code("text", &text, lang.as_deref().unwrap_or_default()),
+            Body::Text { text, .. } => rsx! { pre { class: "pre prose", "data-t": "text", {text} } },
+            Body::Markdown { source } => markdown(&source),
             Body::Html { html } => rsx! {
                 iframe { class: "html", "data-t": "html", sandbox: "allow-same-origin", srcdoc: "{html}" }
             },
@@ -389,6 +398,28 @@ mod document {
             },
             Body::None => rsx! { div { "data-t": "nothing" } },
         }
+    }
+
+    /// Markdown, its fenced code coloured: the prose between the fences
+    /// is the kit's safe Markdown, a fence the same tokens the text view
+    /// shows.
+    fn markdown(source: &str) -> View {
+        use view_doc::highlight::{Piece, fences, inline};
+        let pieces = fences(source)
+            .into_iter()
+            .enumerate()
+            .map(|(i, piece)| match piece {
+                Piece::Prose(prose) => {
+                    let source = prose.to_string();
+                    rsx! { aio::kit::Markdown { key: "{i}", source } }
+                }
+                Piece::Code { lang, text } => {
+                    let html = inline(text, lang);
+                    rsx! { pre { key: "{i}", class: "aio-md__pre", code { class: "code", dangerous_inner_html: html } } }
+                }
+            })
+            .collect::<Vec<_>>();
+        rsx! { div { class: "md", "data-t": "md", {pieces} } }
     }
 
     /// A picture at its own size: the window takes the picture's size

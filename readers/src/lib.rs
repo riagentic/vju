@@ -41,6 +41,7 @@ pub mod sqlite;
 pub mod sub;
 pub mod table;
 pub mod text;
+pub mod text_roff;
 pub mod torrent;
 pub mod tracker;
 pub mod util;

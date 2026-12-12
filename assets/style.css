@@ -47,6 +47,42 @@ html, body, #main { height: 100%; margin: 0; }
 .prose { line-height: 1.6; white-space: pre-wrap; padding: 20px 28px; max-width: 74rem; margin: 0 auto; }
 .hex { white-space: pre; }
 
+/* --- code: numbered lines, coloured tokens (doc/src/highlight.rs) --- */
+/* A block (`.k`) is 100 lines: one out of sight is not laid out, so a
+   100 000-line file scrolls as a short one does. Each line starts with an
+   empty `<i n="7">`; its number is drawn in the block's left padding, at
+   the line's own height, and is never selected or copied. */
+pre.code { padding: 14px 0; tab-size: 4; }
+pre.code .k {
+  position: relative;
+  padding: 0 18px 0 calc(var(--digits, 1) * 1ch + 32px);
+  content-visibility: auto;
+  contain-intrinsic-size: auto 155em;
+}
+pre.code i::before {
+  content: attr(n);
+  position: absolute;
+  left: 0;
+  width: calc(var(--digits, 1) * 1ch + 16px);
+  text-align: right;
+  font-style: normal;
+  color: var(--aio-muted);
+  user-select: none;
+}
+/* The tokens, light and dark: each at least 4.5:1 on the surface. */
+.code .tc { color: light-dark(#5f6871, #9da5ad); font-style: italic; }
+.code .ts { color: light-dark(#0a3069, #a5d6ff); }
+.code .tn, .code .tl, .code .ta { color: light-dark(#0550ae, #79c0ff); }
+.code .tk { color: light-dark(#cf222e, #ff7b72); }
+.code .tt { color: light-dark(#953800, #ffa657); }
+.code .tb { color: light-dark(#1b7c83, #56d4dd); }
+.code .tf { color: light-dark(#8250df, #d2a8ff); }
+.code .tv { color: light-dark(#9a6700, #e3b341); }
+.code .to { color: light-dark(#57606a, #9aa4af); }
+.code .tg, .code .ty { color: light-dark(#116329, #7ee787); }
+.code .tm { color: light-dark(#bf3989, #f778ba); }
+.code .th { color: light-dark(#0550ae, #79c0ff); font-weight: 600; }
+
 /* --- tables --- (`.cells`, never `.grid`: that name is the framework's own layout class) */
 .scroll { overflow: auto; }
 .cells { border-collapse: collapse; width: 100%; font-size: 13px; }

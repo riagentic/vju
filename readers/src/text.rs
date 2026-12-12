@@ -6,31 +6,6 @@ use crate::schema::{Body, Doc};
 use crate::util;
 use std::path::Path;
 
-/// The language tag for a text format: what a viewer uses for syntax
-/// highlighting's plain mode and the metadata line.
-fn lang_of(format: &str) -> &'static str {
-    match format {
-        "rust" => "rust",
-        "python" => "python",
-        "javascript" | "jsx" => "javascript",
-        "typescript" | "tsx" => "typescript",
-        "c" | "cpp" | "csharp" | "objc" | "fsharp" => "c",
-        "java" | "kotlin" | "scala" | "dart" | "solidity" => "java",
-        "go" => "go",
-        "shell" | "powershell" | "batch" => "shell",
-        "sql" => "sql",
-        "html" | "xml" | "svg" => "html",
-        "css" | "scss" | "less" => "css",
-        "json" | "jsonl" | "geojson" | "ipynb" => "json",
-        "yaml" => "yaml",
-        "toml" => "toml",
-        "ini" | "env" => "ini",
-        "make" | "cmake" => "make",
-        "tex" => "tex",
-        _ => "text",
-    }
-}
-
 /// How much of a big text file the body reads: enough to fill
 /// [`TEXT_CAP`] after decoding in any encoding, so a huge log opens from its
 /// head instead of being loaded whole. A file this size or smaller is read
@@ -146,10 +121,13 @@ pub fn core(
     size: u64,
     bytes: &[u8],
 ) -> (Doc, String) {
-    let fmt = registry::by_id(id).unwrap_or_else(|| registry::by_id("txt").unwrap());
     let (decoded, encoding) = util::decode(bytes);
     let text = util::lf(&decoded);
     let (text, cut) = util::cap_text(&text);
+    // An extension two languages share: the text says which of them.
+    let kin = kin(id, &name, &text);
+    let (id, named) = (kin.unwrap_or(id), named.filter(|_| kin.is_none()));
+    let fmt = registry::by_id(id).unwrap_or_else(|| registry::by_id("txt").unwrap());
     let lines = text.lines().count();
     let mut doc = fmt
         .for_file(path, name, size)
@@ -162,6 +140,9 @@ pub fn core(
     }
     if bytes.is_empty() {
         doc = doc.note("the file is empty");
+    }
+    if text.len() > view_doc::highlight::CAP && !matches!(id, "markdown" | "html" | "rtf") {
+        doc = doc.note("only the first megabyte is coloured");
     }
     // A file whose name says one text format and whose content is another
     // (a `.py` holding JSON) is still read; the view says so.
@@ -183,20 +164,58 @@ pub fn core(
     if id == "eml" {
         doc = mail_meta(doc, &text, fmt.label());
     }
-    if id == "m3u" {
-        let entries = text.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#')).count();
-        doc = doc.meta("entries", entries.to_string());
+    // A man page reads as its page; its source stays one key away (s).
+    let page = (id == "roff").then(|| crate::text_roff::markdown(&text)).flatten();
+    if page.is_some() {
+        doc = doc.note("a man page, rendered; s shows its source");
     }
     let body = match id {
+        "roff" if page.is_some() => Body::Markdown { source: page.unwrap_or_default() },
         "markdown" => Body::Markdown { source: text.clone() },
         "html" => Body::Html { html: text.clone() },
         "rtf" => {
             let lines = text.lines().count();
             Body::Text { text: text.clone(), lang: None, mono: false, lines }
         }
-        _ => Body::Text { text: text.clone(), lang: Some(lang_of(id).into()), mono: true, lines },
+        // The format is the language the window colours the text as
+        // (`view_doc::highlight`).
+        _ => Body::Text { text: text.clone(), lang: Some(fmt.id.into()), mono: true, lines },
     };
     (doc.body(body), text)
+}
+
+/// The language of a file whose extension two languages share, when the
+/// text is the other one's: `.m` is Objective-C's and MATLAB's, `.pl`
+/// Perl's and Prolog's, `.v` Verilog's, Coq's and V's, `.cls` Visual
+/// Basic's and LaTeX's, `.pp` Puppet's and Free Pascal's. Only lines that one of them alone writes decide;
+/// `None` leaves the format as it was named.
+fn kin(id: &str, name: &str, text: &str) -> Option<&'static str> {
+    let ext = name.rsplit_once('.').map(|(_, e)| e.to_ascii_lowercase())?;
+    let lines = || text.lines().take(400).map(str::trim_start);
+    let any = |leads: &[&str]| lines().any(|l| leads.iter().any(|lead| l.starts_with(lead)));
+    match (id, ext.as_str()) {
+        ("objc", "m") => (!any(&["#import", "#include", "@interface", "@implementation", "@end", "//", "/*"])
+            && any(&["function ", "function[", "classdef ", "%"]))
+        .then_some("matlab"),
+        ("perl", "pl") => (!any(&["use ", "my ", "sub ", "package ", "#!", "$", "print "])
+            && lines().any(|l| l.contains(":-") && l.ends_with(['.', ','])))
+        .then_some("prolog"),
+        ("verilog", "v") if any(&["endmodule", "`timescale", "`include"]) => None,
+        ("verilog", "v") if any(&["Require ", "Theorem ", "Lemma ", "Definition ", "Inductive ", "Fixpoint "]) => {
+            Some("coq")
+        }
+        ("verilog", "v") => any(&["fn ", "module main", "import "]).then_some("vlang"),
+        // Free Pascal's units share `.pp` with Puppet's manifests.
+        ("puppet", "pp") => {
+            let low = text.get(..text.len().min(4096)).unwrap_or_default().to_ascii_lowercase();
+            ["program ", "unit ", "library ", "{$", "uses "]
+                .iter()
+                .any(|l| low.trim_start().starts_with(l))
+                .then_some("pascal")
+        }
+        ("vb", "cls") => any(&["\\NeedsTeXFormat", "\\ProvidesClass", "\\LoadClass"]).then_some("tex"),
+        _ => None,
+    }
 }
 
 /// An email's own header: who, to whom, about what, when — each with
@@ -501,6 +520,41 @@ mod tests {
             b"From a@x Mon Jan  1 2026\nSubject: one\n\nbody\n\nFrom b@x Mon Jan  1 2026\nSubject: two\n\nbody\n";
         let p = temp("a.mbox", mbox);
         assert_eq!(read(&p, Some("eml")).unwrap().summary, "Email message · 2 messages");
+    }
+
+    /// A man page is rendered; a `.1` that is no page stays text.
+    #[test]
+    fn a_man_page_is_rendered_and_other_text_is_not() {
+        let p = temp("ls.1", b".TH LS 1\n.SH NAME\nls \\- list\n");
+        let doc = read(&p, Some("roff")).unwrap();
+        assert!(matches!(doc.body, Body::Markdown { ref source } if source.starts_with("# LS(1)")), "{:?}", doc.body);
+        assert!(doc.notes.iter().any(|n| n.contains("rendered")), "{:?}", doc.notes);
+        let p = temp("app.log.1", b"rotated log line\n");
+        assert!(matches!(read(&p, Some("roff")).unwrap().body, Body::Text { .. }));
+    }
+
+    /// An extension two languages share opens as the one its text is.
+    #[test]
+    fn a_shared_extension_reads_as_the_language_its_text_is() {
+        for (name, asked, text, want) in [
+            ("a.m", "objc", "% area\nfunction y = f(x)\n  y = x';\nend\n", "matlab"),
+            ("a.m", "objc", "#import <Foundation/Foundation.h>\n@interface A\n@end\n", "objc"),
+            ("a.pl", "perl", "parent(X, Y) :- father(X, Y).\n", "prolog"),
+            ("a.pl", "perl", "use strict;\nmy $x = 1;\n", "perl"),
+            ("a.v", "verilog", "module m;\nendmodule\n", "verilog"),
+            ("a.v", "verilog", "Require Import Arith.\nTheorem t : True.\n", "coq"),
+            ("a.v", "verilog", "module main\nfn main() {}\n", "vlang"),
+            ("a.cls", "vb", "\\NeedsTeXFormat{LaTeX2e}\n\\ProvidesClass{x}\n", "tex"),
+            ("a.cls", "vb", "VERSION 1.0 CLASS\nOption Explicit\n", "vb"),
+            ("a.pp", "puppet", "unit a;\ninterface\n", "pascal"),
+            ("a.pp", "puppet", "class a { file { '/x': ensure => present } }\n", "puppet"),
+        ] {
+            let named = registry::of_name(name);
+            let (doc, _) = core(named, asked, String::new(), name.into(), text.len() as u64, text.as_bytes());
+            assert_eq!(doc.format, want, "{name}: {text}");
+            assert!(doc.notes.is_empty(), "{name}: {:?}", doc.notes);
+            assert!(matches!(doc.body, Body::Text { ref lang, .. } if lang.as_deref() == Some(want)), "{name}");
+        }
     }
 
     fn temp(name: &str, bytes: &[u8]) -> crate::scratch::File {

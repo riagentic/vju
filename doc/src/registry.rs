@@ -94,9 +94,10 @@ impl Family {
         match self {
             Family::Text => (
                 "Text, code and prose",
-                "As text. Markdown and HTML are rendered; RTF is read as its plain text; a PostScript or EPS \
-                 first page is drawn by Ghostscript when it is installed; an email names its sender, subject \
-                 and date.",
+                "As text, its lines numbered and its syntax coloured by the format's own grammar. Markdown, \
+                 HTML and man pages are rendered (their source one key away); RTF is read as its plain text; \
+                 a PostScript or EPS first page is drawn by Ghostscript when it is installed; an email names \
+                 its sender, subject and date.",
             ),
             Family::Data => (
                 "Structured data",
@@ -245,6 +246,10 @@ pub struct Format {
     /// A format of another family than the text ones whose files may be
     /// plain text: words under its name are not a lie.
     pub text: bool,
+    /// Extensions another format owns that files of this one carry too
+    /// (a VobSub's `.sub`, an SSH key's `.pub`): the content tells them
+    /// apart, and neither name is a lie.
+    pub shares: &'static [&'static str],
 }
 
 impl Format {
@@ -257,6 +262,12 @@ impl Format {
     /// This format, whose files may be plain text (see [`Format::text`]).
     pub const fn text(mut self) -> Format {
         self.text = true;
+        self
+    }
+
+    /// This format, whose files share `exts` with another (see [`Format::shares`]).
+    pub const fn sharing(mut self, exts: &'static [&'static str]) -> Format {
+        self.shares = exts;
         self
     }
 
@@ -293,7 +304,7 @@ pub(crate) const fn f(
     label: &'static str,
     exts: &'static [&'static str],
 ) -> Format {
-    Format { id, family, mime, label, exts, parent: "", text: false }
+    Format { id, family, mime, label, exts, parent: "", text: false, shares: &[] }
 }
 
 /// The registry's tables: the core one, then each pack's
@@ -350,16 +361,13 @@ const CORE: &[Format] = &[
         Family::Text,
         "text/plain",
         "Plain text",
-        &[
-            "txt", "text", "log", "nfo", "me", "man", "readme", "out", "err", "lst", "1", "2", "3", "4", "5", "6", "7",
-            "8", "9",
-        ],
+        &["txt", "text", "log", "nfo", "me", "readme", "out", "err", "lst"],
     ),
-    f("markdown", Family::Text, "text/markdown", "Markdown", &["md", "markdown", "mdown", "mkdn", "mkd", "mdx"]),
+    f("markdown", Family::Text, "text/markdown", "Markdown", &["md", "markdown", "mdown", "mkdn", "mkd", "mdx", "qmd"]),
     f("rst", Family::Text, "text/x-rst", "reStructuredText", &["rst"]),
     f("asciidoc", Family::Text, "text/asciidoc", "AsciiDoc", &["adoc", "asciidoc"]),
     f("org", Family::Text, "text/org", "Org mode", &["org"]),
-    f("tex", Family::Text, "text/x-tex", "TeX / LaTeX", &["tex", "latex", "ltx", "bib"]),
+    f("tex", Family::Text, "text/x-tex", "TeX / LaTeX", &["tex", "latex", "ltx", "sty", "dtx"]),
     f("rtf", Family::Text, "application/rtf", "Rich Text", &["rtf"]),
     f("ps", Family::Text, "application/postscript", "PostScript / EPS", &["ps", "eps", "ai"]),
     f("step", Family::Text, "application/step", "STEP model", &["step", "stp"]),
@@ -368,7 +376,7 @@ const CORE: &[Format] = &[
     f("cue", Family::Media, "application/x-cue", "CUE sheet", &["cue"]).text(),
     f("m3u", Family::Media, "audio/x-mpegurl", "Playlist", &["m3u", "m3u8"]).text(),
     f("html", Family::Text, "text/html", "HTML", &["html", "htm", "xhtml", "shtml", "mht", "mhtml"]),
-    f("css", Family::Text, "text/css", "CSS", &["css"]),
+    f("css", Family::Text, "text/css", "CSS", &["css", "pcss"]),
     f("scss", Family::Text, "text/x-scss", "Sass / SCSS", &["scss", "sass"]),
     f("less", Family::Text, "text/x-less", "Less", &["less"]),
     f("javascript", Family::Text, "text/javascript", "JavaScript", &["js", "mjs", "cjs"]),
@@ -376,96 +384,88 @@ const CORE: &[Format] = &[
     f("jsx", Family::Text, "text/jsx", "JSX", &["jsx"]),
     f("tsx", Family::Text, "text/tsx", "TSX", &["tsx"]),
     f("c", Family::Text, "text/x-c", "C source", &["c", "h"]),
-    f("cpp", Family::Text, "text/x-c++", "C++ source", &["cpp", "cxx", "cc", "hpp", "hxx", "hh"]),
+    f(
+        "cpp",
+        Family::Text,
+        "text/x-c++",
+        "C++ source",
+        &["cpp", "cxx", "cc", "hpp", "hxx", "hh", "c++", "h++", "ipp", "tpp", "inl", "cu", "cuh", "ino"],
+    ),
     f("rust", Family::Text, "text/x-rust", "Rust source", &["rs"]),
     f("go", Family::Text, "text/x-go", "Go source", &["go"]),
     f("python", Family::Text, "text/x-python", "Python source", &["py", "pyw", "pyi"]),
-    f("ruby", Family::Text, "text/x-ruby", "Ruby source", &["rb", "rake", "gemspec"]),
+    f("ruby", Family::Text, "text/x-ruby", "Ruby source", &["rb", "rake", "gemspec", "ru", "podspec", "rbw"]),
     f("php", Family::Text, "text/x-php", "PHP source", &["php", "phtml"]),
     f("java", Family::Text, "text/x-java", "Java source", &["java"]),
     f("kotlin", Family::Text, "text/x-kotlin", "Kotlin source", &["kt", "kts"]),
     f("swift", Family::Text, "text/x-swift", "Swift source", &["swift"]),
     f("csharp", Family::Text, "text/x-csharp", "C# source", &["cs"]),
     f("fsharp", Family::Text, "text/x-fsharp", "F# source", &["fs", "fsx", "fsi"]),
-    f("sql", Family::Text, "text/x-sql", "SQL", &["sql"]),
-    f("shell", Family::Text, "text/x-sh", "Shell script", &["sh", "bash", "zsh", "fish", "ksh", "csh", "command"]),
+    f("sql", Family::Text, "text/x-sql", "SQL", &["sql", "ddl", "pgsql", "psql", "mysql", "plsql"]),
+    f(
+        "shell",
+        Family::Text,
+        "text/x-sh",
+        "Shell script",
+        &["sh", "bash", "zsh", "ksh", "command", "ash", "dash", "bats"],
+    ),
     f("powershell", Family::Text, "text/x-powershell", "PowerShell", &["ps1", "psm1", "psd1"]),
     f("batch", Family::Text, "text/x-batch", "Batch file", &["bat", "cmd"]),
-    f("lua", Family::Text, "text/x-lua", "Lua source", &["lua"]),
+    f("lua", Family::Text, "text/x-lua", "Lua source", &["lua", "rockspec"]),
     f("perl", Family::Text, "text/x-perl", "Perl source", &["pl", "pm"]),
     f("vim", Family::Text, "text/x-vim", "Vim script", &["vim"]),
-    f("asm", Family::Text, "text/x-asm", "Assembly", &["asm", "s", "nasm"]),
+    f("asm", Family::Text, "text/x-asm", "Assembly", &["asm", "s", "nasm", "masm", "fasm"]),
     f("make", Family::Text, "text/x-make", "Makefile", &["mk", "make", "mak"]),
     f("cmake", Family::Text, "text/x-cmake", "CMake", &["cmake"]),
     f("gradle", Family::Text, "text/x-gradle", "Gradle", &["gradle"]),
     f("protobuf", Family::Text, "text/x-protobuf", "Protocol Buffers", &["proto"]),
-    f("graphql", Family::Text, "application/graphql", "GraphQL", &["graphql", "gql"]),
+    f("graphql", Family::Text, "application/graphql", "GraphQL", &["graphql", "gql", "graphqls"]),
     f("r", Family::Text, "text/x-r", "R source", &["r", "rmd"]),
     f("objc", Family::Text, "text/x-objc", "Objective-C", &["m", "mm"]),
     f("vb", Family::Text, "text/x-vb", "Visual Basic", &["vb", "vbs", "bas", "cls"]),
-    f("pascal", Family::Text, "text/x-pascal", "Pascal", &["pas", "pp"]),
-    f("erlang", Family::Text, "text/x-erlang", "Erlang", &["erl", "hrl"]),
+    f("pascal", Family::Text, "text/x-pascal", "Pascal", &["pas", "dpr", "lpr"]),
+    f("erlang", Family::Text, "text/x-erlang", "Erlang", &["erl", "hrl", "escript"]),
     f("elixir", Family::Text, "text/x-elixir", "Elixir", &["ex", "exs"]),
-    f("haskell", Family::Text, "text/x-haskell", "Haskell", &["hs", "lhs"]),
+    f("haskell", Family::Text, "text/x-haskell", "Haskell", &["hs", "lhs", "hsc"]),
     f("ocaml", Family::Text, "text/x-ocaml", "OCaml", &["ml", "mli"]),
     f("clojure", Family::Text, "text/x-clojure", "Clojure", &["clj", "cljs", "cljc", "edn"]),
-    f("scala", Family::Text, "text/x-scala", "Scala", &["scala", "sc"]),
-    f("terraform", Family::Text, "text/x-hcl", "Terraform / HCL", &["tf", "tfvars", "hcl"]),
+    f("scala", Family::Text, "text/x-scala", "Scala", &["scala", "sc", "sbt"]),
+    f("terraform", Family::Text, "text/x-hcl", "Terraform / HCL", &["tf", "tfvars", "hcl", "nomad"]),
     f("nix", Family::Text, "text/x-nix", "Nix", &["nix"]),
-    f("zig", Family::Text, "text/x-zig", "Zig", &["zig"]),
+    f("zig", Family::Text, "text/x-zig", "Zig", &["zig", "zon"]),
     f("dart", Family::Text, "text/x-dart", "Dart", &["dart"]),
-    f("dlang", Family::Text, "text/x-d", "D", &["d"]),
-    f("awk", Family::Text, "text/x-awk", "AWK", &["awk"]),
-    f("tcl", Family::Text, "text/x-tcl", "Tcl", &["tcl"]),
-    f("cobol", Family::Text, "text/x-cobol", "COBOL", &["cob", "cbl", "cpy"]),
-    f("ada", Family::Text, "text/x-ada", "Ada", &["adb", "ads"]),
+    f("dlang", Family::Text, "text/x-d", "D", &["d", "di"]),
+    f("awk", Family::Text, "text/x-awk", "AWK", &["awk", "gawk"]),
+    f("tcl", Family::Text, "text/x-tcl", "Tcl", &["tcl", "tk"]),
+    f("cobol", Family::Text, "text/x-cobol", "COBOL", &["cob", "cbl", "cpy", "cobol"]),
+    f("ada", Family::Text, "text/x-ada", "Ada", &["adb", "ads", "ada"]),
     f("vala", Family::Text, "text/x-vala", "Vala", &["vala", "vapi"]),
     f("prolog", Family::Text, "text/x-prolog", "Prolog", &["prolog", "pro"]),
-    f("glsl", Family::Text, "text/x-glsl", "GLSL shader", &["glsl", "vert", "frag", "comp", "geom"]),
+    f("glsl", Family::Text, "text/x-glsl", "GLSL shader", &["glsl", "vert", "frag", "comp", "geom", "tesc", "tese"]),
     f("wgsl", Family::Text, "text/x-wgsl", "WGSL shader", &["wgsl"]),
-    f("hlsl", Family::Text, "text/x-hlsl", "HLSL shader", &["hlsl", "fx", "fxh"]),
+    f("hlsl", Family::Text, "text/x-hlsl", "HLSL shader", &["hlsl", "fx", "fxh", "hlsli", "cginc"]),
     f("solidity", Family::Text, "text/x-solidity", "Solidity", &["sol"]),
-    f("nim", Family::Text, "text/x-nim", "Nim", &["nim"]),
+    f("nim", Family::Text, "text/x-nim", "Nim", &["nim", "nims", "nimble"]),
     f("crystal", Family::Text, "text/x-crystal", "Crystal", &["cr"]),
     f("haxe", Family::Text, "text/x-haxe", "Haxe", &["hx"]),
     f("processing", Family::Text, "text/x-processing", "Processing", &["pde"]),
-    f("qml", Family::Text, "text/x-qml", "QML", &["qml"]),
-    f("wat", Family::Text, "text/x-wat", "WebAssembly text", &["wat"]),
+    f("qml", Family::Text, "text/x-qml", "QML", &["qml", "qbs"]),
+    f("wat", Family::Text, "text/x-wat", "WebAssembly text", &["wat", "wast"]),
     f("http", Family::Text, "message/http", "HTTP message", &["http", "rest"]),
     f("todo", Family::Text, "text/plain", "To-do list", &["todo"]),
     f("docker", Family::Text, "text/x-dockerfile", "Dockerfile", &["dockerfile", "containerfile"]),
     f("julia", Family::Text, "text/x-julia", "Julia", &["jl"]),
-    f("groovy", Family::Text, "text/x-groovy", "Groovy", &["groovy", "gvy"]),
-    f("lisp", Family::Text, "text/x-lisp", "Lisp", &["lisp", "lsp", "cl", "el"]),
-    f("scheme", Family::Text, "text/x-scheme", "Scheme / Racket", &["scm", "ss", "rkt"]),
-    f("fortran", Family::Text, "text/x-fortran", "Fortran", &["f", "for", "f90", "f95", "f03", "f08"]),
-    f("verilog", Family::Text, "text/x-verilog", "Verilog / SystemVerilog", &["v", "vh", "sv", "svh"]),
+    f("groovy", Family::Text, "text/x-groovy", "Groovy", &["groovy", "gvy", "gsh"]),
+    f("lisp", Family::Text, "text/x-lisp", "Lisp", &["lisp", "lsp", "cl"]),
+    f("scheme", Family::Text, "text/x-scheme", "Scheme", &["scm", "ss", "sld", "sls"]),
+    f("fortran", Family::Text, "text/x-fortran", "Fortran", &["f", "for", "f90", "f95", "f03", "f08", "f77", "fpp"]),
+    f("verilog", Family::Text, "text/x-verilog", "Verilog", &["v", "vh"]),
     f("vhdl", Family::Text, "text/x-vhdl", "VHDL", &["vhdl"]),
     f("elm", Family::Text, "text/x-elm", "Elm", &["elm"]),
     f("svelte", Family::Text, "text/x-svelte", "Svelte component", &["svelte"]),
     f("vue", Family::Text, "text/x-vue", "Vue component", &["vue"]),
     f("astro", Family::Text, "text/x-astro", "Astro component", &["astro"]),
-    f(
-        "template",
-        Family::Text,
-        "text/x-template",
-        "Template",
-        &[
-            "j2",
-            "jinja",
-            "jinja2",
-            "hbs",
-            "handlebars",
-            "mustache",
-            "ejs",
-            "erb",
-            "twig",
-            "liquid",
-            "njk",
-            "pug",
-            "haml",
-        ],
-    ),
+    f("template", Family::Text, "text/x-template", "Go template", &["tmpl", "gotmpl", "gohtml"]),
     f("starlark", Family::Text, "text/x-starlark", "Starlark / Bazel", &["bzl", "bazel", "star"]),
     f("just", Family::Text, "text/x-just", "Justfile", &["just"]),
     f("ninja", Family::Text, "text/x-ninja", "Ninja build", &["ninja"]),
@@ -506,7 +506,6 @@ const CORE: &[Format] = &[
             "kml",
             "gpx",
             "fb2",
-            "xspf",
             "xaml",
             "csproj",
             "vbproj",
@@ -522,7 +521,6 @@ const CORE: &[Format] = &[
             "dae",
             "x3d",
             "wsdl",
-            "musicxml",
             "drawio",
             "ui",
             "qrc",
@@ -537,9 +535,6 @@ const CORE: &[Format] = &[
             "urdf",
             "ncx",
             "opf",
-            "smil",
-            "ttml",
-            "dfxp",
             "xmp",
             "mpd",
             "wxs",
@@ -562,7 +557,6 @@ const CORE: &[Format] = &[
             "cnf",
             "properties",
             "reg",
-            "pls",
             "desktop",
             "service",
             "timer",
@@ -628,7 +622,7 @@ const CORE: &[Format] = &[
     f("aiff", Family::Media, "audio/aiff", "AIFF audio", &["aiff", "aif"]),
     f("midi", Family::Media, "audio/midi", "MIDI", &["mid", "midi", "kar"]),
     f("amr", Family::Media, "audio/amr", "AMR audio", &["amr"]),
-    f("m2ts", Family::Media, "video/mp2t", "MPEG transport stream", &["m2ts", "m2t", "trp", "tp"]),
+    f("m2ts", Family::Media, "video/mp2t", "MPEG transport stream", &["m2ts", "m2t", "trp", "tp"]).sharing(&["ts"]),
     f("realmedia", Family::Media, "application/vnd.rn-realmedia", "RealMedia", &["rm", "rmvb", "ra"]),
     f("mxf", Family::Media, "application/mxf", "MXF video", &["mxf"]),
     f("ac3", Family::Media, "audio/ac3", "Dolby Digital audio", &["ac3"]),
@@ -726,12 +720,12 @@ const CORE: &[Format] = &[
     f("crt", Family::Cert, "application/x-x509-ca-cert", "X.509 certificate", &["crt", "cer"]),
     f("der", Family::Cert, "application/x-x509-ca-cert", "DER certificate", &["der"]),
     f("p12", Family::Cert, "application/x-pkcs12", "PKCS#12 bundle", &["p12", "pfx"]),
-    f("key", Family::Cert, "application/x-pem-file", "PEM key", &[]),
+    f("key", Family::Cert, "application/x-pem-file", "PEM key", &[]).sharing(&["key"]),
     f("csr", Family::Cert, "application/pkcs10", "Certificate request", &["csr"]),
     f("crl", Family::Cert, "application/pkix-crl", "Revocation list", &["crl"]),
     f("p7b", Family::Cert, "application/x-pkcs7-certificates", "PKCS#7 bundle", &["p7b", "p7c", "p7s", "p7m"]),
     f("pgp", Family::Cert, "application/pgp-encrypted", "PGP data", &["asc", "gpg", "pgp", "sig"]),
-    f("sshkey", Family::Cert, "text/plain", "SSH public key", &[]),
+    f("sshkey", Family::Cert, "text/plain", "SSH public key", &[]).sharing(&["pub"]),
     // ---- databases ----
     f(
         "sqlite",
@@ -918,9 +912,11 @@ pub fn formats_md() -> String {
         }
         out.push_str(&format!("\n## {title} ({})\n\n{shows}\n\n| format | extensions |\n|---|---|\n", formats.len()));
         for f in formats {
-            let exts = match f.exts {
-                [] => "by its content".to_string(),
-                exts => exts.iter().map(|e| format!("`.{e}`")).collect::<Vec<_>>().join(" "),
+            let code = |exts: &[&str]| exts.iter().map(|e| format!("`.{e}`")).collect::<Vec<_>>().join(" ");
+            let exts = match (f.exts, f.shares) {
+                (own, []) => code(own),
+                ([], shared) => format!("{} by its content", code(shared)),
+                (own, shared) => format!("{}, and {} by its content", code(own), code(shared)),
             };
             out.push_str(&format!("| {} | {exts} |\n", f.label()));
         }
@@ -1042,27 +1038,11 @@ mod tests {
             for e in f.exts {
                 assert_eq!(by_ext(e).unwrap().id, f.id, "extension .{e} does not find {}", f.id);
             }
-            // Some formats are named by their content alone: a PEM key and
-            // an SSH public key (`.key` and `.pub` belong to others), and
-            // the subtitles that share `.sub`, `.stl` or `.txt`, SNES music
-            // (`.spc` is also a spectrum's), and the playlists and scores
-            // whose extensions the core's XML and INI lines hold.
-            let content = [
-                "key",
-                "sshkey",
-                "subviewer",
-                "ebustl",
-                "sprucestl",
-                "vplayer",
-                "qttext",
-                "mpsub",
-                "spc",
-                "pls",
-                "xspf",
-                "smil",
-                "musicxml",
-            ];
-            assert!(!f.exts.is_empty() || content.contains(&f.id), "{} has no extension", f.id);
+            // A format no extension names says which ones it shares.
+            assert!(!f.exts.is_empty() || !f.shares.is_empty(), "{} has no extension", f.id);
+            for e in f.shares {
+                assert!(!f.exts.contains(e), "{} both owns and shares .{e}", f.id);
+            }
         }
     }
 }

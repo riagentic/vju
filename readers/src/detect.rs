@@ -51,11 +51,10 @@ impl Guess {
             return None;
         }
         // Names that promise nothing, or are shared by two formats: `.bin`
-        // is any bytes; `.key` is a Keynote deck's and a PEM key's; `.pub`
-        // a Publisher document's and an SSH key's.
+        // is any bytes; `.key` is a Keynote deck's and a PEM key's.
         if named.id == "bin"
             || named.id == "keynote" && self.format.family == Family::Cert
-            || named.id == "pub" && self.format.id == "sshkey"
+            || self.format.shares.contains(&ext)
         {
             return None;
         }
@@ -420,7 +419,7 @@ fn zip_kind(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         "apk"
     } else if any(&|n| n == "META-INF/MANIFEST.MF") {
         "jar"
-    } else if any(&|n| n.starts_with("OEBPS/") || n == "META-INF/container.xml") {
+    } else if any(&|n| n.starts_with("OEBPS/") || n.ends_with(".opf")) {
         "epub"
     } else if any(&|n| n.starts_with("Payload/") && n.contains(".app/")) {
         "ipa"
@@ -436,7 +435,10 @@ fn zip_kind(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         "xps"
     } else {
         let names: Vec<&str> = names.iter().map(|n| n.as_ref()).collect();
-        return crate::sig::zip(&names, mimetype).and_then(known);
+        // A container file names its root document: a book's when no pack
+        // knows the members better (a compressed score has one too).
+        let book = || names.contains(&"META-INF/container.xml").then_some(("epub", "its container file says so"));
+        return crate::sig::zip(&names, mimetype).or_else(book).and_then(known);
     };
     let format = registry::by_id(id)?;
     Some((format.id, format.mime, "its members say so"))
