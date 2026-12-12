@@ -419,7 +419,7 @@ fn zip_kind(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         "apk"
     } else if any(&|n| n == "META-INF/MANIFEST.MF") {
         "jar"
-    } else if any(&|n| n.starts_with("OEBPS/") || n.ends_with(".opf")) {
+    } else if any(&|n| n.starts_with("OEBPS/")) {
         "epub"
     } else if any(&|n| n.starts_with("Payload/") && n.contains(".app/")) {
         "ipa"
@@ -435,9 +435,13 @@ fn zip_kind(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         "xps"
     } else {
         let names: Vec<&str> = names.iter().map(|n| n.as_ref()).collect();
-        // A container file names its root document: a book's when no pack
-        // knows the members better (a compressed score has one too).
-        let book = || names.contains(&"META-INF/container.xml").then_some(("epub", "its container file says so"));
+        // A container file names its root document, a package file its
+        // pages: a book's when no pack knows the members better (a
+        // compressed score has the one, a zipped web page the other).
+        let book = || {
+            (names.contains(&"META-INF/container.xml") || names.iter().any(|n| n.ends_with(".opf")))
+                .then_some(("epub", "its package file says so"))
+        };
         return crate::sig::zip(&names, mimetype).or_else(book).and_then(known);
     };
     let format = registry::by_id(id)?;
@@ -785,9 +789,10 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
 
 /// Whether a file of this format can be plain text: the text families,
 /// the drawings and models written as text, a PEM or an ASCII font, a
-/// Netpbm picture, a torrent (bencoded words up to its hashes).
+/// Netpbm picture, a torrent (bencoded words up to its hashes), a kind of
+/// a text container (a DocBook part has no XML declaration).
 fn text_may_be(f: &Format) -> bool {
-    if f.text {
+    if f.text || matches!(f.parent, "xml" | "json" | "yaml") {
         return true;
     }
     match f.family {

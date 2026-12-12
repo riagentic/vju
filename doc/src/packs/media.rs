@@ -45,7 +45,7 @@ pub const FORMATS: &[Format] = &[
     f("nut", Family::Media, "video/x-nut", "NUT video", &[]).sharing(&["nut"]),
     f("ivf", Family::Media, "video/x-ivf", "IVF video", &["ivf"]),
     f("y4m", Family::Media, "video/x-yuv4mpeg", "YUV4MPEG video", &["y4m"]),
-    f("dv", Family::Media, "video/dv", "DV video", &["dv", "dif"]),
+    f("dv", Family::Media, "video/dv", "DV video", &["dv"]).sharing(&["dif"]),
     f("gxf", Family::Media, "application/gxf", "GXF video", &["gxf"]),
     f("bink", Family::Media, "video/x-bink", "Bink video", &["bik", "bk2"]),
     f("smacker", Family::Media, "video/x-smacker", "Smacker video", &["smk"]),

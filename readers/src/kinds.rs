@@ -488,7 +488,7 @@ fn opml(root: &El) -> Result<View, String> {
     fn outline(el: &El, depth: usize, nodes: &mut Vec<Node>, feeds: &mut usize) {
         for o in el.all("outline") {
             let label = o.attr("text").or_else(|| o.attr("title")).filter(|t| !t.is_empty()).unwrap_or("(no text)");
-            let url = ["xmlUrl", "htmlUrl", "url"].iter().find_map(|k| o.attr(k)).unwrap_or_default();
+            let url = ["xmlUrl", "htmlUrl", "url", "_note"].iter().find_map(|k| o.attr(k)).unwrap_or_default();
             *feeds += usize::from(o.attr("xmlUrl").is_some());
             let value: Vec<&str> =
                 [o.attr("type").unwrap_or_default(), url].into_iter().filter(|s| !s.is_empty()).collect();
@@ -1534,7 +1534,7 @@ mod tests {
     fn an_opml_file_is_its_outline() {
         let opml = r#"<?xml version="1.0"?><opml version="2.0"><head><title>Subs</title><ownerName>Ada</ownerName></head>
 <body><outline text="Tech"><outline text="A blog" type="rss" xmlUrl="https://example.org/a.xml" htmlUrl="https://example.org/"/>
-<outline title="B"/></outline><outline text="Note"/></body></opml>"#;
+<outline title="B"/></outline><outline text="Note" _note="kept"/></body></opml>"#;
         assert_eq!(id(opml.as_bytes(), "subs.opml"), "opml");
         assert_eq!(id(opml.as_bytes(), "subs.xml"), "opml");
         let v = open("opml", opml.as_bytes());
@@ -1543,7 +1543,7 @@ mod tests {
             nodes.iter().map(|n| (n.depth, n.label.as_str(), n.value.as_str())).collect();
         assert_eq!(
             flat,
-            [(0, "Tech", ""), (1, "A blog", "rss · https://example.org/a.xml"), (1, "B", ""), (0, "Note", "")]
+            [(0, "Tech", ""), (1, "A blog", "rss · https://example.org/a.xml"), (1, "B", ""), (0, "Note", "kept")]
         );
         assert_eq!((meta(&v, "title"), meta(&v, "feeds")), ("Subs", "1"));
         assert_eq!(v.summary, "4 outlines · 1 feed");

@@ -145,7 +145,12 @@ impl Family {
             ),
             Family::Office => (
                 "Office documents and books",
-                "Word, OpenDocument and Pages text as text; spreadsheets as a table; decks and EPUB as pages.",
+                "Text documents (Word, OpenDocument, RTF, AbiWord, DocBook) as a page with their headings, \
+                 emphasis, lists, tables, links, notes and pictures; workbooks (Excel, OpenDocument, Gnumeric, \
+                 SYLK, DIF) with a tab a sheet, numbers as their formats show them, merged cells and \
+                 formulas; decks slide by slide with titles, bullets, notes and hidden slides; books (EPUB, \
+                 FictionBook, Mobipocket) in reading order with their contents and cover. Pages, Numbers and \
+                 Keynote show the preview they carry. Nothing in a document runs or is fetched.",
             ),
             Family::Font => (
                 "Fonts",
@@ -374,14 +379,13 @@ const CORE: &[Format] = &[
     f("asciidoc", Family::Text, "text/asciidoc", "AsciiDoc", &["adoc", "asciidoc"]),
     f("org", Family::Text, "text/org", "Org mode", &["org"]),
     f("tex", Family::Text, "text/x-tex", "TeX / LaTeX", &["tex", "latex", "ltx", "sty", "dtx"]),
-    f("rtf", Family::Text, "application/rtf", "Rich Text", &["rtf"]),
     f("ps", Family::Text, "application/postscript", "PostScript / EPS", &["ps", "eps", "ai"]),
     f("step", Family::Text, "application/step", "STEP model", &["step", "stp"]),
     f("iges", Family::Text, "model/iges", "IGES model", &["iges", "igs"]),
     f("eml", Family::Text, "message/rfc822", "Email message", &["eml", "mbox"]),
     f("cue", Family::Media, "application/x-cue", "CUE sheet", &["cue"]).text(),
     f("m3u", Family::Media, "audio/x-mpegurl", "Playlist", &["m3u", "m3u8"]).text(),
-    f("html", Family::Text, "text/html", "HTML", &["html", "htm", "xhtml", "shtml", "mht", "mhtml"]),
+    f("html", Family::Text, "text/html", "HTML", &["html", "htm", "xhtml", "shtml"]),
     f("css", Family::Text, "text/css", "CSS", &["css", "pcss"]),
     f("scss", Family::Text, "text/x-scss", "Sass / SCSS", &["scss", "sass"]),
     f("less", Family::Text, "text/x-less", "Less", &["less"]),
@@ -508,7 +512,6 @@ const CORE: &[Format] = &[
             "xslt",
             "kml",
             "gpx",
-            "fb2",
             "xaml",
             "csproj",
             "vbproj",
@@ -536,9 +539,6 @@ const CORE: &[Format] = &[
             "xmp",
             "mpd",
             "wxs",
-            "fodt",
-            "fods",
-            "fodp",
         ],
     ),
     f("toml", Family::Data, "application/toml", "TOML", &["toml"]),
@@ -632,6 +632,7 @@ const CORE: &[Format] = &[
     f("zstd", Family::Archive, "application/zstd", "Zstandard archive", &["zst", "tzst"]),
     f("sevenz", Family::Archive, "application/x-7z-compressed", "7-Zip archive", &["7z", "cb7"]),
     f("rar", Family::Archive, "application/vnd.rar", "RAR archive", &["rar", "cbr"]),
+    f("xps", Family::Archive, "application/vnd.ms-xpsdocument", "XPS document", &["xps", "oxps"]).kind_of("zip"),
     f("cab", Family::Archive, "application/vnd.ms-cab-compressed", "Cabinet archive", &["cab"]),
     f("deb", Family::Archive, "application/vnd.debian.binary-package", "Debian package", &["deb", "udeb"]),
     f("rpm", Family::Archive, "application/x-rpm", "RPM package", &["rpm"]),
@@ -649,7 +650,6 @@ const CORE: &[Format] = &[
     f("nupkg", Family::Archive, "application/zip", "NuGet package", &["nupkg"]).kind_of("zip"),
     f("vsix", Family::Archive, "application/zip", "VS Code extension", &["vsix"]).kind_of("zip"),
     f("ipa", Family::Archive, "application/zip", "iOS app", &["ipa"]).kind_of("zip"),
-    f("xps", Family::Archive, "application/vnd.ms-xpsdocument", "XPS document", &["xps", "oxps"]).kind_of("zip"),
     f("3mf", Family::Archive, "model/3mf", "3MF model", &["3mf"]).kind_of("zip"),
     f("dwf", Family::Archive, "model/vnd.dwf", "DWF drawing", &["dwf"]).kind_of("zip"),
     f("arj", Family::Archive, "application/x-arj", "ARJ archive", &["arj"]),
@@ -682,8 +682,14 @@ const CORE: &[Format] = &[
     f("doc", Family::Office, "application/msword", "Word 97 document", &["doc", "dot"]),
     f("xls", Family::Office, "application/vnd.ms-excel", "Excel 97 workbook", &["xls", "xlt"]),
     f("ppt", Family::Office, "application/vnd.ms-powerpoint", "PowerPoint 97 deck", &["ppt", "pps"]),
-    f("odt", Family::Office, "application/vnd.oasis.opendocument.text", "OpenDocument text", &["odt", "ott"])
-        .kind_of("zip"),
+    f(
+        "odt",
+        Family::Office,
+        "application/vnd.oasis.opendocument.text",
+        "OpenDocument text",
+        &["odt", "ott", "odm", "oth"],
+    )
+    .kind_of("zip"),
     f("ods", Family::Office, "application/vnd.oasis.opendocument.spreadsheet", "OpenDocument sheet", &["ods", "ots"])
         .kind_of("zip"),
     f("odp", Family::Office, "application/vnd.oasis.opendocument.presentation", "OpenDocument deck", &["odp", "otp"])
@@ -762,9 +768,6 @@ const CORE: &[Format] = &[
     f("skp", Family::Bin, "application/x-sketchup", "SketchUp model", &["skp"]),
     f("3dm", Family::Bin, "model/vnd.3dm", "Rhino model", &["3dm"]),
     f("max", Family::Bin, "application/x-3ds-max", "3ds Max scene", &["max"]),
-    f("djvu", Family::Bin, "image/vnd.djvu", "DjVu document", &["djvu", "djv"]),
-    f("chm", Family::Bin, "application/vnd.ms-htmlhelp", "CHM help", &["chm"]),
-    f("mobi", Family::Bin, "application/x-mobipocket-ebook", "Mobipocket ebook", &["mobi", "azw", "azw3", "prc"]),
     f("lit", Family::Bin, "application/x-ms-reader", "Microsoft Reader book", &["lit"]),
     f("parquet", Family::Bin, "application/vnd.apache.parquet", "Parquet table", &["parquet"]),
     f("avro", Family::Bin, "application/avro", "Avro data", &["avro"]),
@@ -773,10 +776,10 @@ const CORE: &[Format] = &[
     f("dcm", Family::Bin, "application/dicom", "DICOM image", &["dcm"]),
     f("wim", Family::Bin, "application/x-ms-wim", "Windows image", &["wim", "swm", "esd"]),
     f("vhd", Family::Bin, "application/x-vhd", "Virtual disk", &["vhd", "vhdx", "vmdk", "vdi", "qcow", "qcow2"]),
-    f("xlsb", Family::Bin, "application/vnd.ms-excel.sheet.binary.macroEnabled.12", "Excel binary workbook", &["xlsb"])
-        .kind_of("zip"),
     f("snap", Family::Bin, "application/x-snap", "Snap package", &["snap"]),
     f("mdb", Family::Bin, "application/x-msaccess", "Access database", &["mdb", "accdb"]),
+    f("djvu", Family::Bin, "image/vnd.djvu", "DjVu document", &["djvu", "djv"]),
+    f("chm", Family::Bin, "application/vnd.ms-htmlhelp", "CHM help", &["chm"]),
     f("vsd", Family::Bin, "application/vnd.visio", "Visio drawing", &["vsd", "vsdx", "vssx"]).kind_of("zip"),
     f("pub", Family::Bin, "application/x-mspublisher", "Publisher document", &["pub"]),
     f("one", Family::Bin, "application/onenote", "OneNote notebook", &["one", "onetoc2"]),

@@ -153,6 +153,103 @@ impl<'a> Ole<'a> {
     }
 }
 
+/// What a compound document says of itself: its summary property sets
+/// (`\u{5}SummaryInformation`, `\u{5}DocumentSummaryInformation`), each
+/// fact under a plain name.
+pub fn properties(ole: &Ole) -> Vec<(&'static str, String)> {
+    const SUMMARY: [(u32, &str); 13] = [
+        (2, "title"),
+        (3, "subject"),
+        (4, "author"),
+        (5, "keywords"),
+        (6, "comments"),
+        (7, "template"),
+        (8, "last changed by"),
+        (9, "revision"),
+        (12, "made"),
+        (13, "changed"),
+        (14, "pages"),
+        (15, "words"),
+        (18, "written by"),
+    ];
+    const DOCUMENT: [(u32, &str); 6] = [
+        (2, "category"),
+        (14, "manager"),
+        (15, "company"),
+        (7, "slides"),
+        (8, "slides with notes"),
+        (9, "hidden slides"),
+    ];
+    let mut out: Vec<(&'static str, String)> = Vec::new();
+    for (name, known) in [("\u{5}SummaryInformation", &SUMMARY[..]), ("\u{5}DocumentSummaryInformation", &DOCUMENT[..])]
+    {
+        let Some(entry) = ole.streams.iter().find(|s| s.name == name) else { continue };
+        let Some(set) = ole.data(entry) else { continue };
+        for (id, value) in property_set(&set) {
+            if let Some((_, key)) = known.iter().find(|(k, _)| *k == id)
+                && !value.is_empty()
+                && value != "0"
+                && !out.iter().any(|(k, _)| k == key)
+            {
+                out.push((key, value.chars().take(300).collect()));
+            }
+        }
+    }
+    out
+}
+
+/// A property set's first section: `(property id, value as text)`.
+/// Strings are read in the set's code page (UTF-8, else Windows-1252),
+/// times as UTC.
+fn property_set(b: &[u8]) -> Vec<(u32, String)> {
+    let u32_at = |at: usize| b.get(at..at.checked_add(4)?).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]]));
+    let mut out = Vec::new();
+    let (Some(section), Some(0xFFFE)) =
+        (u32_at(44).map(|v| v as usize), b.get(..2).map(|s| u16::from_le_bytes([s[0], s[1]])))
+    else {
+        return out;
+    };
+    let Some(count) = section.checked_add(4).and_then(u32_at) else { return out };
+    let mut code_page = 1252u32;
+    for i in 0..(count as usize).min(256) {
+        let (Some(id), Some(offset)) = (u32_at(section + 8 + i * 8), u32_at(section + 12 + i * 8)) else { break };
+        let Some(at) = section.checked_add(offset as usize) else { continue };
+        let Some(kind) = u32_at(at) else { continue };
+        let value = match kind & 0xFFFF {
+            2 => b.get(at + 4..at + 6).map(|s| i16::from_le_bytes([s[0], s[1]]).to_string()),
+            3 => u32_at(at + 4).map(|v| (v as i32).to_string()),
+            30 => u32_at(at + 4).and_then(|len| b.get(at + 8..(at + 8).checked_add(len as usize)?)).map(|raw| {
+                let raw = raw.split(|c| *c == 0).next().unwrap_or_default();
+                if code_page == 65001 {
+                    String::from_utf8_lossy(raw).into_owned()
+                } else {
+                    crate::office_kit::cp1252(raw)
+                }
+            }),
+            31 => u32_at(at + 4)
+                .and_then(|len| b.get(at + 8..(at + 8).checked_add((len as usize).checked_mul(2)?)?))
+                .map(|raw| crate::office_kit::utf16le(raw).trim_end_matches('\0').to_string()),
+            64 => b.get(at + 4..at + 12).map(|s| {
+                let ticks = u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]);
+                // 100 ns since 1601; nothing was written before 1900.
+                match (ticks / 10_000_000).checked_sub(11_644_473_600) {
+                    Some(secs) if ticks > 0 => view_doc::utc(secs as i64),
+                    _ => String::new(),
+                }
+            }),
+            _ => None,
+        };
+        let Some(value) = value else { continue };
+        if id == 1 {
+            // The code page, as a signed 16-bit number (-535 is 65001).
+            code_page = value.parse::<i32>().map_or(1252, |v| (v as u16) as u32);
+            continue;
+        }
+        out.push((id, value.trim().to_string()));
+    }
+    out
+}
+
 struct Raw {
     name: String,
     kind: u8,
@@ -190,6 +287,40 @@ mod tests {
     fn a_non_compound_file_is_refused() {
         assert!(Ole::open(b"not an OLE2 file at all").is_none());
         assert!(Ole::open(&[0u8; 512]).is_none());
+    }
+
+    /// A property set says its title in its code page and its times in
+    /// UTC; a cut one says nothing, never panics.
+    #[test]
+    fn a_property_set_reads_its_strings_numbers_and_times() {
+        let mut b = vec![0u8; 48];
+        b[0..2].copy_from_slice(&0xFFFEu16.to_le_bytes());
+        b[44..48].copy_from_slice(&48u32.to_le_bytes());
+        // The section: size, count, then (id, offset) pairs and the values.
+        let props: [(u32, Vec<u8>); 4] = [
+            (1, [2u32.to_le_bytes().to_vec(), 1252u16.to_le_bytes().to_vec(), vec![0, 0]].concat()),
+            (2, [30u32.to_le_bytes().to_vec(), 5u32.to_le_bytes().to_vec(), b"Caf\xe9\0\0\0\0".to_vec()].concat()),
+            (14, [3u32.to_le_bytes().to_vec(), 7u32.to_le_bytes().to_vec()].concat()),
+            (
+                12,
+                [64u32.to_le_bytes().to_vec(), (116_444_736_000_000_000u64 + 864_000_000_000).to_le_bytes().to_vec()]
+                    .concat(),
+            ),
+        ];
+        let mut section = vec![0u8; 8 + props.len() * 8];
+        section[4..8].copy_from_slice(&(props.len() as u32).to_le_bytes());
+        for (i, (id, value)) in props.iter().enumerate() {
+            let at = section.len() as u32;
+            section[8 + i * 8..12 + i * 8].copy_from_slice(&id.to_le_bytes());
+            section[12 + i * 8..16 + i * 8].copy_from_slice(&at.to_le_bytes());
+            section.extend_from_slice(value);
+        }
+        b.extend_from_slice(&section);
+        let got = property_set(&b);
+        assert_eq!(got, [(2, "Café".to_string()), (14, "7".into()), (12, "1970-01-02 00:00:00 UTC".into())]);
+        for cut in 0..b.len() {
+            let _ = property_set(&b[..cut]);
+        }
     }
 
     #[test]

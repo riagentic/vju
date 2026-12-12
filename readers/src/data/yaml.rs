@@ -262,7 +262,7 @@ impl P {
                     let key = self.after_mark(ind, depth)?;
                     let mut value = Val::Null;
                     if self.next_indent() == Some(ind)
-                        && matches!(self.lines[self.i][ind..].as_bytes(), [b':'] | [b':', b' ' | b'\t', ..])
+                        && matches!(&self.lines[self.i].as_bytes()[ind..], [b':'] | [b':', b' ' | b'\t', ..])
                     {
                         value = self.after_mark(ind, depth)?;
                     }
@@ -295,7 +295,7 @@ impl P {
                 // A sequence may sit at its key's own indent.
                 Some(next)
                     if Some(next) == parent
-                        && matches!(self.lines[self.i][next..].as_bytes(), [b'-'] | [b'-', b' ', ..]) =>
+                        && matches!(&self.lines[self.i].as_bytes()[next..], [b'-'] | [b'-', b' ', ..]) =>
                 {
                     self.block(next, depth + 1)?
                 }

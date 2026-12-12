@@ -1,10 +1,10 @@
 # Formats
 
-view opens **661 formats** (1194 extensions, 111 file names) in 19 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+view opens **686 formats** (1222 extensions, 111 file names) in 19 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
 
-## Text, code and prose (295)
+## Text, code and prose (294)
 
 As text, its lines numbered and its syntax coloured by the format's own grammar. Markdown, HTML and man pages are rendered (their source one key away); RTF is read as its plain text; a PostScript or EPS first page is drawn by Ghostscript when it is installed; an email names its sender, subject and date.
 
@@ -16,12 +16,11 @@ As text, its lines numbered and its syntax coloured by the format's own grammar.
 | AsciiDoc | `.adoc` `.asciidoc` |
 | Org mode | `.org` |
 | TeX / LaTeX | `.tex` `.latex` `.ltx` `.sty` `.dtx` |
-| Rich Text | `.rtf` |
 | PostScript / EPS | `.ps` `.eps` `.ai` |
 | STEP model | `.step` `.stp` |
 | IGES model | `.iges` `.igs` |
 | Email message | `.eml` `.mbox` |
-| HTML | `.html` `.htm` `.xhtml` `.shtml` `.mht` `.mhtml` |
+| HTML | `.html` `.htm` `.xhtml` `.shtml` |
 | CSS | `.css` `.pcss` |
 | Sass / SCSS | `.scss` `.sass` |
 | Less | `.less` |
@@ -315,7 +314,7 @@ As a tree, keys in the file's own order, every number as written. JSON5, JSONC a
 | JSON | `.json` `.gltf` `.webmanifest` `.jsonld` `.map` `.topojson` `.tfstate` `.avsc` `.code-workspace` |
 | JSON lines | `.jsonl` `.ndjson` |
 | GeoJSON | `.geojson` |
-| XML | `.xml` `.xsd` `.xsl` `.xslt` `.kml` `.gpx` `.fb2` `.xaml` `.csproj` `.vbproj` `.fsproj` `.vcxproj` `.props` `.targets` `.nuspec` `.dae` `.x3d` `.wsdl` `.drawio` `.ui` `.qrc` `.pom` `.iml` `.storyboard` `.xib` `.glade` `.rdf` `.owl` `.urdf` `.ncx` `.opf` `.xmp` `.mpd` `.wxs` `.fodt` `.fods` `.fodp` |
+| XML | `.xml` `.xsd` `.xsl` `.xslt` `.kml` `.gpx` `.xaml` `.csproj` `.vbproj` `.fsproj` `.vcxproj` `.props` `.targets` `.nuspec` `.dae` `.x3d` `.wsdl` `.drawio` `.ui` `.qrc` `.pom` `.iml` `.storyboard` `.xib` `.glade` `.rdf` `.owl` `.urdf` `.ncx` `.opf` `.xmp` `.mpd` `.wxs` |
 | TOML | `.toml` |
 | YAML | `.yaml` `.yml` |
 | INI / config | `.ini` `.cfg` `.conf` `.cnf` `.desktop` `.service` `.timer` `.socket` `.inf` `.url` `.ovpn` |
@@ -489,7 +488,7 @@ In a player, with duration, size, codecs, frame rate, tracks, chapters and tags 
 | NUT video | `.nut` by its content |
 | IVF video | `.ivf` |
 | YUV4MPEG video | `.y4m` |
-| DV video | `.dv` `.dif` |
+| DV video | `.dv`, and `.dif` by its content |
 | GXF video | `.gxf` |
 | Bink video | `.bik` `.bk2` |
 | Smacker video | `.smk` |
@@ -590,6 +589,7 @@ As a list of members with sizes and methods, and the member that explains a pack
 | Zstandard archive | `.zst` `.tzst` |
 | 7-Zip archive | `.7z` `.cb7` |
 | RAR archive | `.rar` `.cbr` |
+| XPS document | `.xps` `.oxps` |
 | Cabinet archive | `.cab` |
 | Debian package | `.deb` `.udeb` |
 | RPM package | `.rpm` |
@@ -606,15 +606,14 @@ As a list of members with sizes and methods, and the member that explains a pack
 | NuGet package | `.nupkg` |
 | VS Code extension | `.vsix` |
 | iOS app | `.ipa` |
-| XPS document | `.xps` `.oxps` |
 | 3MF model | `.3mf` |
 | DWF drawing | `.dwf` |
 | ARJ archive | `.arj` |
 | LHA archive | `.lzh` `.lha` |
 
-## Office documents and books (13)
+## Office documents and books (41)
 
-Word, OpenDocument and Pages text as text; spreadsheets as a table; decks and EPUB as pages.
+Text documents (Word, OpenDocument, RTF, AbiWord, DocBook) as a page with their headings, emphasis, lists, tables, links, notes and pictures; workbooks (Excel, OpenDocument, Gnumeric, SYLK, DIF) with a tab a sheet, numbers as their formats show them, merged cells and formulas; decks slide by slide with titles, bullets, notes and hidden slides; books (EPUB, FictionBook, Mobipocket) in reading order with their contents and cover. Pages, Numbers and Keynote show the preview they carry. Nothing in a document runs or is fetched.
 
 | format | extensions |
 |---|---|
@@ -624,13 +623,41 @@ Word, OpenDocument and Pages text as text; spreadsheets as a table; decks and EP
 | Word 97 document | `.doc` `.dot` |
 | Excel 97 workbook | `.xls` `.xlt` |
 | PowerPoint 97 deck | `.ppt` `.pps` |
-| OpenDocument text | `.odt` `.ott` |
+| OpenDocument text | `.odt` `.ott` `.odm` `.oth` |
 | OpenDocument sheet | `.ods` `.ots` |
 | OpenDocument deck | `.odp` `.otp` |
 | EPUB book | `.epub` |
 | Pages document | `.pages` |
 | Numbers sheet | `.numbers` |
 | Keynote deck | `.key` |
+| Rich Text | `.rtf` |
+| Flat OpenDocument text | `.fodt` |
+| StarOffice text | `.sxw` `.stw` |
+| AbiWord document | `.abw` |
+| AbiWord document (compressed) | `.zabw` |
+| DocBook | `.dbk` `.docbook` |
+| MHTML web archive | `.mht` `.mhtml` |
+| Evernote export | `.enex` |
+| PDF form data (XFDF) | `.xfdf` |
+| Excel binary workbook | `.xlsb` |
+| Flat OpenDocument sheet | `.fods` |
+| StarOffice sheet | `.sxc` `.stc` |
+| OpenDocument chart | `.odc` |
+| Gnumeric sheet | `.gnumeric` |
+| SYLK sheet | `.slk` `.sylk` |
+| Data Interchange Format | `.dif` |
+| Flat OpenDocument deck | `.fodp` |
+| Flat OpenDocument drawing | `.fodg` |
+| StarOffice deck | `.sxi` `.sti` |
+| StarOffice drawing | `.sxd` `.std` |
+| OpenDocument drawing | `.odg` `.otg` |
+| OpenDocument formula | `.odf` |
+| FictionBook | `.fb2` |
+| FictionBook (zipped) | `.fbz` |
+| Mobipocket / Kindle book | `.mobi` `.azw` `.azw3` `.prc` |
+| HTMLZ book | `.htmlz` |
+| TXTZ book | `.txtz` |
+| TCR book | `.tcr` |
 
 ## Fonts (6)
 
@@ -701,7 +728,7 @@ As timed cues: each with its start, its end and its text, markup dropped and a s
 | GPAC timed text | `.ttxt` |
 | MPlayer subtitles | `.sub` by its content |
 
-## Executables and binary containers (42)
+## Executables and binary containers (40)
 
 The header's own facts (machine, version, sizes, counts), sections or streams where the format has them, else a hexdump of its first bytes.
 
@@ -726,9 +753,6 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | SketchUp model | `.skp` |
 | Rhino model | `.3dm` |
 | 3ds Max scene | `.max` |
-| DjVu document | `.djvu` `.djv` |
-| CHM help | `.chm` |
-| Mobipocket ebook | `.mobi` `.azw` `.azw3` `.prc` |
 | Microsoft Reader book | `.lit` |
 | Parquet table | `.parquet` |
 | Avro data | `.avro` |
@@ -737,9 +761,10 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | DICOM image | `.dcm` |
 | Windows image | `.wim` `.swm` `.esd` |
 | Virtual disk | `.vhd` `.vhdx` `.vmdk` `.vdi` `.qcow` `.qcow2` |
-| Excel binary workbook | `.xlsb` |
 | Snap package | `.snap` |
 | Access database | `.mdb` `.accdb` |
+| DjVu document | `.djvu` `.djv` |
+| CHM help | `.chm` |
 | Visio drawing | `.vsd` `.vsdx` `.vssx` |
 | Publisher document | `.pub` |
 | OneNote notebook | `.one` `.onetoc2` |

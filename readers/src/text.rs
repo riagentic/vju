@@ -141,7 +141,7 @@ pub fn core(
     if bytes.is_empty() {
         doc = doc.note("the file is empty");
     }
-    if text.len() > view_doc::highlight::CAP && !matches!(id, "markdown" | "html" | "rtf") {
+    if text.len() > view_doc::highlight::CAP && !matches!(id, "markdown" | "html") {
         doc = doc.note("only the first megabyte is coloured");
     }
     // A file whose name says one text format and whose content is another
@@ -149,15 +149,7 @@ pub fn core(
     if let Some(named) = named.filter(|n| n.id != id && n.family == registry::Family::Text) {
         doc = doc.note(format!(".{} names {}, the content reads as {}", named.exts[0], named.label(), fmt.label()));
     }
-    let (text, summary) = match id {
-        "rtf" => {
-            let plain = rtf_plain(&text);
-            let words = plain.split_whitespace().count();
-            (plain, format!("{} · {}", fmt.label(), util::counted(words, "word", "words")))
-        }
-        _ => (text, format!("{} · {} · {}", fmt.label(), util::counted(lines, "line", "lines"), encoding)),
-    };
-    doc = doc.summary(summary);
+    doc = doc.summary(format!("{} · {} · {}", fmt.label(), util::counted(lines, "line", "lines"), encoding));
     if id == "ps" {
         doc = postscript_meta(doc, &text);
     }
@@ -173,10 +165,6 @@ pub fn core(
         "roff" if page.is_some() => Body::Markdown { source: page.unwrap_or_default() },
         "markdown" => Body::Markdown { source: text.clone() },
         "html" => Body::Html { html: text.clone() },
-        "rtf" => {
-            let lines = text.lines().count();
-            Body::Text { text: text.clone(), lang: None, mono: false, lines }
-        }
         // The format is the language the window colours the text as
         // (`view_doc::highlight`).
         _ => Body::Text { text: text.clone(), lang: Some(fmt.id.into()), mono: true, lines },
@@ -314,183 +302,6 @@ fn postscript_meta(mut doc: Doc, text: &str) -> Doc {
         }
     }
     doc
-}
-
-/// One Windows-1252 byte as its character.
-fn cp1252_byte(b: u8) -> char {
-    match b {
-        0x80 => '€',
-        0x82 => '‚',
-        0x83 => 'ƒ',
-        0x84 => '„',
-        0x85 => '…',
-        0x86 => '†',
-        0x87 => '‡',
-        0x88 => 'ˆ',
-        0x89 => '‰',
-        0x8A => 'Š',
-        0x8B => '‹',
-        0x8C => 'Œ',
-        0x8E => 'Ž',
-        0x91 => '‘',
-        0x92 => '’',
-        0x93 => '“',
-        0x94 => '”',
-        0x95 => '•',
-        0x96 => '–',
-        0x97 => '—',
-        0x98 => '˜',
-        0x99 => '™',
-        0x9A => 'š',
-        0x9B => '›',
-        0x9C => 'œ',
-        0x9E => 'ž',
-        0x9F => 'Ÿ',
-        _ => b as char,
-    }
-}
-
-/// RTF's text without its formatting: groups that are no text (fonts,
-/// colours, the generator) dropped, `\par` and `\line` as line breaks,
-/// `\uN` and `\'hh` decoded.
-fn rtf_plain(s: &str) -> String {
-    let mut out = String::new();
-    let mut charset = Vec::new();
-    let mut skip = false;
-    let mut depth = 0usize;
-    let bytes = s.as_bytes();
-    let mut i = 0usize;
-    while i < bytes.len() {
-        match bytes[i] {
-            b'{' => {
-                depth += 1;
-                // A destination (`{\*\generator`, `{\fonttbl`) is no text.
-                let rest = &s[i + 1..];
-                let name = rest.trim_start_matches('\\').split(['\\', '{', '}', ' ', ';']).next().unwrap_or("");
-                if rest.starts_with("\\*")
-                    || matches!(
-                        name,
-                        "fonttbl"
-                            | "colortbl"
-                            | "stylesheet"
-                            | "info"
-                            | "pict"
-                            | "header"
-                            | "footer"
-                            | "footnote"
-                            | "object"
-                            | "theme"
-                            | "listtable"
-                            | "listoverridetable"
-                            | "rsidtbl"
-                            | "generator"
-                    )
-                {
-                    charset.push(skip);
-                    skip = true;
-                } else {
-                    charset.push(skip);
-                }
-                i += 1;
-            }
-            b'}' => {
-                depth = depth.saturating_sub(1);
-                skip = charset.pop().unwrap_or(false);
-                i += 1;
-            }
-            b'\\' => {
-                i += 1;
-                let Some(&c) = bytes.get(i) else { break };
-                match c {
-                    b'\'' => {
-                        // \'hh: one byte in the document's code page.
-                        if let Some(hex) = bytes.get(i + 1..i + 3)
-                            && let Ok(v) = u8::from_str_radix(&String::from_utf8_lossy(hex), 16)
-                            && !skip
-                        {
-                            out.push(cp1252_byte(v));
-                        }
-                        i += 3;
-                    }
-                    b'*' => i += 1,
-                    b'\\' | b'{' | b'}' => {
-                        if !skip {
-                            out.push(c as char);
-                        }
-                        i += 1;
-                    }
-                    b'~' => {
-                        if !skip {
-                            out.push(' ');
-                        }
-                        i += 1;
-                    }
-                    c if c.is_ascii_alphabetic() => {
-                        let start = i;
-                        while i < bytes.len() && bytes[i].is_ascii_alphabetic() {
-                            i += 1;
-                        }
-                        let word = &s[start..i];
-                        let mut param = String::new();
-                        if bytes.get(i) == Some(&b'-') {
-                            param.push('-');
-                            i += 1;
-                        }
-                        while i < bytes.len() && bytes[i].is_ascii_digit() {
-                            param.push(bytes[i] as char);
-                            i += 1;
-                        }
-                        if word == "u" {
-                            let n: i64 = param.parse().unwrap_or(0);
-                            let n = if n < 0 { n + 65536 } else { n };
-                            if let Some(c) = char::from_u32(n as u32)
-                                && !skip
-                            {
-                                out.push(c);
-                            }
-                            // The fallback after \uN is not text: `\'hh`, `?`,
-                            // or one character.
-                            if bytes.get(i) == Some(&b'\\') && bytes.get(i + 1) == Some(&b'\'') {
-                                i += 4;
-                            } else if matches!(bytes.get(i), Some(b'?') | Some(b' ')) {
-                                i += 1;
-                            }
-                        } else if !skip {
-                            match word {
-                                "par" | "line" => out.push('\n'),
-                                "tab" => out.push('\t'),
-                                "emdash" => out.push('—'),
-                                "endash" => out.push('–'),
-                                "lquote" => out.push('‘'),
-                                "rquote" => out.push('’'),
-                                "ldblquote" => out.push('“'),
-                                "rdblquote" => out.push('”'),
-                                "bullet" => out.push('•'),
-                                _ => {}
-                            }
-                        }
-                        // A single space after a control word is its
-                        // delimiter; after \uN's fallback it is text.
-                        if word != "u" && bytes.get(i) == Some(&b' ') {
-                            i += 1;
-                        }
-                    }
-                    _ => {
-                        i += 1;
-                    }
-                }
-            }
-            b'\r' | b'\n' => i += 1,
-            b => {
-                if !skip {
-                    out.push(b as char);
-                }
-                i += 1;
-            }
-        }
-    }
-    let text = out.replace("\n\n\n", "\n\n");
-    text.trim().to_string()
 }
 
 fn doc_size(path: &Path) -> u64 {

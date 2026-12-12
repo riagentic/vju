@@ -4,6 +4,7 @@
 
 use crate::prelude::*;
 use crate::{Mode, Read};
+use view_doc::schema::Sheet;
 use view_doc::{Body, Doc, Entry, Node};
 
 /// The window's keys. Under `GlobalKeys` (the app root), so they live as
@@ -377,6 +378,7 @@ mod document {
                 }
             },
             Body::Table { columns, rows, total, mono } => table_view(columns, rows, total, mono),
+            Body::Sheets { sheets } => rsx! { SheetsView { sheets } },
             Body::Tree { nodes } => tree_view(nodes),
             Body::Archive { entries, peek } => archive_view(entries, peek),
             Body::Hex { lines, .. } => rsx! { pre { class: "pre hex", "data-t": "hex", {lines.join("\n")} } },
@@ -476,7 +478,7 @@ mod document {
                 let cells = (0..width)
                     .map(|j| {
                         let text = row.get(j).cloned().unwrap_or_default();
-                        rsx! { td { key: "{j}", "{text}" } }
+                        rsx! { td { key: "{j}", class: if is_amount(&text) { "amount" } else { "" }, "{text}" } }
                     })
                     .collect::<Vec<_>>();
                 rsx! {
@@ -504,6 +506,122 @@ mod document {
                 if shown < total {
                     p { class: "table-note", "The first {shown} of {total} rows." }
                 }
+            }
+        }
+    }
+
+    /// A workbook: a tab a sheet (under the cells, where a spreadsheet
+    /// keeps them), and the open sheet. It opens on its first sheet that
+    /// is not hidden.
+    #[component]
+    fn SheetsView(sheets: Vec<Sheet>) -> View {
+        let first = sheets.iter().position(|s| !s.hidden).unwrap_or(0);
+        let open = signal(move || first);
+        let tabs: Vec<(usize, String, bool)> =
+            sheets.iter().enumerate().map(|(i, s)| (i, s.name.clone(), s.hidden)).collect();
+        let many = sheets.len() > 1 || sheets.iter().any(|s| s.hidden);
+        // The body runs once: what follows the open tab reads it in a hole.
+        rsx! {
+            div { class: "sheets-body", "data-t": "sheets",
+                {sheets.get(open.get()).cloned().map(|sheet| rsx! { div { class: "sheet", {sheet_view(sheet)} } })}
+                if many {
+                    div { class: "sheet-tabs", role: "tablist",
+                        for (i, name, hidden) in tabs {
+                            button {
+                                key: "{i}",
+                                class: if i == open.get() { "sheet-tab on" } else { "sheet-tab" },
+                                role: "tab",
+                                "aria-selected": "{i == open.get()}",
+                                "data-t": "sheet-tab",
+                                onclick: move |_| open.set(i),
+                                "{name}"
+                                if hidden {
+                                    span { class: "sheet-hidden", " (hidden)" }
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// One sheet: its cells under their letters and row numbers, merged
+    /// cells merged, a computed cell marked and saying its formula.
+    fn sheet_view(sheet: Sheet) -> View {
+        use std::collections::HashMap;
+        let (height, width) = (sheet.rows.len() as u32, sheet.columns.len() as u32);
+        let (note, columns) = (sheet.note, sheet.columns);
+        // A merge's first cell spans it; the cells it covers are not drawn.
+        let mut spans: HashMap<(u32, u32), (u32, u32)> = HashMap::new();
+        for [row, col, rows, cols] in sheet.merges {
+            let (rows, cols) = (rows.min(height.saturating_sub(row)), cols.min(width.saturating_sub(col)));
+            if rows == 0 || cols == 0 || spans.len() as u64 > u64::from(height) * u64::from(width) {
+                continue;
+            }
+            for r in row..row + rows {
+                for c in col..col + cols {
+                    spans.insert((r, c), (0, 0));
+                }
+            }
+            spans.insert((row, col), (rows, cols));
+        }
+        let formulas: HashMap<(u32, u32), String> =
+            sheet.formulas.into_iter().map(|f| ((f.row, f.col), f.text)).collect();
+        let body = sheet
+            .rows
+            .into_iter()
+            .enumerate()
+            .map(|(i, row)| {
+                let cells = row
+                    .into_iter()
+                    .enumerate()
+                    .filter_map(|(j, text)| {
+                        let at = (i as u32, j as u32);
+                        let (rows, cols) = spans.get(&at).copied().unwrap_or((1, 1));
+                        if rows == 0 {
+                            return None;
+                        }
+                        let formula = formulas.get(&at).cloned().unwrap_or_default();
+                        Some(rsx! {
+                            td {
+                                key: "{j}",
+                                class: match (formula.is_empty(), is_amount(&text)) {
+                                    (true, false) => "",
+                                    (true, true) => "amount",
+                                    (false, false) => "fx",
+                                    (false, true) => "fx amount",
+                                },
+                                rowspan: "{rows}",
+                                colspan: "{cols}",
+                                title: "{formula}",
+                                "{text}"
+                            }
+                        })
+                    })
+                    .collect::<Vec<_>>();
+                rsx! {
+                    tr { key: "{i}",
+                        td { class: "num", "{i + 1}" }
+                        {cells}
+                    }
+                }
+            })
+            .collect::<Vec<_>>();
+        rsx! {
+            div { class: "scroll",
+                table { class: "cells sheet-cells",
+                    thead { tr {
+                        th { class: "num" }
+                        for (j, c) in columns.into_iter().enumerate() {
+                            th { key: "{j}", "{c}" }
+                        }
+                    } }
+                    tbody { {body} }
+                }
+            }
+            if !note.is_empty() {
+                p { class: "table-note", "{note}" }
             }
         }
     }
@@ -569,7 +687,7 @@ mod document {
                     section { key: "{index}", class: "page",
                         h3 { class: "page-head", "Page {index}" }
                         if !image.is_empty() {
-                            img { class: "page-img", src: "{image}", alt: "Page {index}" }
+                            img { class: "page-img", src: "{image}", alt: "Page {index}", loading: "lazy" }
                         }
                         if !text.is_empty() {
                             div { class: "prose", {text} }
@@ -730,9 +848,27 @@ mod document {
     }
 }
 
+/// Whether a cell reads as a number, an amount, a share or a date: those
+/// line up on their right, as a spreadsheet sets them.
+fn is_amount(cell: &str) -> bool {
+    cell.bytes().any(|b| b.is_ascii_digit())
+        && cell.len() <= 40
+        && cell.chars().all(|c| c.is_ascii_digit() || " .,:/+-−%()$€£¥eE\u{a0}\u{202f}".contains(c))
+}
+
 #[cfg(test)]
 mod tests {
-    use super::file_name;
+    use super::{file_name, is_amount};
+
+    #[test]
+    fn numbers_amounts_and_dates_line_up_on_the_right() {
+        for yes in ["0", "-1,234.50", "12 %", "€3.20", "1.5E-07", "(12)", "2024-01-02 03:04"] {
+            assert!(is_amount(yes), "{yes}");
+        }
+        for no in ["", "-", "e", "Model 01", "3 cars", "0x1f", "v1.2"] {
+            assert!(!is_amount(no), "{no}");
+        }
+    }
 
     /// The title's name: the platform's own separator decides where it
     /// starts — a backslash is a name on Linux, not a separator — and it

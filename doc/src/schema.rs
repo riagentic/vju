@@ -161,6 +161,21 @@ fn bounded_body(body: &mut Body) {
                 p.name = clip(&p.name, FIELD_CAP);
             }
         }
+        Body::Sheets { sheets } => {
+            for s in sheets.iter_mut() {
+                s.name = clip(&s.name, FIELD_CAP);
+                s.note = clip(&s.note, FIELD_CAP);
+                for c in s.columns.iter_mut() {
+                    *c = clip(c, FIELD_CAP);
+                }
+                for cell in s.rows.iter_mut().flatten() {
+                    *cell = clip(cell, FIELD_CAP);
+                }
+                for f in s.formulas.iter_mut() {
+                    f.text = clip(&f.text, FIELD_CAP);
+                }
+            }
+        }
         Body::Cues { cues } => {
             for c in cues.iter_mut() {
                 c.at = clip(&c.at, FIELD_CAP);
@@ -266,6 +281,10 @@ pub enum Body {
         #[serde(default)]
         mono: bool,
     },
+    /// A workbook: every sheet, one tab each.
+    Sheets {
+        sheets: Vec<Sheet>,
+    },
     /// Nested structure: JSON, XML, TOML, YAML, an archive's tree.
     Tree {
         nodes: Vec<Node>,
@@ -333,6 +352,39 @@ impl Body {
     pub fn unsupported(why: impl Into<String>) -> Self {
         Self::Unsupported { why: why.into(), preview: None }
     }
+}
+
+/// One sheet of a workbook: its cells where the sheet has them (row 1 is
+/// `rows[0]`, column `A` is a row's first cell).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Sheet {
+    pub name: String,
+    /// The columns' letters.
+    pub columns: Vec<String>,
+    pub rows: Vec<Vec<String>>,
+    /// Rows in the whole sheet (the rows may be cut).
+    #[serde(default)]
+    pub total: usize,
+    /// Hidden in its workbook.
+    #[serde(default)]
+    pub hidden: bool,
+    /// Merged cells: `[row, column, rows, columns]`, counted from 0.
+    #[serde(default)]
+    pub merges: Vec<[u32; 4]>,
+    /// The formulas behind computed cells.
+    #[serde(default)]
+    pub formulas: Vec<Formula>,
+    /// What the reader noticed of this sheet: rows cut, formulas counted.
+    #[serde(default)]
+    pub note: String,
+}
+
+/// The formula behind one cell (`row` and `col` counted from 0).
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
+pub struct Formula {
+    pub row: u32,
+    pub col: u32,
+    pub text: String,
 }
 
 /// One row of a tree, at `depth` (0 is a root).
