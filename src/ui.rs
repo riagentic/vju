@@ -469,8 +469,14 @@ mod document {
 
     fn table_view(columns: Vec<String>, rows: Vec<Vec<String>>, total: usize, mono: bool) -> View {
         let shown = rows.len();
-        let heads = columns;
-        let width = heads.len();
+        let width = columns.len();
+        // A column of amounts alone lines up on the right, its name too.
+        let classes: Vec<&str> = (0..width)
+            .map(|j| {
+                let mut cells = rows.iter().filter_map(|r| r.get(j)).filter(|c| !c.is_empty()).peekable();
+                if cells.peek().is_some() && cells.all(|c| is_amount(c)) { "amount" } else { "" }
+            })
+            .collect();
         let body = rows
             .into_iter()
             .enumerate()
@@ -478,7 +484,7 @@ mod document {
                 let cells = (0..width)
                     .map(|j| {
                         let text = row.get(j).cloned().unwrap_or_default();
-                        rsx! { td { key: "{j}", class: if is_amount(&text) { "amount" } else { "" }, "{text}" } }
+                        rsx! { td { key: "{j}", class: classes[j], "{text}" } }
                     })
                     .collect::<Vec<_>>();
                 rsx! {
@@ -489,6 +495,7 @@ mod document {
                 }
             })
             .collect::<Vec<_>>();
+        let heads: Vec<(String, &str)> = columns.into_iter().zip(classes).collect();
         rsx! {
             div { class: "table-body", "data-t": "table",
                 div { class: "scroll",
@@ -496,8 +503,8 @@ mod document {
                         thead { tr {
                             th { class: "num", "#" }
                             // By place: two columns may share a name.
-                            for (j, c) in heads.into_iter().enumerate() {
-                                th { key: "{j}", "{c}" }
+                            for (j, (c, class)) in heads.into_iter().enumerate() {
+                                th { key: "{j}", class, "{c}" }
                             }
                         } }
                         tbody { {body} }
@@ -854,12 +861,20 @@ mod document {
     }
 }
 
-/// Whether a cell reads as a number, an amount, a share or a date: those
-/// line up on their right, as a spreadsheet sets them.
+/// Whether a cell reads as a number, an amount or a share: those line up
+/// on their right, as a spreadsheet sets them.
 fn is_amount(cell: &str) -> bool {
-    cell.bytes().any(|b| b.is_ascii_digit())
-        && cell.len() <= 40
-        && cell.chars().all(|c| c.is_ascii_digit() || " .,:/+-−%()$€£¥eE\u{a0}\u{202f}".contains(c))
+    let digit = |c: char| c.is_ascii_digit();
+    // A sign leads, or follows an exponent: `2024-01-02` is a date.
+    let signed = |c: char, before: Option<char>| {
+        matches!(c, '-' | '−' | '+') && before.is_none_or(|b| !digit(b) && b != ' ' || b == 'E')
+    };
+    cell.len() <= 40
+        && cell.contains(digit)
+        && cell
+            .chars()
+            .scan(None, |prev, c| Some((prev.replace(c), c)))
+            .all(|(before, c)| digit(c) || " .,%()$€£¥eE\u{a0}\u{202f}".contains(c) || signed(c, before))
 }
 
 #[cfg(test)]
@@ -867,11 +882,11 @@ mod tests {
     use super::{file_name, is_amount};
 
     #[test]
-    fn numbers_amounts_and_dates_line_up_on_the_right() {
-        for yes in ["0", "-1,234.50", "12 %", "€3.20", "1.5E-07", "(12)", "2024-01-02 03:04"] {
+    fn numbers_and_amounts_line_up_on_the_right() {
+        for yes in ["0", "-1,234.50", "12 %", "€3.20", "1.5E-07", "(12)"] {
             assert!(is_amount(yes), "{yes}");
         }
-        for no in ["", "-", "e", "Model 01", "3 cars", "0x1f", "v1.2"] {
+        for no in ["", "-", "e", "Model 01", "3 cars", "0x1f", "v1.2", "2024-01-02", "03:04", "1/2"] {
             assert!(!is_amount(no), "{no}");
         }
     }

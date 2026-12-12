@@ -1,10 +1,10 @@
 # Formats
 
-view opens **725 formats** (1295 extensions, 119 file names) in 19 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+view opens **747 formats** (1315 extensions, 124 file names) in 20 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
 
-## Text, code and prose (294)
+## Text, code and prose (293)
 
 As text, its lines numbered and its syntax coloured by the format's own grammar. Markdown, HTML and man pages are rendered (their source one key away); RTF is read as its plain text; a PostScript or EPS first page is drawn by Ghostscript when it is installed; an email names its sender, subject and date.
 
@@ -19,7 +19,6 @@ As text, its lines numbered and its syntax coloured by the format's own grammar.
 | PostScript / EPS | `.ps` `.eps` `.ai` |
 | STEP model | `.step` `.stp` |
 | IGES model | `.iges` `.igs` |
-| Email message | `.eml` `.mbox` |
 | HTML | `.html` `.htm` `.xhtml` `.shtml` |
 | CSS | `.css` `.pcss` |
 | Sass / SCSS | `.scss` `.sass` |
@@ -822,13 +821,15 @@ Its sections, imports and exports.
 |---|---|
 | WebAssembly module | `.wasm` |
 
-## BitTorrent (1)
+## BitTorrent (3)
 
-Its trackers, files and piece size, as a tree.
+A torrent as what it would fetch: its files as a listing with their sizes, and beside it the info-hash (computed here, v1 and v2), the magnet link, piece size, trackers by tier, web seeds and the private flag. A magnet link says what it names; a client's resume file its progress.
 
 | format | extensions |
 |---|---|
 | BitTorrent file | `.torrent` |
+| Magnet link | `.magnet` |
+| Torrent resume file | `.fastresume` |
 
 ## Diffs and patches (1)
 
@@ -838,21 +839,26 @@ Hunk by hunk, added and removed lines marked.
 |---|---|
 | Diff / patch | `.diff` `.patch` |
 
-## Calendars (1)
+## Calendars and tasks (4)
 
-One card per event or to-do.
+As an agenda: one card per event, to-do, journal entry or free/busy block, in the order they happen — when (in its own time zone, or said to be floating), how long, the recurrence in words, place, organizer, attendees with their replies, reminders. A holiday list is a table; a todo.txt list is its tasks, open ones first by priority.
 
 | format | extensions |
 |---|---|
 | iCalendar | `.ics` `.ifb` `.ical` `.icalendar` |
+| vCalendar 1.0 | `.vcs` |
+| Outlook holidays | `.hol` |
+| todo.txt tasks | `.txt` by its content |
 
-## Contacts (1)
+## Contacts (3)
 
-One card per contact.
+One card per person, sorted by name: every phone, email and address with the label the file gives it, company and title, dates, notes, accounts; a photo is said (its kind and size), a linked one is never fetched. A directory export (LDIF) lists its entries and never shows a password attribute.
 
 | format | extensions |
 |---|---|
 | vCard | `.vcf` `.vcard` |
+| LDIF directory export | `.ldif` `.ldi` |
+| Windows contact | `.contact` |
 
 ## PDF (1)
 
@@ -861,6 +867,29 @@ Its pages, drawn by Poppler when it is installed, and their text; the text alone
 | format | extensions |
 |---|---|
 | PDF document | `.pdf` |
+
+## Mail, messages and personal records (16)
+
+A message as a message: subject, who wrote to whom and when, then its body and its attachments by name, type and size. The MIME tree is walked (alternatives, related pictures, forwarded messages, delivery reports, invitations, signed and encrypted parts named), headers and text are decoded in their charsets, and an HTML body is drawn sanitized: no script, no remote load, links shown and never followed. Outlook messages and TNEF open the same way; a mailbox lists its messages with their true count. Beside mail: chat and SMS exports as a table of messages, bank statements as their transactions with the stated balances and exact totals, bookmarks as their folder tree, e-reader clippings as cards.
+
+| format | extensions |
+|---|---|
+| Email message | `.eml` |
+| Mailbox | `.mbox` `.mbs` |
+| Apple Mail message | `.emlx` |
+| News article | `.nws` |
+| Outlook message | `.msg` |
+| Outlook template | `.oft` |
+| TNEF message (winmail.dat) | `.tnef`, and `.dat` by its content |
+| Browser bookmarks | `.html` `.htm` by its content |
+| Chrome bookmarks | `.json` `.bak` by its content |
+| WhatsApp chat | `.txt` by its content |
+| Kindle clippings | `.txt` by its content |
+| SMS backup | `.xml` by its content |
+| OFX statement | `.ofx` `.qfx` `.qbo` |
+| QIF statement | `.qif` |
+| ISO 20022 bank statement | `.xml` by its content |
+| SWIFT MT940 statement | `.sta` `.mt940` `.mt942` |
 
 ## File names
 
@@ -987,3 +1016,8 @@ Names that are a format by themselves, whatever their extension.
 | `feed.json` | JSON Feed |
 | `sitemap.xml` | Sitemap |
 | `strings.xml` | Android string resources |
+| `winmail.dat` | TNEF message (winmail.dat) |
+| `todo.txt` | todo.txt tasks |
+| `done.txt` | todo.txt tasks |
+| `_chat.txt` | WhatsApp chat |
+| `my clippings.txt` | Kindle clippings |

@@ -181,10 +181,27 @@ impl Family {
                  format has them, else a hexdump of its first bytes.",
             ),
             Family::Wasm => ("WebAssembly", "Its sections, imports and exports."),
-            Family::Torrent => ("BitTorrent", "Its trackers, files and piece size, as a tree."),
+            Family::Torrent => (
+                "BitTorrent",
+                "A torrent as what it would fetch: its files as a listing with their sizes, and beside it the \
+                 info-hash (computed here, v1 and v2), the magnet link, piece size, trackers by tier, web seeds \
+                 and the private flag. A magnet link says what it names; a client's resume file its progress.",
+            ),
             Family::Diff => ("Diffs and patches", "Hunk by hunk, added and removed lines marked."),
-            Family::Ical => ("Calendars", "One card per event or to-do."),
-            Family::Vcard => ("Contacts", "One card per contact."),
+            Family::Ical => (
+                "Calendars and tasks",
+                "As an agenda: one card per event, to-do, journal entry or free/busy block, in the order they \
+                 happen — when (in its own time zone, or said to be floating), how long, the recurrence in \
+                 words, place, organizer, attendees with their replies, reminders. A holiday list is a table; \
+                 a todo.txt list is its tasks, open ones first by priority.",
+            ),
+            Family::Vcard => (
+                "Contacts",
+                "One card per person, sorted by name: every phone, email and address with the label the file \
+                 gives it, company and title, dates, notes, accounts; a photo is said (its kind and size), a \
+                 linked one is never fetched. A directory export (LDIF) lists its entries and never shows a \
+                 password attribute.",
+            ),
             Family::Pdf => {
                 ("PDF", "Its pages, drawn by Poppler when it is installed, and their text; the text alone otherwise.")
             }
@@ -201,8 +218,15 @@ impl Family {
                 "A ROM, a save or a game data file: its title, system, region, sizes and checks, read from its header; the members of a game archive.",
             ),
             Family::Mail => (
-                "Mail",
-                "A message as a message: who, to whom, when, its text decoded, its attachments listed. A mailbox lists its messages.",
+                "Mail, messages and personal records",
+                "A message as a message: subject, who wrote to whom and when, then its body and its \
+                 attachments by name, type and size. The MIME tree is walked (alternatives, related pictures, \
+                 forwarded messages, delivery reports, invitations, signed and encrypted parts named), headers \
+                 and text are decoded in their charsets, and an HTML body is drawn sanitized: no script, no \
+                 remote load, links shown and never followed. Outlook messages and TNEF open the same way; a \
+                 mailbox lists its messages with their true count. Beside mail: chat and SMS exports as a \
+                 table of messages, bank statements as their transactions with the stated balances and exact \
+                 totals, bookmarks as their folder tree, e-reader clippings as cards.",
             ),
         }
     }
@@ -382,7 +406,7 @@ const CORE: &[Format] = &[
     f("ps", Family::Text, "application/postscript", "PostScript / EPS", &["ps", "eps", "ai"]),
     f("step", Family::Text, "application/step", "STEP model", &["step", "stp"]),
     f("iges", Family::Text, "model/iges", "IGES model", &["iges", "igs"]),
-    f("eml", Family::Text, "message/rfc822", "Email message", &["eml", "mbox"]),
+    f("eml", Family::Mail, "message/rfc822", "Email message", &["eml"]).text(),
     f("cue", Family::Media, "application/x-cue", "CUE sheet", &["cue"]).text(),
     f("m3u", Family::Media, "audio/x-mpegurl", "Playlist", &["m3u", "m3u8"]).text(),
     f("html", Family::Text, "text/html", "HTML", &["html", "htm", "xhtml", "shtml"]),

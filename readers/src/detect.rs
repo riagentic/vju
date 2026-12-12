@@ -774,7 +774,9 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
         };
     }
     // 3. Binary, and its name is all there is.
-    if let Some(n) = named {
+    // A name that promises a kind of a container (an OLE2 message, a ZIP
+    // package) cannot be right about bytes that are no such container.
+    if let Some(n) = named.filter(|n| head.is_empty() || !matches!(n.parent, "doc" | "zip" | "gzip" | "sqlite")) {
         return Guess { format: n, mime: n.mime, sure: Sure::Guess, why: "its name".into(), ext, named };
     }
     Guess {
@@ -917,6 +919,15 @@ mod tests {
     fn markdown_front_matter_is_markdown_not_yaml() {
         let p = temp("post.md", b"---\ntitle: A post\n---\n\n# A post\n");
         assert_eq!(detect(&p).unwrap().format.id, "markdown");
+    }
+
+    /// An Outlook message or a ZIP package is a container: a name cannot
+    /// make other bytes one.
+    #[test]
+    fn a_name_does_not_make_a_container() {
+        let g = detect_name(b"\x00\x01\x02 boot screen \xff", "sample.msg");
+        assert_eq!(g.format.id, "bin");
+        assert!(g.mismatch().is_some());
     }
 
     #[test]
