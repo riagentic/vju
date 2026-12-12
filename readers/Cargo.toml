@@ -11,7 +11,8 @@ description = "The file readers view runs: one small binary per format family"
 [dependencies]
 view-doc = { path = "../doc" }
 serde = { version = "1", features = ["derive"] }
-serde_json = "1"
+# preserve_order: a JSON file's keys are shown in the file's own order.
+serde_json = { version = "1", features = ["preserve_order"] }
 flate2 = { version = "1", default-features = false, features = ["rust_backend"] }
 # Decoding for the formats the window cannot show by itself.
 image = { version = "0.25", default-features = false, features = [

@@ -34,6 +34,9 @@ without its vendor's libraries, an exFAT image, a font with no `head`
 table), the window says why and shows the file's own bytes as text or a
 hexdump under it. Nothing dead-ends.
 
+291 formats open today: [formats.md](formats.md) lists every one, by
+family, with what the window shows of it.
+
 ## How it is put together
 
 The window does no parsing of its own. For each file it starts two small
@@ -55,7 +58,7 @@ utils.
 | crate | what it is |
 |---|---|
 | `src/`, `app/` | the window: the file in one of three modes, one view per content kind; the tray |
-| `doc/` | `view-doc`: the one document shape (`Doc`, `Body`, …), the format registry (239 formats) and the source view's text helpers. No I/O, no heavy dependency |
+| `doc/` | `view-doc`: the one document shape (`Doc`, `Body`, …), the format registry (291 formats, written out in `formats.md`) and the source view's text helpers. No I/O, no heavy dependency |
 | `readers/` | `view-readers`: the detector and 19 utils, one binary each |
 
 **Why one process per file.** A reader that linked every decoder would be
@@ -76,23 +79,48 @@ a hexdump (`view-doc`'s `source`). Every util's metadata ends with what
 the file system says (path, times, permissions, owner), added once in
 `run()`.
 
+**What a file is.** Its content says first: a signature, then the shape
+of its text (a ZIP is named by the members it really holds). Its name
+says last — its whole name (`Makefile`, `Dockerfile`, `.env`) before its
+extension. Text under a binary's name opens as text.
+
 **Drawings and documents.** DXF is drawn from its own 2D entities (blocks
-and inserts expanded); STL, OBJ and PLY meshes are drawn as a wireframe.
-DWG, 3DS, FBX and the other vendor binaries are named by their headers.
-Office 97's compound files (`.doc`, `.xls`, `.ppt`) are read by their own
-streams and piece tables; OOXML and OpenDocument by their XML parts; RTF
+and inserts expanded); STL, OBJ, PLY and 3DS meshes are drawn as a
+wireframe. DWG, FBX and the other vendor binaries are named by their
+headers. Office 97's compound files (`.doc`, `.xls`, `.ppt`) are read by
+their own streams and piece tables; OOXML and OpenDocument by their XML
+parts — a sheet's cells in their own columns, its dates as dates; RTF
 keeps its text. PDF pages and PostScript/EPS pages are drawn through
 Poppler and Ghostscript when those are installed, and read as text when
-they are not. ZIP, TAR, gzip, xz, bzip2, zstd, cpio, ar, deb and ISO 9660
-list their members; 7z, RAR and CAB list theirs through the 7-Zip tool
-when it is installed.
+they are not. ZIP, TAR, cpio, ar, deb, RPM and ISO 9660 list their
+members, and gzip, xz, lzma, bzip2, zstd, LZ4 and compress streams open
+to what they hold; 7z, RAR, CAB, ARJ and LHA list theirs through the
+7-Zip tool when it is installed.
 
-AVI, WMV/WMA, FLV, 3GP, M2TS, AIFF and AMR play through ffmpeg when it is
-installed: each is converted once (WebM with VP8 and Opus for a film, Ogg
-Opus for sound) into `$XDG_CACHE_HOME/view-media`, kept under a gigabyte.
+**Data, keys and databases.** JSON keeps its keys in the file's order;
+JSON5, JSONC and Hjson parse like it; a notebook reads as its page. A
+table finds its own delimiter. A certificate, a request, a revocation
+list, a PKCS#7 or PKCS#12 bundle, a PGP block and an SSH key are read
+field by field from their DER or packets — a private key's material is
+never shown. A SQLite file shows every table's columns and first rows,
+read from its pages: nothing is executed.
+
+**Sound and video.** Duration, size, codec and tags come from the file's
+own header. What the window's engine plays, it plays. What it cannot —
+a container (AVI, WMV/WMA, FLV, 3GP, MPEG, M2TS, AIFF, AMR, AC-3,
+WavPack, RealMedia, tracker modules…) or a codec inside a container it
+does open (HEVC, MPEG-2, AC-3, ALAC) — goes through ffmpeg when it is
+installed: converted once (WebM with VP8 and Opus for a film, Ogg Opus
+for sound) into `$XDG_CACHE_HOME/view-media`, kept under a gigabyte.
 Without ffmpeg they open with their container, codec and duration, and say
 so. `$VIEW_FFMPEG` names another ffmpeg; `$VIEW_MEDIA_CACHE` another
 folder.
+
+**Pictures and fonts.** TIFF, TGA, DDS, Netpbm, OpenEXR, HDR, QOI, a
+Photoshop file's composite and an Apple icon's largest picture are
+decoded to a PNG; a photo says what its camera wrote; an animation counts
+its frames. A font is drawn in itself: the window loads the file as a
+web font and sets a sample in it.
 
 **The browser does the easy half.** HTML opens in a sandboxed frame;
 pictures, audio and video are served over the window's own
@@ -103,7 +131,10 @@ calls in-process.
 
 ## Adding a format
 
-1. Add it to `doc/src/registry.rs`: id, family, MIME, label, extensions.
+1. Add it to `doc/src/registry.rs`: id, family, MIME, label, extensions
+   (a whole file name goes in `NAMES`). Then
+   `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites
+   `formats.md`; a test fails while the two differ.
 2. Teach the detector its signature in `readers/src/detect.rs` (or let the
    extension name it). A lie between name and content is reported as a note.
 3. Implement `read` in the family's module under `readers/src/` (add one
@@ -135,9 +166,9 @@ Linux sizes of what that makes:
 
 | | release |
 |---|---|
-| the window (readers linked for the in-process fallback) | 9.7 MB |
-| all 19 utils together | 10.3 MB |
-| `view-read-text` (code, config, logs) | 473 KB |
+| the window (readers linked for the in-process fallback) | 8.1 MB |
+| the detector and all 19 utils together | 13.3 MB |
+| `view-read-text` (code, config, logs) | 623 KB |
 
 Only the util a file needs is started, so the sum is disk, not memory or
 start-up time. On macOS the utils must go inside the `.app`'s
@@ -149,7 +180,7 @@ looked in when one is missing.
 
 ```sh
 ax dev view       # the window; a Rust edit hot-patches, CSS shows at once
-ax test view      # 119 tests: schema, registry, every util, the window
+ax test view      # its tests: schema, registry, every util, the window
 ax lint view      # hooks, a11y, contrast, clippy
 ```
 

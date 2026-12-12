@@ -1,6 +1,6 @@
-//! CAD drawings and 3D models: a DXF's 2D entities and an STL/OBJ mesh as
-//! an SVG the window draws; DWG and 3DS are named by their headers (their
-//! geometry needs the vendor's libraries).
+//! CAD drawings and 3D models: a DXF's 2D entities and an STL, OBJ, PLY
+//! or 3DS mesh as an SVG the window draws; DWG is named by its header
+//! (its geometry needs the vendor's libraries).
 
 use crate::registry;
 use crate::schema::{Body, Doc};
@@ -731,12 +731,95 @@ fn dwg(doc: Doc, bytes: &[u8]) -> Doc {
     ))
 }
 
+/// A 3D Studio scene: a tree of chunks (an id, a length, a body), where
+/// each object keeps its own vertices and the faces that index them.
 fn three_ds(doc: Doc, bytes: &[u8]) -> Doc {
-    let version = bytes.get(6..10).map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]])).unwrap_or(0);
-    let doc = doc.summary(format!("3D Studio model · version {version}")).meta("version", version.to_string());
-    doc.body(Body::unsupported(
-        "3DS is a binary scene format: its meshes need the vendor's libraries; the file's details are above",
-    ))
+    #[derive(Default)]
+    struct Scene {
+        version: Option<u32>,
+        objects: Vec<String>,
+        /// The vertices of the object being read: its faces index these.
+        current: Vec<Vertex>,
+        faces: usize,
+        mesh: Option<Mesh>,
+    }
+    fn walk(b: &[u8], depth: usize, scene: &mut Scene) {
+        let mut at = 0usize;
+        while depth < 8
+            && let Some(h) = b.get(at..at + 6)
+        {
+            let id = u16::from_le_bytes([h[0], h[1]]);
+            let len = u32::from_le_bytes([h[2], h[3], h[4], h[5]]) as usize;
+            if len < 6 {
+                break;
+            }
+            // A length past the file is cut to what is there.
+            let body = &b[at + 6..at.saturating_add(len).min(b.len())];
+            let count = body.get(..2).map_or(0, |n| u16::from_le_bytes([n[0], n[1]]) as usize);
+            match id {
+                0x4d4d | 0x3d3d | 0x4100 => walk(body, depth + 1, scene),
+                0x0002 => scene.version = body.get(..4).map(|v| u32::from_le_bytes([v[0], v[1], v[2], v[3]])),
+                // An object: its name, then its own chunks.
+                0x4000 => {
+                    let end = body.iter().position(|c| *c == 0).unwrap_or(body.len());
+                    scene.objects.push(String::from_utf8_lossy(&body[..end]).into_owned());
+                    walk(body.get(end + 1..).unwrap_or_default(), depth + 1, scene);
+                }
+                0x4110 => {
+                    let f = |v: &[u8]| f64::from(f32::from_le_bytes([v[0], v[1], v[2], v[3]]));
+                    let points = body.get(2..).unwrap_or_default().as_chunks::<12>().0;
+                    scene.current =
+                        points.iter().take(count).map(|v| Vertex { x: f(&v[..4]), y: f(&v[4..8]), z: f(&v[8..]) }).collect();
+                    let mesh = scene.mesh.get_or_insert_with(Mesh::new);
+                    mesh.vertices += scene.current.len();
+                }
+                0x4120 => {
+                    let mesh = scene.mesh.get_or_insert_with(Mesh::new);
+                    for face in body.get(2..).unwrap_or_default().as_chunks::<8>().0.iter().take(count) {
+                        scene.faces += 1;
+                        let corner = |i: usize| scene.current.get(u16::from_le_bytes([face[i], face[i + 1]]) as usize).copied();
+                        match (corner(0), corner(2), corner(4)) {
+                            (Some(a), Some(b), Some(c)) if mesh.triangles.len() < MESH_CAP => mesh.triangles.push([a, b, c]),
+                            (Some(_), Some(_), Some(_)) => mesh.cut = true,
+                            _ => {}
+                        }
+                    }
+                }
+                _ => {}
+            }
+            at = at.saturating_add(len);
+        }
+    }
+    let mut scene = Scene::default();
+    walk(bytes, 0, &mut scene);
+    let mut doc = doc;
+    if let Some(v) = scene.version {
+        doc = doc.meta("version", v.to_string());
+    }
+    if !scene.objects.is_empty() {
+        let names = scene.objects.iter().take(20).cloned().collect::<Vec<_>>().join(", ");
+        doc = doc.meta("objects", format!("{} ({names})", scene.objects.len()));
+    }
+    let Some(mesh) = scene.mesh.filter(|m| !m.triangles.is_empty()) else {
+        return doc.summary("3D Studio model · no mesh").body(Body::unsupported(
+            "the 3DS scene holds no mesh this reader can draw; the file's details are above",
+        ));
+    };
+    let Some((svg, width, height)) = mesh_svg(&mesh, "3D Studio model") else {
+        return doc.body(Body::unsupported("the model's vertices are not numbers"));
+    };
+    doc = doc
+        .summary(format!(
+            "3D Studio model · {} · {}",
+            util::counted(scene.objects.len(), "object", "objects"),
+            util::counted(scene.faces, "face", "faces")
+        ))
+        .meta("vertices", mesh.vertices.to_string())
+        .meta("faces", scene.faces.to_string());
+    if mesh.cut {
+        doc = doc.note(format!("only the first {} faces are drawn", mesh.triangles.len()));
+    }
+    image(doc, svg, width, height)
 }
 
 /// A PLY model: its header's counts always; an ASCII mesh is drawn too.
@@ -1025,6 +1108,29 @@ fn obj(doc: Doc, bytes: &[u8]) -> Doc {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A 3DS scene: one object, three vertices, one face — drawn; a
+    /// chunk whose length lies is cut to the file, never read past.
+    #[test]
+    fn a_3ds_scene_draws_its_meshes() {
+        let chunk = |id: u16, body: &[u8]| [&id.to_le_bytes()[..], &(body.len() as u32 + 6).to_le_bytes(), body].concat();
+        let floats = |v: &[f32]| v.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
+        let vertices = [&3u16.to_le_bytes()[..], &floats(&[0., 0., 0., 1., 0., 0., 0., 1., 0.])].concat();
+        let faces = [&1u16.to_le_bytes()[..], &[0, 0, 1, 0, 2, 0, 0, 0]].concat();
+        let mesh = chunk(0x4100, &[chunk(0x4110, &vertices), chunk(0x4120, &faces)].concat());
+        let object = chunk(0x4000, &[&b"Cube\0"[..], &mesh].concat());
+        let scene = chunk(0x4d4d, &[chunk(0x0002, &3u32.to_le_bytes()), chunk(0x3d3d, &object)].concat());
+        let p = crate::scratch::file("a.3ds", &scene);
+        let doc = read(&p, Some("3ds")).unwrap();
+        assert_eq!(doc.summary, "3D Studio model · 1 object · 1 face");
+        assert!(doc.meta.iter().any(|m| m.k == "version" && m.v == "3"), "{:?}", doc.meta);
+        assert!(doc.meta.iter().any(|m| m.k == "objects" && m.v == "1 (Cube)"), "{:?}", doc.meta);
+        assert!(matches!(doc.body, Body::Image { .. }));
+        for end in 0..scene.len() {
+            let p = crate::scratch::file("cut.3ds", &scene[..end]);
+            read(&p, Some("3ds")).unwrap();
+        }
+    }
 
     #[test]
     fn a_dxf_draws_its_lines_and_arcs() {

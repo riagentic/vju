@@ -302,6 +302,9 @@ pub enum Body {
     Sections {
         sections: Vec<Section>,
     },
+    /// A font: its names, and `src` — the font as the window loads it to
+    /// draw the sample in the font itself, a `data:` URL (empty: the engine
+    /// cannot draw this kind, so only its names are shown).
     Font {
         families: Vec<String>,
         #[serde(default)]
@@ -310,6 +313,8 @@ pub enum Body {
         glyphs: u32,
         #[serde(default)]
         upem: u16,
+        #[serde(default)]
+        src: String,
     },
     /// Nothing to show beyond the metadata.
     #[default]

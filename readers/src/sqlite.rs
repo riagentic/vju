@@ -1,35 +1,57 @@
-//! SQLite databases: tables, their schemas and row counts, read directly
-//! from the file (no link to libsqlite3: the header and the schema table
-//! are what a viewer needs).
+//! SQLite databases: every table, view, index and trigger of the schema,
+//! each table's columns, its row count and its first rows — read from the
+//! file's own pages (a viewer's walk, not a query; nothing is executed).
+//!
+//! Only the pages a walk needs are read, by seeking: a database of many
+//! gigabytes costs its schema and a bounded number of page reads, never
+//! its size in memory.
 
 use crate::registry;
-use crate::schema::{Body, Doc, Entry};
+use crate::schema::{Body, Doc, Node};
 use crate::util;
+use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 
-/// Read a database's tables and views.
+/// The most pages one file's walks may read in all: past it, a table's
+/// count says it is a floor, and the rest are not walked.
+const PAGE_BUDGET: usize = 50_000;
+
+/// The first rows shown of each table.
+const SAMPLE: usize = 20;
+
+/// The most of one value's bytes that are read (its head is what is shown).
+const VALUE_CAP: usize = 64 * 1024;
+
+/// The most nodes the tree sends.
+const NODE_CAP: usize = 20_000;
+
+/// Read a SQLite database.
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
     let id = crate::format_of(path, format);
     let fmt = registry::by_id(&id).unwrap_or_else(|| registry::by_id("sqlite").unwrap());
-    let bytes = crate::read_file(path)?;
-    if !bytes.starts_with(b"SQLite format 3\x00") {
+    let mut file = std::fs::File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
+    let size = file.metadata().map(|m| m.len()).unwrap_or(0);
+    let mut head = [0u8; 100];
+    let got = read_full(&mut file, &mut head);
+    if !head[..got].starts_with(b"SQLite format 3\x00") {
         return Err("not a SQLite database: its header is missing".into());
     }
     // The 100-byte header holds every field below: a file cut inside it is
-    // named, never indexed past its end.
-    let head = bytes.get(..100).ok_or("its header is cut: the database is shorter than 100 bytes")?;
+    // named, never read past its end.
+    if got < 100 {
+        return Err("its header is cut: the database is shorter than 100 bytes".into());
+    }
+    let be32 = |at: usize| u32::from_be_bytes([head[at], head[at + 1], head[at + 2], head[at + 3]]);
     let page_size = match u16::from_be_bytes([head[16], head[17]]) {
         1 => 65536,
-        n if n.is_power_of_two() => n as usize,
+        n if n.is_power_of_two() && n >= 512 => n as usize,
         _ => return Err("its header has no valid page size".into()),
     };
-    let write_version = head[18];
-    let read_version = head[19];
-    let change_counter = u32::from_be_bytes([head[24], head[25], head[26], head[27]]);
-    let pages = u32::from_be_bytes([head[28], head[29], head[30], head[31]]);
-    let user_version = u32::from_be_bytes([head[60], head[61], head[62], head[63]]);
-    let encoding = match u32::from_be_bytes([head[56], head[57], head[58], head[59]]) as u16 {
+    let (write_version, read_version) = (head[18], head[19]);
+    // Bytes at each page's end the b-trees leave alone (an extension's).
+    let usable = page_size.saturating_sub(head[20] as usize).max(480);
+    let encoding = match be32(56) {
         1 => "UTF-8",
         2 => "UTF-16 LE",
         3 => "UTF-16 BE",
@@ -37,174 +59,365 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     };
     let mut doc = fmt
         .doc(path)
-        .meta("size", util::size(bytes.len() as u64))
+        .meta("size", util::size(size))
         .meta("page size", page_size.to_string())
-        .meta("pages", pages.to_string())
+        .meta("pages", size.div_ceil(page_size as u64).to_string())
         .meta("journal mode", if write_version == 2 { "WAL (write ahead log)" } else { "rollback journal" })
-        .meta("schema version", change_counter.to_string())
-        .meta("user version", user_version.to_string())
-        .meta("encoding", encoding);
+        .meta("encoding", encoding)
+        .meta("change counter", be32(24).to_string())
+        .meta("user version", be32(60).to_string());
+    if let Some(app) = std::str::from_utf8(&head[68..72]).ok().filter(|a| a.bytes().all(|b| b.is_ascii_alphanumeric())) {
+        doc = doc.meta("application id", app);
+    }
+    // The library version that last wrote it: X.Y.Z as X*1e6 + Y*1e3 + Z.
+    let v = be32(96);
+    if v > 0 {
+        doc = doc.meta("written by", format!("SQLite {}.{}.{}", v / 1_000_000, v / 1000 % 1000, v % 1000));
+    }
     if read_version != write_version {
         doc = doc.note("the read and write versions differ: the file may be a copy of a WAL database");
     }
-    let objects = schema(&bytes, page_size);
-    let tables: Vec<Entry> = objects
-        .iter()
-        .map(|(kind, name, sql, root)| {
-            let count =
-                if kind == "table" && !name.starts_with("sqlite_") { count_rows(&bytes, page_size, *root) } else { 0 };
-            Entry {
-                name: format!("{kind}  {name}"),
-                size: count,
-                packed: 0,
-                method: "rows".into(),
-                note: sql.chars().take(300).collect(),
+    if write_version == 2 {
+        doc = doc.note("a WAL database: changes still in its -wal file are not in this file yet");
+    }
+    let mut db = Db { file, page_size, usable, pages: size.div_ceil(page_size as u64) as usize, budget: PAGE_BUDGET, utf16: be32(56) };
+    // The schema is a table like any other, rooted at page 1.
+    let mut objects: Vec<Object> = Vec::new();
+    db.walk(1, &mut |_, values| {
+        if let [Value::Text(kind), Value::Text(name), _, root, sql, ..] = &values[..] {
+            let root = if let Value::Int(n) = root { *n as usize } else { 0 };
+            let sql = if let Value::Text(s) = sql { s.clone() } else { String::new() };
+            objects.push(Object { kind: kind.clone(), name: name.clone(), root, sql });
+        }
+        objects.len() < 10_000
+    });
+    let mut nodes: Vec<Node> = Vec::new();
+    let mut partial = false;
+    for o in &objects {
+        if nodes.len() >= NODE_CAP {
+            break;
+        }
+        if o.kind != "table" {
+            nodes.push(Node::new(0, format!("{} {}", o.kind, o.name), ""));
+            if !o.sql.is_empty() {
+                nodes.push(Node::new(1, "sql", one_line(&o.sql, 400)));
             }
-        })
-        .collect();
-    let n_tables = objects.iter().filter(|(k, ..)| *k == "table").count();
-    let n_views = objects.iter().filter(|(k, ..)| *k == "view").count();
-    Ok(doc
-        .summary(format!(
-            "{} · {} · {}",
-            fmt.label(),
-            util::counted(n_tables, "table", "tables"),
-            util::counted(n_views, "view", "views")
-        ))
-        .body(Body::Archive { entries: tables, peek: None }))
+            continue;
+        }
+        let columns = columns(&o.sql);
+        // The column a rowid table keeps in the row's id, not its record.
+        let alias = columns.iter().position(|(_, kind)| kind.to_ascii_uppercase().starts_with("INTEGER PRIMARY KEY"));
+        let mut rows: Vec<String> = Vec::new();
+        let walked = db.walk(o.root, &mut |rowid, values| {
+            if rows.len() < SAMPLE {
+                let cells: Vec<String> = values
+                    .iter()
+                    .enumerate()
+                    .map(|(i, v)| match (v, rowid) {
+                        (Value::Null, Some(id)) if Some(i) == alias => id.to_string(),
+                        _ => v.shown(),
+                    })
+                    .collect();
+                rows.push(cells.join(" · "));
+            }
+            rows.len() < SAMPLE
+        });
+        partial |= !walked.whole;
+        let count = if walked.whole { util::counted(walked.rows, "row", "rows") } else { format!("more than {} rows", walked.rows) };
+        nodes.push(Node::new(0, format!("table {}", o.name), format!("{count} · {}", util::counted(columns.len(), "column", "columns"))));
+        nodes.extend(columns.iter().map(|(name, kind)| Node::new(1, name.clone(), kind.clone())));
+        nodes.extend(rows.into_iter().enumerate().map(|(i, row)| Node::new(1, format!("row {}", i + 1), row)));
+    }
+    nodes.truncate(NODE_CAP);
+    let count = |kind: &str| objects.iter().filter(|o| o.kind == kind).count();
+    let mut parts = vec![util::counted(count("table"), "table", "tables")];
+    for (kind, one, many) in [("view", "view", "views"), ("index", "index", "indexes"), ("trigger", "trigger", "triggers")] {
+        doc = doc.meta(many, count(kind).to_string());
+        if count(kind) > 0 {
+            parts.push(util::counted(count(kind), one, many));
+        }
+    }
+    doc = doc.meta("tables", count("table").to_string());
+    if partial {
+        doc = doc.note(format!("a large database: rows are counted over its first {PAGE_BUDGET} pages only"));
+    }
+    if objects.is_empty() {
+        doc = doc.note("its schema is empty, or could not be read");
+    }
+    Ok(doc.summary(format!("{} · {}", fmt.label(), parts.join(" · "))).body(Body::Tree { nodes }))
 }
 
-/// Every `sqlite_schema` row: its kind, name and SQL, in creation order.
-fn schema(bytes: &[u8], page_size: usize) -> Vec<(String, String, String, usize)> {
-    let mut out = Vec::new();
-    // The schema's root is page 1, whose first bytes after the 100-byte
-    // header are the `sqlite_schema` table's b-tree page (a leaf, in every
-    // database small enough to read here).
-    let at = 100usize;
-    let _ = page_size;
-    if at + 8 > bytes.len() || !matches!(bytes[at], 0x0d | 0x05 | 0x0a) {
-        return out;
-    }
-    let rows = u16::from_be_bytes([bytes[at + 3], bytes[at + 4]]) as usize;
-    let header = if bytes[at] == 0x05 { 12 } else { 8 };
-    let mut cell_at = at + header;
-    for _ in 0..rows {
-        if cell_at + 2 > bytes.len() {
-            break;
-        }
-        let ptr = u16::from_be_bytes([bytes[cell_at], bytes[cell_at + 1]]) as usize;
-        if ptr >= bytes.len() {
-            break;
-        }
-        if let Some((k, n, sql, root)) = schema_row(bytes, ptr) {
-            out.push((k.to_string(), n, sql, root));
-        }
-        cell_at += 2;
-    }
-    out
+/// One row of the schema.
+struct Object {
+    kind: String,
+    name: String,
+    root: usize,
+    sql: String,
 }
 
-/// One schema row: `(type, name, sql)` from a serial-type record.
-fn schema_row(bytes: &[u8], at: usize) -> Option<(&'static str, String, String, usize)> {
-    // A table leaf cell: varint payload length, varint rowid, then the record.
-    let (len, used) = varint(bytes, at)?;
-    let start = at + used + 1; // + rowid (small in every schema row)
-    let end = (start + len).min(bytes.len());
-    let rec = &bytes[start..end];
-    let (hdr_len, hdr_used) = varint(rec, 0)?;
-    let mut kinds = Vec::new();
-    let mut p = hdr_used;
-    while p < hdr_len {
-        let (s, n) = varint(rec, p)?;
-        kinds.push(s);
-        p += n;
+/// One value of a record.
+enum Value {
+    Null,
+    Int(i64),
+    Real(f64),
+    Text(String),
+    Blob(usize),
+}
+
+impl Value {
+    /// The value as one cell of a shown row.
+    fn shown(&self) -> String {
+        match self {
+            Value::Null => "NULL".into(),
+            Value::Int(n) => n.to_string(),
+            Value::Real(x) => x.to_string(),
+            Value::Text(s) => one_line(s, 80),
+            Value::Blob(n) => format!("blob, {}", util::size(*n as u64)),
+        }
     }
-    let mut values: Vec<String> = Vec::new();
-    let mut v = hdr_len;
-    for s in kinds {
-        let (n, size) = serial(s as u64)?;
-        if v + n > rec.len() {
+}
+
+/// `s` on one line, at most `max` chars.
+fn one_line(s: &str, max: usize) -> String {
+    let flat = s.split_whitespace().collect::<Vec<_>>().join(" ");
+    if flat.chars().count() > max { format!("{}…", flat.chars().take(max).collect::<String>()) } else { flat }
+}
+
+/// What one walk of a table found.
+struct Walked {
+    rows: usize,
+    /// Whether every leaf was counted (the page budget did not run out).
+    whole: bool,
+}
+
+/// The open database: its pages, read as they are asked for.
+struct Db {
+    file: std::fs::File,
+    page_size: usize,
+    usable: usize,
+    pages: usize,
+    /// Page reads left for this file's walks.
+    budget: usize,
+    /// The header's text encoding: 2 and 3 are UTF-16.
+    utf16: u32,
+}
+
+impl Db {
+    /// `len` bytes of page `n` (1-based), from its start.
+    fn page(&mut self, n: usize, len: usize) -> Option<Vec<u8>> {
+        if n == 0 || n > self.pages || self.budget == 0 {
             return None;
         }
-        let raw = &rec[v..v + n];
-        values.push(match size {
-            Size::Int => match n {
-                1 => (raw[0] as i8).to_string(),
-                2 => i16::from_be_bytes([raw[0], raw[1]]).to_string(),
-                3 | 4 | 6 | 8 => int_be(raw).to_string(),
-                _ => String::new(),
-            },
-            Size::Text => String::from_utf8_lossy(raw).into_owned(),
-            Size::Null => String::new(),
-            Size::Real => "real".into(),
-            Size::Blob => format!("{} bytes", n),
-        });
-        v += n;
+        self.budget -= 1;
+        self.file.seek(SeekFrom::Start((n as u64 - 1) * self.page_size as u64)).ok()?;
+        let mut buf = vec![0u8; len.min(self.page_size)];
+        let got = read_full(&mut self.file, &mut buf);
+        buf.truncate(got);
+        Some(buf)
     }
-    let kind = match values.first().map(String::as_str) {
-        Some("table") => "table",
-        Some("view") => "view",
-        Some("index") => "index",
-        Some("trigger") => "trigger",
-        _ => return None,
-    };
-    let root = values.get(3).and_then(|v| v.parse::<usize>().ok()).unwrap_or(0);
-    Some((kind, values.get(1).cloned().unwrap_or_default(), values.get(4).cloned().unwrap_or_default(), root))
-}
 
-fn int_be(raw: &[u8]) -> i64 {
-    match raw.len() {
-        1 => raw[0] as i64,
-        2 => i16::from_be_bytes([raw[0], raw[1]]) as i64,
-        3 => (raw[0] as i64) << 16 | (raw[1] as i64) << 8 | raw[2] as i64,
-        4 => i32::from_be_bytes([raw[0], raw[1], raw[2], raw[3]]) as i64,
-        6 => {
-            (raw[0] as i64) << 40
-                | (raw[1] as i64) << 32
-                | (raw[2] as i64) << 24
-                | (raw[3] as i64) << 16
-                | (raw[4] as i64) << 8
-                | raw[5] as i64
+    /// Walk the table rooted at `root` in key order: every leaf's rows
+    /// are counted; `row` is handed each row's id and values while it
+    /// answers `true`, and after that the leaves are counted by their
+    /// headers alone. A page seen twice (a damaged file's loop) is walked
+    /// once. A table without row ids is an index b-tree: its entries are
+    /// counted and shown the same way.
+    fn walk(&mut self, root: usize, row: &mut dyn FnMut(Option<i64>, Vec<Value>) -> bool) -> Walked {
+        let mut found = Walked { rows: 0, whole: true };
+        let mut wanted = true;
+        let mut todo = vec![root];
+        let mut seen = std::collections::HashSet::new();
+        while let Some(n) = todo.pop() {
+            if !seen.insert(n) {
+                continue;
+            }
+            // Page 1 starts with the file's header; its b-tree after it.
+            let at = if n == 1 { 100 } else { 0 };
+            // Counting alone needs a leaf's header, not its rows.
+            let Some(page) = self.page(n, if wanted { self.page_size } else { at + 12 }) else {
+                found.whole = false;
+                continue;
+            };
+            let Some(head) = page.get(at..at + 8) else { continue };
+            let cells = u16::from_be_bytes([head[3], head[4]]) as usize;
+            let (leaf, index) = match head[0] {
+                0x0d => (true, false),
+                0x0a => (true, true),
+                0x05 => (false, false),
+                0x02 => (false, true),
+                _ => continue,
+            };
+            // An index b-tree keeps an entry in each interior cell too.
+            found.rows += if leaf || index { cells } else { 0 };
+            if !leaf || wanted {
+                // A leaf read whole, or an interior page: its cells are needed.
+                let page = if page.len() < self.page_size && !leaf { self.page(n, self.page_size).unwrap_or(page) } else { page };
+                let pointers = at + if leaf { 8 } else { 12 };
+                let mut kids = Vec::new();
+                for i in 0..cells.min(self.page_size / 2) {
+                    let Some(p) = page.get(pointers + i * 2..pointers + i * 2 + 2) else { break };
+                    let mut cell = u16::from_be_bytes([p[0], p[1]]) as usize;
+                    if !leaf {
+                        let Some(kid) = page.get(cell..cell + 4) else { break };
+                        kids.push(u32::from_be_bytes([kid[0], kid[1], kid[2], kid[3]]) as usize);
+                        cell += 4;
+                    }
+                    if wanted && (leaf || index) {
+                        wanted = match self.record(&page, cell, index) {
+                            Some((rowid, values)) => row(rowid, values),
+                            None => wanted,
+                        };
+                    }
+                }
+                if !leaf {
+                    if let Some(right) = page.get(at + 8..at + 12) {
+                        kids.push(u32::from_be_bytes([right[0], right[1], right[2], right[3]]) as usize);
+                    }
+                    // The first child is walked first: rows come in order.
+                    todo.extend(kids.into_iter().rev());
+                }
+            }
         }
-        8 => i64::from_be_bytes([raw[0], raw[1], raw[2], raw[3], raw[4], raw[5], raw[6], raw[7]]),
-        _ => 0,
+        found
+    }
+
+    /// The record of the cell at `at`: its row id (a table's) and its
+    /// values. A payload too long for its page goes on in overflow
+    /// pages, followed as far as [`VALUE_CAP`].
+    fn record(&mut self, page: &[u8], at: usize, index: bool) -> Option<(Option<i64>, Vec<Value>)> {
+        let (len, used) = varint(page, at)?;
+        let (rowid, used) = if index {
+            (None, used)
+        } else {
+            let (id, n) = varint(page, at + used)?;
+            (Some(id as i64), used + n)
+        };
+        let len = len as usize;
+        // How much of a payload stays on its page: all of it when it fits,
+        // else the format's own split (the constants are the file format's).
+        let u = self.usable;
+        let fits = if index { (u - 12) * 64 / 255 - 23 } else { u - 35 };
+        let local = if len <= fits {
+            len
+        } else {
+            let min = (u - 12) * 32 / 255 - 23;
+            let k = min + (len - min) % (u - 4);
+            if k <= fits { k } else { min }
+        };
+        let start = at + used;
+        let mut payload = page.get(start..start + local)?.to_vec();
+        if local < len {
+            let next = page.get(start + local..start + local + 4)?;
+            let mut next = u32::from_be_bytes([next[0], next[1], next[2], next[3]]) as usize;
+            while next != 0 && payload.len() < len.min(VALUE_CAP) {
+                let Some(more) = self.page(next, self.page_size) else { break };
+                let Some(link) = more.get(..4) else { break };
+                next = u32::from_be_bytes([link[0], link[1], link[2], link[3]]) as usize;
+                let take = (len - payload.len()).min(u - 4);
+                payload.extend_from_slice(more.get(4..4 + take).unwrap_or_default());
+            }
+        }
+        Some((rowid, self.values(&payload)))
+    }
+
+    /// A record's values: a header of serial types, then the values in
+    /// that order. A value past the bytes in hand (a long one, cut at the
+    /// cap) is shown as far as it goes.
+    fn values(&self, rec: &[u8]) -> Vec<Value> {
+        let Some((header, mut p)) = varint(rec, 0) else { return Vec::new() };
+        let header = (header as usize).min(rec.len());
+        let mut out = Vec::new();
+        let mut at = header;
+        while p < header && out.len() < 2000 {
+            let Some((kind, n)) = varint(rec, p) else { break };
+            p += n;
+            let len = match kind {
+                0 | 8 | 9 => 0,
+                1..=4 => kind as usize,
+                5 => 6,
+                6 | 7 => 8,
+                10 | 11 => break,
+                n => ((n - 12) / 2) as usize,
+            };
+            let raw = rec.get(at..(at + len).min(rec.len())).unwrap_or_default();
+            at += len;
+            out.push(match kind {
+                0 => Value::Null,
+                8 => Value::Int(0),
+                9 => Value::Int(1),
+                1..=6 if raw.len() == len => {
+                    // Big-endian, signed: the first byte carries the sign.
+                    Value::Int(raw.iter().fold(if raw[0] & 0x80 != 0 { -1i64 } else { 0 }, |a, b| a << 8 | i64::from(*b)))
+                }
+                7 if raw.len() == 8 => Value::Real(f64::from_be_bytes(raw.try_into().unwrap_or_default())),
+                n if n >= 12 && n % 2 == 0 => Value::Blob(len),
+                n if n >= 13 => Value::Text(match self.utf16 {
+                    2 => String::from_utf16_lossy(&raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()),
+                    3 => String::from_utf16_lossy(&raw.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect::<Vec<_>>()),
+                    _ => String::from_utf8_lossy(raw).into_owned(),
+                }),
+                _ => Value::Null,
+            });
+        }
+        out
     }
 }
 
-enum Size {
-    Null,
-    Int,
-    Real,
-    Text,
-    Blob,
+/// A table's columns from its `CREATE TABLE`: each one's name and what
+/// follows it (its type, its constraints). Table constraints are no
+/// columns and are left out.
+fn columns(sql: &str) -> Vec<(String, String)> {
+    let Some(open) = sql.find('(') else { return Vec::new() };
+    // Split on the commas of the outer parentheses only, outside quotes.
+    let mut parts = Vec::new();
+    let (mut depth, mut quote, mut start) = (0usize, None::<char>, open + 1);
+    for (i, c) in sql.char_indices().skip_while(|(i, _)| *i < open) {
+        match (quote, c) {
+            (Some(q), _) if c == q => quote = None,
+            (Some(_), _) => {}
+            (None, '"' | '\'' | '`') => quote = Some(c),
+            (None, '[') => quote = Some(']'),
+            (None, '(') => depth += 1,
+            (None, ')') => {
+                depth -= 1;
+                if depth == 0 {
+                    parts.push(&sql[start..i]);
+                    break;
+                }
+            }
+            (None, ',') if depth == 1 => {
+                parts.push(&sql[start..i]);
+                start = i + 1;
+            }
+            _ => {}
+        }
+    }
+    parts
+        .into_iter()
+        .filter_map(|part| {
+            let part = part.trim();
+            // A quoted name may hold spaces; a bare one ends at the first.
+            let (name, rest) = match part.chars().next()? {
+                q @ ('"' | '`' | '\'') => part[1..].split_once(q)?,
+                '[' => part[1..].split_once(']')?,
+                _ => part.split_once(char::is_whitespace).unwrap_or((part, "")),
+            };
+            let constraint = ["PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"];
+            (!constraint.contains(&name.to_ascii_uppercase().as_str())).then(|| (name.to_string(), one_line(rest, 120)))
+        })
+        .collect()
 }
 
-fn serial(s: u64) -> Option<(usize, Size)> {
-    Some(match s {
-        0 => (0, Size::Null),
-        1 => (1, Size::Int),
-        2 => (2, Size::Int),
-        3 => (3, Size::Int),
-        4 => (4, Size::Int),
-        5 => (6, Size::Int),
-        6 => (8, Size::Int),
-        7 => (8, Size::Real),
-        8 => (0, Size::Int),
-        9 => (0, Size::Int),
-        // 12 and up: `(s - 12) / 2` bytes; odd is text, even is a blob.
-        n if n >= 12 => (((n - 12) / 2) as usize, if n % 2 == 0 { Size::Blob } else { Size::Text }),
-        _ => return None,
-    })
-}
-
-fn varint(b: &[u8], at: usize) -> Option<(usize, usize)> {
-    let mut v = 0usize;
+/// A SQLite varint at `at`: its value and how many bytes it took (up to
+/// nine: seven bits each, the ninth whole).
+fn varint(b: &[u8], at: usize) -> Option<(u64, usize)> {
+    let mut v = 0u64;
     for i in 0..9 {
         let byte = *b.get(at + i)?;
         if i == 8 {
-            return Some((v << 8 | byte as usize, 9));
+            return Some((v << 8 | u64::from(byte), 9));
         }
-        v = v << 7 | (byte & 0x7f) as usize;
+        v = v << 7 | u64::from(byte & 0x7f);
         if byte & 0x80 == 0 {
             return Some((v, i + 1));
         }
@@ -212,54 +425,16 @@ fn varint(b: &[u8], at: usize) -> Option<(usize, usize)> {
     None
 }
 
-/// A table's rows: every leaf cell under its b-tree's root. An interior
-/// page names its children instead of holding rows, so the walk follows
-/// those (a viewer's count, not a query).
-fn count_rows(bytes: &[u8], page_size: usize, root: usize) -> u64 {
-    let mut total = 0u64;
-    let mut todo = vec![root];
-    // A broken file can point at the same page twice: each is walked once.
-    let mut seen = std::collections::HashSet::new();
-    while let Some(page) = todo.pop() {
-        if page == 0 || !seen.insert(page) {
-            continue;
+/// Fill `buf` from `r` as far as the file goes; how many bytes came.
+fn read_full(r: &mut impl Read, buf: &mut [u8]) -> usize {
+    let mut got = 0;
+    while got < buf.len() {
+        match r.read(&mut buf[got..]) {
+            Ok(0) | Err(_) => break,
+            Ok(n) => got += n,
         }
-        let Some((leaf, cells, kids)) = btree_page(bytes, page_size, page) else { continue };
-        if leaf {
-            total += cells as u64;
-        }
-        todo.extend(kids);
     }
-    total
-}
-
-/// One b-tree page: `(is_leaf, its cells, its children)`. Page 1 starts
-/// after the 100-byte file header; every other page at `(n - 1) * size`.
-fn btree_page(bytes: &[u8], page_size: usize, page: usize) -> Option<(bool, usize, Vec<usize>)> {
-    let at = if page == 1 { 100 } else { (page - 1) * page_size };
-    let head = bytes.get(at..at + 12)?;
-    let leaf = match head[0] {
-        0x0d => true,
-        0x02 | 0x05 => false,
-        _ => return None,
-    };
-    let cells = u16::from_be_bytes([head[3], head[4]]) as usize;
-    if leaf {
-        return Some((true, cells, Vec::new()));
-    }
-    let mut kids = Vec::with_capacity(cells + 1);
-    for i in 0..cells {
-        // A page's cell pointers are 2-byte offsets, in the page itself.
-        let cell_at = at + 12 + i * 2;
-        let ptr = at + u16::from_be_bytes([*bytes.get(cell_at)?, *bytes.get(cell_at + 1)?]) as usize;
-        let child =
-            u32::from_be_bytes([*bytes.get(ptr)?, *bytes.get(ptr + 1)?, *bytes.get(ptr + 2)?, *bytes.get(ptr + 3)?])
-                as usize;
-        kids.push(child);
-    }
-    let right = u32::from_be_bytes([head[8], head[9], head[10], head[11]]) as usize;
-    kids.push(right);
-    Some((false, 0, kids))
+    got
 }
 
 #[cfg(test)]
@@ -280,5 +455,108 @@ mod tests {
         let p = crate::scratch::file("zero.sqlite", &b);
         let e = read(&p, Some("sqlite")).unwrap_err();
         assert!(e.contains("page size"), "{e}");
+    }
+
+    /// A record: a header of serial types (each a varint), then the values.
+    fn record(values: &[(u64, &[u8])]) -> Vec<u8> {
+        let kinds: Vec<u8> = values
+            .iter()
+            .flat_map(|(kind, _)| if *kind < 128 { vec![*kind as u8] } else { vec![0x80 | (kind >> 7) as u8, (kind & 0x7f) as u8] })
+            .collect();
+        let mut out = vec![kinds.len() as u8 + 1];
+        out.extend(kinds);
+        out.extend(values.iter().flat_map(|(_, raw)| raw.iter().copied()));
+        out
+    }
+
+    fn text(s: &str) -> (u64, &[u8]) {
+        (13 + 2 * s.len() as u64, s.as_bytes())
+    }
+
+    /// A table leaf page of 512 bytes holding `rows` (their ids 1, 2, …),
+    /// its b-tree header at `at` (100 on page 1).
+    fn leaf(at: usize, rows: &[Vec<u8>]) -> Vec<u8> {
+        let mut page = vec![0u8; 512];
+        page[at] = 0x0d;
+        page[at + 3..at + 5].copy_from_slice(&(rows.len() as u16).to_be_bytes());
+        let mut end = 512;
+        for (i, rec) in rows.iter().enumerate() {
+            let cell = [&[rec.len() as u8, i as u8 + 1][..], rec].concat();
+            end -= cell.len();
+            page[end..end + cell.len()].copy_from_slice(&cell);
+            page[at + 8 + i * 2..at + 10 + i * 2].copy_from_slice(&(end as u16).to_be_bytes());
+        }
+        page
+    }
+
+    /// A two-page database made by hand: the schema on page 1, a table
+    /// `people(id INTEGER PRIMARY KEY, name TEXT, age INT)` on page 2.
+    fn database() -> Vec<u8> {
+        let sql = "CREATE TABLE people(id INTEGER PRIMARY KEY, name TEXT, age INT)";
+        let mut one = leaf(100, &[record(&[text("table"), text("people"), text("people"), (1, &[2]), text(sql)])]);
+        one[..16].copy_from_slice(b"SQLite format 3\x00");
+        one[16..18].copy_from_slice(&512u16.to_be_bytes());
+        one[18..20].copy_from_slice(&[1, 1]);
+        one[56..60].copy_from_slice(&1u32.to_be_bytes());
+        let two = leaf(0, &[record(&[(0, &[]), text("Ada"), (1, &[36])]), record(&[(0, &[]), text("Bob"), (2, &[0xff, 0xfe])])]);
+        [one, two].concat()
+    }
+
+    #[test]
+    fn a_table_shows_its_columns_its_count_and_its_first_rows() {
+        let p = crate::scratch::file("a.sqlite", database());
+        let doc = read(&p, Some("sqlite")).unwrap();
+        assert_eq!(doc.summary, "SQLite database · 1 table");
+        let Body::Tree { nodes } = &doc.body else { panic!("not a tree") };
+        let flat: Vec<(usize, &str, &str)> = nodes.iter().map(|n| (n.depth, n.label.as_str(), n.value.as_str())).collect();
+        assert_eq!(
+            flat,
+            [
+                (0, "table people", "2 rows · 3 columns"),
+                (1, "id", "INTEGER PRIMARY KEY"),
+                (1, "name", "TEXT"),
+                (1, "age", "INT"),
+                // The id lives in the row's key, and is shown in its column.
+                (1, "row 1", "1 · Ada · 36"),
+                (1, "row 2", "2 · Bob · -2"),
+            ]
+        );
+    }
+
+    /// A root that points past the file, at itself, or at a page that is
+    /// no b-tree: nothing is read out of bounds, and the walk ends.
+    #[test]
+    fn a_lying_root_is_walked_nowhere() {
+        let mut b = database();
+        // The schema row's root page: 2 → 99 (past the file).
+        let at = b[..512].windows(6).position(|w| w == b"people").unwrap() + 12;
+        assert_eq!(b[at], 2);
+        b[at] = 99;
+        let p = crate::scratch::file("lost.sqlite", &b);
+        let doc = read(&p, Some("sqlite")).unwrap();
+        let Body::Tree { nodes } = &doc.body else { panic!("not a tree") };
+        assert!(nodes[0].value.starts_with("more than 0 rows"), "{:?}", nodes[0]);
+        // Every cut of the file reads without a panic.
+        let whole = database();
+        for end in (100..whole.len()).step_by(7) {
+            let p = crate::scratch::file("cut.sqlite", &whole[..end]);
+            let _ = read(&p, Some("sqlite"));
+        }
+    }
+
+    #[test]
+    fn columns_are_read_from_the_create_statement() {
+        let sql = "CREATE TABLE \"my t\" (\n  id INTEGER PRIMARY KEY,\n  [full name] TEXT NOT NULL DEFAULT 'a, b',\n  price NUMERIC(10, 2),\n  `x` ,\n  PRIMARY KEY (id), FOREIGN KEY (x) REFERENCES o(id)\n) WITHOUT ROWID";
+        assert_eq!(
+            columns(sql),
+            [
+                ("id".to_string(), "INTEGER PRIMARY KEY".to_string()),
+                ("full name".to_string(), "TEXT NOT NULL DEFAULT 'a, b'".to_string()),
+                ("price".to_string(), "NUMERIC(10, 2)".to_string()),
+                ("x".to_string(), String::new()),
+            ]
+        );
+        assert!(columns("CREATE VIRTUAL TABLE t USING fts5").is_empty());
+        assert!(columns("CREATE TABLE t (a, b").len() <= 2);
     }
 }

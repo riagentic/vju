@@ -4,6 +4,74 @@ All notable changes to view are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are
 SemVer tags that match the version the built app reports.
 
+## [0.1.68] - 2026-12-12
+
+The format audit: every supported format was opened from a real sample
+and its view checked against what the file holds. 291 formats now
+(239 before), listed in `formats.md`.
+
+### Added
+
+- 52 formats: Dockerfile, Julia, Groovy, Lisp, Scheme, Fortran,
+  Verilog, VHDL, Elm, Svelte, Vue, Astro, templates, Starlark, Just,
+  Ninja, GDScript, Raku, PureScript, Lean, Thrift, G-code, OpenSCAD,
+  gettext, AutoHotkey, AppleScript, NSIS; Apple icons; ARJ, LHA;
+  PKCS#7, PGP, SSH keys; Flash, Windows shortcuts, KeePass, Java
+  keystores, GGUF, safetensors, NumPy, HDF5, shapefiles; RealMedia,
+  MXF, AC-3, WavPack, Monkey's Audio, Musepack, True Audio, Sun audio,
+  Core Audio, tracker modules. Many more extensions for formats
+  already known.
+- A file is named by its whole name before its extension (`Makefile`,
+  `Dockerfile`, `CMakeLists.txt`, `.env`, `go.mod`).
+- `formats.md`: every format by family, generated from the registry;
+  a test keeps the two the same.
+- JSON5, JSONC and Hjson parse; a Jupyter notebook reads as its page.
+- A table finds its delimiter (`,` `;` tab `|`) from its rows.
+- `.lzma`, `.lz4` and `.Z` streams open; an RPM lists its files; wheels,
+  extensions and packages show the member that explains them.
+- A Photoshop file's composite and an Apple icon's largest picture are
+  drawn; a photo shows its Exif; GIF, APNG and WebP count their frames.
+- A 3DS model is drawn from its mesh chunks.
+- Certificates, requests, revocation lists, PKCS#7, PKCS#12, PKCS#8,
+  PGP blocks and SSH keys are read field by field, with SHA-256
+  fingerprints; a private key's material is never shown.
+- A SQLite file shows every table's columns, row count and first rows,
+  and its views, indexes and triggers.
+- Media duration, dimensions, codec and tags from the file's header for
+  MP4, MOV, Matroska, WebM, MP3, FLAC, Ogg, WAV, AAC, AIFF, AVI, AMR,
+  FLV and ASF; MIDI shows its tracks and length.
+- A font is drawn in itself (TTF, OTF, WOFF, WOFF2, collections).
+- Header facts for every binary format (Mach-O, PE, ELF, class, dex,
+  disk images, ROMs, parquet, pcap, DICOM without patient data…).
+- A workbook says its sheets; a document says its title, author and
+  dates under their own names; an email its sender, subject and date.
+
+### Fixed
+
+- Every table was drawn broken — its header at the left, its rows in
+  the middle: the table's class name, `grid`, was also the framework's
+  layout class. It is `cells` now.
+- A video in a container the window opens but with a codec it cannot
+  decode (HEVC in MP4, MPEG-2 or AC-3 in Matroska, MPEG-PS) showed a
+  dead player: it is converted through ffmpeg like any other.
+- A ZIP is named by the members it holds, not by bytes that look like a
+  name: a `password/` folder made a ZIP a Word document, and any
+  package with `_rels/.rels` a `.docx`.
+- A sheet's cell stays in its column when the cell before it is empty;
+  a date shows as a date, not a serial number; a formula's text is no
+  longer joined to its value; slide 10 comes after slide 2; a repeated
+  OpenDocument cell is repeated.
+- JSON keys keep the file's order. YAML and XML trees nest correctly
+  past comments, CDATA and deep indents.
+- Text under a binary's name (`notes.bin`) opens as text, not a hexdump;
+  `.key`, `.pub` and `.bin` no longer raise a false "the name lies".
+- An SVG's size is read from its `<svg>` tag, not from the first
+  `width=` in the file.
+- A hostile compound file's sector size could overflow a shift.
+- The readers build for a browser tab and a phone again: external
+  tools (7-Zip, Poppler, Ghostscript) are compiled only where a tool
+  can be run.
+
 ## [0.1.52] - 2026-12-12
 
 The enumeration-wall pass: a huge listing was cut only after it was

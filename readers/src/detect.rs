@@ -37,21 +37,33 @@ pub struct Guess {
     pub why: String,
     /// The name's extension, if the file has one, and whether it agrees.
     pub ext: Option<String>,
+    /// The format the name names — by its whole name (`Makefile`,
+    /// `go.mod`) before its extension.
+    pub named: Option<&'static Format>,
 }
 
 impl Guess {
     /// The file's name is not what the content is: said, never fatal.
     pub fn mismatch(&self) -> Option<String> {
         let ext = self.ext.as_deref()?;
-        let named = registry::by_ext(ext)?;
+        let named = self.named?;
         if named.id == self.format.id {
+            return None;
+        }
+        // Names that promise nothing, or are shared by two formats: `.bin`
+        // is any bytes; `.key` is a Keynote deck's and a PEM key's; `.pub`
+        // a Publisher document's and an SSH key's.
+        if named.id == "bin"
+            || named.id == "keynote" && self.format.family == Family::Cert
+            || named.id == "pub" && self.format.id == "sshkey"
+        {
             return None;
         }
         // A family that reads several extensions (`tif` for `tiff`) is no lie.
         if named.family == self.format.family && self.sure != Sure::Certain {
             return None;
         }
-        Some(format!(".{ext} names a {}, the content is a {}", named.label(), self.format.label()))
+        Some(format!(".{ext} names {}, the content is {}", named.label(), self.format.label()))
     }
 }
 
@@ -128,6 +140,66 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         (b"NES\x1a", "rom", "application/x-nes-rom", "NES header"),
         (b"\x00\x00\x01\xba", "mpeg", "video/mpeg", "MPEG program stream"),
         (b"\x00\x00\x01\xb3", "mpeg", "video/mpeg", "MPEG video stream"),
+        (b"\xd4\xc3\xb2\xa1", "pcap", "application/vnd.tcpdump.pcap", "pcap header"),
+        (b"\xa1\xb2\xc3\xd4", "pcap", "application/vnd.tcpdump.pcap", "pcap header"),
+        (b"\x4d\x3c\xb2\xa1", "pcap", "application/vnd.tcpdump.pcap", "pcap header (nanoseconds)"),
+        (b"\xa1\xb2\x3c\x4d", "pcap", "application/vnd.tcpdump.pcap", "pcap header (nanoseconds)"),
+        (b"\x0a\x0d\x0d\x0a", "pcap", "application/vnd.tcpdump.pcap", "pcapng section header"),
+        (b"PAR1", "parquet", "application/vnd.apache.parquet", "Parquet header"),
+        (b"BLENDER", "blend", "application/x-blender", "Blender header"),
+        (b"AT&TFORM", "djvu", "image/vnd.djvu", "DjVu header"),
+        (b"Kaydara FBX Binary", "fbx", "application/x-fbx", "FBX header"),
+        (b"glTF", "glb", "model/gltf-binary", "glTF binary header"),
+        (b"\x1bLua", "luac", "application/x-lua-bytecode", "Lua bytecode header"),
+        (b"Obj\x01", "avro", "application/avro", "Avro header"),
+        (b"ITSF", "chm", "application/vnd.ms-htmlhelp", "CHM header"),
+        (b"ITOLITLS", "lit", "application/x-ms-reader", "Microsoft Reader header"),
+        (b"QFI\xfb", "vhd", "application/x-qemu-disk", "QCOW header"),
+        (b"KDMV", "vhd", "application/x-vmdk", "VMDK header"),
+        (b"vhdxfile", "vhd", "application/x-vhdx", "VHDX header"),
+        (b"conectix", "vhd", "application/x-vhd", "VHD header"),
+        (b"MSWIM\x00\x00\x00", "wim", "application/x-ms-wim", "WIM header"),
+        (b"xar!", "pkg", "application/x-xar", "xar header"),
+        (b"\xfe\xed\xfa\xce", "macho", "application/x-mach-binary", "Mach-O header"),
+        (b"\xfe\xed\xfa\xcf", "macho", "application/x-mach-binary", "Mach-O 64-bit header"),
+        (b"\xce\xfa\xed\xfe", "macho", "application/x-mach-binary", "Mach-O header"),
+        (b"\xcf\xfa\xed\xfe", "macho", "application/x-mach-binary", "Mach-O 64-bit header"),
+        (b"\x1f\x9d", "compress", "application/x-compress", "compress header"),
+        (b"\x60\xea", "arj", "application/x-arj", "ARJ header"),
+        (b"Cr24", "crx", "application/x-chrome-extension", "Chrome extension header"),
+        (b"ply\n", "ply", "model/ply", "PLY header"),
+        (b"ply\r\n", "ply", "model/ply", "PLY header"),
+        (b"icns", "icns", "image/icns", "Apple icon header"),
+        (b"3D Geometry File Format", "3dm", "model/vnd.3dm", "Rhino header"),
+        (b"\xff\xfe\xff\x0eS\x00k\x00e\x00t\x00c\x00h\x00U\x00p\x00", "skp", "application/x-sketchup", "SketchUp header"),
+        (b"FWS", "swf", "application/x-shockwave-flash", "Flash header"),
+        (b"CWS", "swf", "application/x-shockwave-flash", "compressed Flash header"),
+        (b"ZWS", "swf", "application/x-shockwave-flash", "compressed Flash header"),
+        (b"\x4c\x00\x00\x00\x01\x14\x02\x00", "lnk", "application/x-ms-shortcut", "Windows shortcut header"),
+        (b"\x03\xd9\xa2\x9a\x67\xfb\x4b\xb5", "kdbx", "application/x-keepass2", "KeePass header"),
+        (b"\xfe\xed\xfe\xed", "jks", "application/x-java-keystore", "Java keystore header"),
+        (b"GGUF", "gguf", "application/x-gguf", "GGUF header"),
+        (b"\x93NUMPY", "npy", "application/x-npy", "NumPy header"),
+        (b"\x89HDF\r\n\x1a\n", "hdf5", "application/x-hdf5", "HDF5 header"),
+        (b"CDF\x01", "hdf5", "application/x-netcdf", "NetCDF header"),
+        (b"\x00\x00\x27\x0a", "shp", "application/x-esri-shape", "Shapefile header"),
+        (b".RMF", "realmedia", "application/vnd.rn-realmedia", "RealMedia header"),
+        (b"\x06\x0e\x2b\x34\x02\x05\x01\x01", "mxf", "application/mxf", "MXF header"),
+        (b"\x0b\x77", "ac3", "audio/ac3", "AC-3 sync word"),
+        (b"wvpk", "wavpack", "audio/x-wavpack", "WavPack header"),
+        (b"MAC ", "ape", "audio/x-ape", "Monkey's Audio header"),
+        (b"MPCK", "musepack", "audio/x-musepack", "Musepack header"),
+        (b"MP+", "musepack", "audio/x-musepack", "Musepack header"),
+        (b"TTA1", "tta", "audio/x-tta", "True Audio header"),
+        (b".snd", "au", "audio/basic", "Sun audio header"),
+        (b"caff", "caf", "audio/x-caf", "Core Audio header"),
+        (b"Extended Module: ", "tracker", "audio/x-mod", "FastTracker header"),
+        (b"IMPM", "tracker", "audio/x-mod", "Impulse Tracker header"),
+        (b"\xff\xfb", "mp3", "audio/mpeg", "MPEG audio frame"),
+        (b"\xff\xf3", "mp3", "audio/mpeg", "MPEG audio frame"),
+        (b"\xff\xf2", "mp3", "audio/mpeg", "MPEG audio frame"),
+        (b"\xff\xf1", "aac", "audio/aac", "AAC frame (ADTS)"),
+        (b"\xff\xf9", "aac", "audio/aac", "AAC frame (ADTS)"),
         (b"#!", "shell", "text/x-sh", "shebang line"),
         (b"\xef\xbb\xbf", "txt", "text/plain", "UTF-8 byte order mark"),
         (b"\xff\xfe", "txt", "text/plain", "UTF-16 little-endian byte order mark"),
@@ -166,6 +238,33 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
             return None;
         };
         best = Some((id, "text/x-sh", "interpreter line"));
+    }
+    // Two bytes are a thin signature: a sound frame's next bytes must be
+    // a bitrate and a sample rate that exist.
+    if matches!(best.map(|(id, ..)| id), Some("mp3" | "aac")) && best_len == 2 {
+        let real = match (best.map(|(id, ..)| id), m.get(2)) {
+            (Some("mp3"), Some(b)) => b >> 4 != 15 && b >> 4 != 0 && (b >> 2) & 3 != 3,
+            (Some("aac"), Some(b)) => (b >> 2) & 15 < 13,
+            _ => false,
+        };
+        if !real {
+            best = None;
+        }
+    }
+    // `FORM` opens every IFF file; only an AIFF is sound.
+    if best.map(|(id, ..)| id) == Some("aiff") && !matches!(m.get(8..12), Some(b"AIFF" | b"AIFC")) {
+        best = None;
+    }
+    // A pcapng's first block says its own length twice and carries the
+    // byte-order magic; four bytes of line endings alone are no capture.
+    if best.map(|(.., why)| why) == Some("pcapng section header")
+        && !matches!(m.get(8..12), Some(b"\x4d\x3c\x2b\x1a" | b"\x1a\x2b\x3c\x4d"))
+    {
+        best = None;
+    }
+    // A 3D Studio scene: its main chunk, then its version or its editor.
+    if m.starts_with(b"MM") && matches!(m.get(6..8), Some(b"\x02\x00" | b"\x3d\x3d")) {
+        best = Some(("3ds", "application/x-3ds", "3D Studio header"));
     }
     // A TGA's header starts as an ICO's: `00 00 01 00` or `02 00`, with
     // zeros where an icon keeps its count. A count is never zero.
@@ -227,6 +326,25 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
                 _ => best,
             };
         }
+        // A Mobipocket book is a Palm database: its type and creator at 60.
+        if matches!(m.get(60..68), Some(b"BOOKMOBI" | b"TEXtREAd")) {
+            best = Some(("mobi", "application/x-mobipocket-ebook", "Palm database header"));
+        }
+        // A tracker module keeps its kind past its sample names.
+        if matches!(m.get(1080..1084), Some(b"M.K." | b"M!K!" | b"FLT4" | b"8CHN")) || m.get(44..48) == Some(b"SCRM") {
+            best = Some(("tracker", "audio/x-mod", "tracker module header"));
+        }
+        // DICOM: 128 bytes of preamble, then `DICM`.
+        if m.get(128..132) == Some(b"DICM") {
+            best = Some(("dcm", "application/dicom", "DICOM header"));
+        }
+        // A transport stream: a sync byte every 188 bytes (after four
+        // bytes of timecode each, on a Blu-ray).
+        for (first, step) in [(0, 188), (4, 192)] {
+            if m.len() > first + 4 * step && (0..5).all(|i| m[first + i * step] == 0x47) {
+                best = Some(("m2ts", "video/mp2t", "MPEG transport stream packets"));
+            }
+        }
         // ISO 9660: `CD001` at the primary volume descriptor (sector 16).
         if m.len() >= 0x8006 && &m[0x8001..0x8006] == b"CD001" {
             best = Some(("iso", "application/x-iso9660-image", "ISO 9660 volume"));
@@ -239,64 +357,72 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
     best
 }
 
-/// A ZIP's real kind, from the first member's name: `.docx`, `.epub`,
-/// and so on.
+/// A ZIP's real kind, from its members' names — each read from a local
+/// header, so `password/` is never mistaken for `word/` — and, for the
+/// formats that carry one, their first member's `mimetype`.
 fn zip_kind(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
-    let at = head.windows(9).position(|w| w == b"mimetype:" || w == b"mimetype=");
-    let text = String::from_utf8_lossy(head);
-    let kinds: &[(&str, &str, &str, &str)] = &[
-        ("mimetypeapplication/epub+zip", "epub", "application/epub+zip", "EPUB container"),
-        (
-            "mimetypeapplication/vnd.oasis.opendocument.text",
-            "odt",
-            "application/vnd.oasis.opendocument.text",
-            "OpenDocument text",
-        ),
-        (
-            "mimetypeapplication/vnd.oasis.opendocument.spreadsheet",
-            "ods",
-            "application/vnd.oasis.opendocument.spreadsheet",
-            "OpenDocument sheet",
-        ),
-        (
-            "mimetypeapplication/vnd.oasis.opendocument.presentation",
-            "odp",
-            "application/vnd.oasis.opendocument.presentation",
-            "OpenDocument deck",
-        ),
-        (
-            "xl/workbook.bin",
-            "xlsb",
-            "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
-            "Excel binary container",
-        ),
-        (
-            "word/",
-            "docx",
-            "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-            "Office container",
-        ),
-        ("xl/", "xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet", "Excel container"),
-        (
-            "ppt/",
-            "pptx",
-            "application/vnd.openxmlformats-officedocument.presentationml.presentation",
-            "PowerPoint container",
-        ),
-        ("AndroidManifest.xml", "apk", "application/vnd.android.package-archive", "Android package"),
-        ("META-INF/MANIFEST.MF", "jar", "application/java-archive", "Java archive"),
-        ("Contents/", "pages", "application/zip", "Apple package"),
-        ("OEBPS/", "epub", "application/epub+zip", "EPUB container"),
-        ("_rels/.rels", "docx", "application/zip", "Office package"),
-    ];
-    for (needle, id, mime, why) in kinds {
-        if text.contains(needle) {
-            let format = registry::by_id(id)?;
-            return Some((format.id, mime, if *id == "epub" { "EPUB container" } else { why }));
+    let mut names: Vec<std::borrow::Cow<'_, str>> = Vec::new();
+    let mut mimetype: &[u8] = &[];
+    let mut at = 0usize;
+    // Every local header in the head, found by its signature: a member
+    // written as a stream does not say its size, so no walk can skip it.
+    while let Some(found) = head.get(at..).and_then(|rest| rest.windows(4).position(|w| w == b"PK\x03\x04")) {
+        at += found;
+        let Some(h) = head.get(at..at + 30) else { break };
+        let (name_len, extra_len) = (u16::from_le_bytes([h[26], h[27]]) as usize, u16::from_le_bytes([h[28], h[29]]) as usize);
+        let Some(name) = head.get(at + 30..at + 30 + name_len) else { break };
+        if name == b"mimetype" {
+            let data = at + 30 + name_len + extra_len;
+            mimetype = head.get(data..(data + 80).min(head.len())).unwrap_or_default();
+        }
+        names.push(String::from_utf8_lossy(name));
+        at += 30 + name_len;
+        if names.len() >= 4096 {
+            break;
         }
     }
-    let _ = at;
-    None
+    let any = |test: &dyn Fn(&str) -> bool| names.iter().any(|n| test(n));
+    let id = if mimetype.starts_with(b"application/epub+zip") {
+        "epub"
+    } else if mimetype.starts_with(b"application/vnd.oasis.opendocument.text") {
+        "odt"
+    } else if mimetype.starts_with(b"application/vnd.oasis.opendocument.spreadsheet") {
+        "ods"
+    } else if mimetype.starts_with(b"application/vnd.oasis.opendocument.presentation") {
+        "odp"
+    } else if any(&|n| n == "xl/workbook.bin") {
+        "xlsb"
+    } else if any(&|n| n.starts_with("word/")) {
+        "docx"
+    } else if any(&|n| n.starts_with("xl/")) {
+        "xlsx"
+    } else if any(&|n| n.starts_with("ppt/")) {
+        "pptx"
+    } else if any(&|n| n.starts_with("visio/")) {
+        "vsd"
+    } else if any(&|n| n == "AndroidManifest.xml") {
+        "apk"
+    } else if any(&|n| n == "META-INF/MANIFEST.MF") {
+        "jar"
+    } else if any(&|n| n.starts_with("OEBPS/") || n == "META-INF/container.xml") {
+        "epub"
+    } else if any(&|n| n.starts_with("Payload/") && n.contains(".app/")) {
+        "ipa"
+    } else if any(&|n| n.ends_with(".dist-info/METADATA") || n.ends_with(".dist-info/WHEEL")) {
+        "whl"
+    } else if any(&|n| n == "extension.vsixmanifest") {
+        "vsix"
+    } else if any(&|n| n.ends_with(".nuspec") && !n.contains('/')) {
+        "nupkg"
+    } else if any(&|n| n.starts_with("3D/") && n.ends_with(".model")) {
+        "3mf"
+    } else if any(&|n| n.ends_with(".fdseq")) {
+        "xps"
+    } else {
+        return None;
+    };
+    let format = registry::by_id(id)?;
+    Some((format.id, format.mime, "its members say so"))
 }
 
 /// An OLE2 (Compound File) kind, from the names of its entries (a
@@ -344,6 +470,8 @@ fn textual(head: &[u8]) -> Option<(&'static str, &'static str, &'static str, boo
         ("<html", "html", "text/html", false),
         ("<?xml", "xml", "application/xml", false),
         ("<svg", "svg", "image/svg+xml", false),
+        ("<!doctype svg", "svg", "image/svg+xml", false),
+        ("%yaml", "yaml", "application/yaml", false),
         ("<?php", "php", "text/x-php", false),
         ("#!", "shell", "text/x-sh", false),
         ("{\\rtf", "rtf", "application/rtf", false),
@@ -364,9 +492,28 @@ fn textual(head: &[u8]) -> Option<(&'static str, &'static str, &'static str, boo
     ];
     for (prefix, id, mime, weak) in pairs {
         if lower.starts_with(&prefix.to_ascii_lowercase()) {
+            // An XML declaration says little: the tag after it says
+            // whether this is a picture or a page.
+            let (id, mime) = match *id {
+                "xml" if lower.contains("<svg") => ("svg", "image/svg+xml"),
+                "xml" if lower.contains("<html") => ("html", "text/html"),
+                _ => (*id, *mime),
+            };
             let format = registry::by_id(id)?;
             return Some((format.id, mime, "its first line says so", *weak));
         }
+    }
+    // A PGP block is no certificate and no private key of the PEM kind.
+    if lower.starts_with("-----begin pgp ") {
+        let format = registry::by_id("pgp")?;
+        return Some((format.id, format.mime, "a PGP block", false));
+    }
+    // An SSH public key: its type, then its base64 (`AAAA` opens every one).
+    if ["ssh-", "ecdsa-sha2-", "sk-ssh-", "sk-ecdsa-"].iter().any(|p| lower.starts_with(p))
+        && s.split_whitespace().nth(1).is_some_and(|k| k.starts_with("AAAA"))
+    {
+        let format = registry::by_id("sshkey")?;
+        return Some((format.id, format.mime, "an SSH public key", false));
     }
     // A PEM block's label is its kind: a certificate is no private key.
     if lower.starts_with("-----begin ") {
@@ -377,8 +524,10 @@ fn textual(head: &[u8]) -> Option<(&'static str, &'static str, &'static str, boo
             ("pem", "a PEM certificate")
         } else if label.contains("crl") {
             ("crl", "a certificate revocation list")
+        } else if label.contains("pkcs7") || label.contains("cms") {
+            ("p7b", "a PKCS#7 bundle")
         } else {
-            ("key", "a PEM private key")
+            ("key", "a PEM key")
         };
         let format = registry::by_id(id)?;
         return Some((format.id, format.mime, why, false));
@@ -393,14 +542,21 @@ fn textual(head: &[u8]) -> Option<(&'static str, &'static str, &'static str, boo
     if (first == b'{' || first == b'[') && serde_json::from_str::<serde_json::Value>(s).is_ok() {
         return Some(("json", "application/json", "parses as JSON", false));
     }
-    // A CSV: two or more lines with the same comma count, each with a comma.
+    // A CSV: three or more lines with the same comma count, each with a
+    // comma (one line with a comma is a sentence, two are a greeting).
     let mut lines = s.lines().filter(|l| !l.trim().is_empty()).take(6);
     if let Some(h) = lines.next() {
+        let rows = lines.clone().count() >= 2;
         let commas = h.matches(',').count();
-        if commas > 0 && lines.clone().take(3).all(|l| l.matches(',').count() == commas) {
+        if rows && commas > 0 && lines.clone().take(3).all(|l| l.matches(',').count() == commas) {
             // Rows with commas are a lead, not a signature: a `.r` or
             // `.swift` file has them too, and its name is the better word.
             return Some(("csv", "text/csv", "comma-separated rows", true));
+        }
+        // The same lead for tabs: a table exported under another name.
+        let tabs = h.matches('\t').count();
+        if rows && tabs > 0 && lines.take(3).all(|l| l.matches('\t').count() == tabs) {
+            return Some(("tsv", "text/tab-separated-values", "tab-separated rows", true));
         }
     }
     None
@@ -425,10 +581,20 @@ pub fn detect_bytes(head: &[u8], ext: Option<&str>) -> Guess {
     guess_named(head, ext.as_deref(), &name)
 }
 
+/// [`detect`] over bytes in hand and the file's whole name (`Makefile`
+/// has no extension to give).
+pub fn detect_name(head: &[u8], name: &str) -> Guess {
+    let name = name.to_ascii_lowercase();
+    let ext = Path::new(&name).extension().map(|e| e.to_string_lossy().into_owned());
+    guess_named(head, ext.as_deref(), &name)
+}
+
 /// The rule, for bytes and, if any, the extension the name gave.
 fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
     let ext = ext.map(str::to_string);
-    let named = ext.as_deref().and_then(registry::by_ext);
+    // A whole name that is a format (`Makefile`, `CMakeLists.txt`) says
+    // more than its extension.
+    let named = registry::of_name(name);
     // 1. Magic bytes decide: a PNG named .txt is a PNG.
     if let Some((id, mime, why)) = magic(head) {
         // Every OLE2 file opens the same way; when its streams did not say
@@ -439,7 +605,7 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
                 mime: n.mime,
                 sure: Sure::Guess,
                 why: "an OLE2 document, by its name".into(),
-                ext,
+                ext, named
             };
         }
         if let Some(format) = registry::by_id(id) {
@@ -452,18 +618,20 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
                     mime: n.mime,
                     sure: Sure::Guess,
                     why: "a gzipped SVG, by its name".into(),
-                    ext,
+                    ext, named
                 };
             }
             // A ZIP whose members did not name its kind (an Excel binary
             // workbook, an Apple package, a wheel): its name does.
+            // A Chrome extension is a ZIP behind its own header, and a
+            // Firefox one a plain ZIP: both are the name's kind.
             if id == "zip" && let Some(n) = named.filter(|n| zip_named(n)) {
                 return Guess {
                     format: n,
                     mime: n.mime,
                     sure: Sure::Guess,
                     why: "an archive, by its name".into(),
-                    ext,
+                    ext, named
                 };
             }
             // A text file that starts with a BOM or a shebang, named as
@@ -473,13 +641,13 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
             if texty && named.is_some_and(|n| n.family == Family::Text) {
                 let n = named.unwrap();
                 let sure = if n.id == format.id { Sure::Certain } else { Sure::Guess };
-                return Guess { format: n, mime: n.mime, sure, why: why.into(), ext };
+                return Guess { format: n, mime: n.mime, sure, why: why.into(), ext, named };
             }
             if format.family == Family::Data && named.is_some_and(|n| n.family == Family::Data) {
                 let n = named.unwrap();
-                return Guess { format: n, mime: n.mime, sure: Sure::Guess, why: why.into(), ext };
+                return Guess { format: n, mime: n.mime, sure: Sure::Guess, why: why.into(), ext, named };
             }
-            return Guess { format, mime, sure: Sure::Certain, why: why.into(), ext };
+            return Guess { format, mime, sure: Sure::Certain, why: why.into(), ext, named };
         }
     }
     // 2. The content, for a text file.
@@ -492,19 +660,19 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
                     matches!(n.family, Family::Text | Family::Data | Family::Table) && n.id != "txt"
                 })
             {
-                return Guess { format: n, mime: n.mime, sure: Sure::Guess, why: "its name".into(), ext };
+                return Guess { format: n, mime: n.mime, sure: Sure::Guess, why: "its name".into(), ext, named };
             }
             // A certificate body named `.crt` is a CRT; its label already
             // said it is no private key.
             if let Some(n) = named.filter(|n| n.family == Family::Cert && pem_fits(id, n)) {
-                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: why.into(), ext };
+                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: why.into(), ext, named };
             }
             // A notebook or a GeoJSON file is JSON, and its name says
             // which: the reader has a better view than a bare tree.
             if id == "json"
                 && let Some(n) = named.filter(|n| matches!(n.id, "ipynb" | "geojson" | "jsonl" | "hjson" | "json5"))
             {
-                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: "its name, a JSON document".into(), ext };
+                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: "its name, a JSON document".into(), ext, named };
             }
             let format = registry::by_id(id).expect("a textual detection names a known format");
             // An SVG usually opens with the XML declaration: a file named
@@ -512,40 +680,56 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
             if id == "xml"
                 && let Some(n) = named.filter(|n| n.id == "svg" && ext_names(n, name))
             {
-                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: "its XML is an SVG".into(), ext };
+                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: "its XML is an SVG".into(), ext, named };
             }
             // An ISO media container with no brand of its own: the name
             // says whether it is a video, a sound or a book.
             if id == "mp4"
                 && let Some(n) = named.filter(|n| n.family == Family::Media && n.id != "mp4")
             {
-                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: why.into(), ext };
+                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: why.into(), ext, named };
             }
             // A picture named .txt whose bytes are SVG text is an SVG; a JSON
             // named .txt is JSON. Either way the content wins.
-            return Guess { format, mime, sure: Sure::Likely, why: why.into(), ext };
+            return Guess { format, mime, sure: Sure::Likely, why: why.into(), ext, named };
         }
-        if let Some(n) = named {
-            return Guess { format: n, mime: n.mime, sure: Sure::Guess, why: "its name".into(), ext };
+        // Text under a name that promises a binary (a key named `.pub`, a
+        // table named `.dat`, notes named `.bin`): its reader would show a
+        // hexdump of words. It opens as the text it is.
+        if let Some(n) = named.filter(|n| text_may_be(n)) {
+            return Guess { format: n, mime: n.mime, sure: Sure::Guess, why: "its name".into(), ext, named };
         }
         return Guess {
             format: registry::by_id("txt").unwrap(),
             mime: "text/plain",
             sure: Sure::Likely,
-            why: "text, no known name".into(),
-            ext,
+            why: if named.is_some() { "text, whatever its name says" } else { "text, no known name" }.into(),
+            ext, named
         };
     }
     // 3. Binary, and its name is all there is.
     if let Some(n) = named {
-        return Guess { format: n, mime: n.mime, sure: Sure::Guess, why: "its name".into(), ext };
+        return Guess { format: n, mime: n.mime, sure: Sure::Guess, why: "its name".into(), ext, named };
     }
     Guess {
         format: registry::by_id("bin").unwrap(),
         mime: "application/octet-stream",
         sure: Sure::Guess,
         why: "unknown bytes".into(),
-        ext,
+        ext, named
+    }
+}
+
+/// Whether a file of this format can be plain text: the text families,
+/// the drawings and models written as text, a PEM or an ASCII font, a
+/// Netpbm picture, a torrent (bencoded words up to its hashes).
+fn text_may_be(f: &Format) -> bool {
+    match f.family {
+        Family::Text | Family::Data | Family::Table | Family::Sub | Family::Diff | Family::Ical | Family::Vcard => true,
+        Family::Cert | Family::Cad | Family::Torrent => true,
+        Family::Img => matches!(f.id, "svg" | "pnm"),
+        Family::Font => f.id == "pfb",
+        _ => false,
     }
 }
 
@@ -581,6 +765,7 @@ fn zip_named(f: &Format) -> bool {
             | "3mf"
             | "dwf"
             | "xlsb"
+            | "vsd"
     )
 }
 
@@ -597,6 +782,7 @@ fn pem_fits(id: &str, n: &Format) -> bool {
         "csr" => n.id == "csr",
         "crl" => n.id == "crl",
         "key" => n.id == "key",
+        "p7b" => n.id == "p7b",
         _ => false,
     }
 }
@@ -641,7 +827,7 @@ mod tests {
         let g = detect(&p).unwrap();
         assert_eq!(g.format.id, "png");
         assert_eq!(g.sure, Sure::Certain);
-        assert_eq!(g.mismatch().unwrap(), ".txt names a Plain text, the content is a PNG image");
+        assert_eq!(g.mismatch().unwrap(), ".txt names Plain text, the content is PNG image");
     }
 
     #[test]
@@ -652,16 +838,31 @@ mod tests {
         assert_eq!(detect(&p).unwrap().format.id, "html");
         let p = temp("rows.csv", b"a,b\n1,2\n3,4\n");
         assert_eq!(detect(&p).unwrap().format.id, "csv");
+        // Rows named `.txt` are a table; a sentence with a comma is not.
+        assert_eq!(detect_bytes(b"a,b\n1,2\n3,4\n", Some("txt")).format.id, "csv");
+        assert_eq!(detect_bytes(b"Hello, world\n", Some("txt")).format.id, "txt");
+        assert_eq!(detect_bytes(b"Dear Ada,\nthanks, bye\n", Some("txt")).format.id, "txt");
         let p = temp("noext", b"just some words\n");
         assert_eq!(detect(&p).unwrap().format.id, "txt");
     }
 
+    /// A ZIP of members so named: each a local header, its name, some bytes.
+    fn zip(names: &[&str]) -> Vec<u8> {
+        let mut b = Vec::new();
+        for name in names {
+            b.extend_from_slice(b"PK\x03\x04");
+            b.extend([0u8; 22]);
+            b.extend((name.len() as u16).to_le_bytes());
+            b.extend([0u8; 2]);
+            b.extend_from_slice(name.as_bytes());
+            b.extend_from_slice(b"some packed bytes");
+        }
+        b
+    }
+
     #[test]
     fn a_zip_knows_what_it_holds() {
-        let mut bytes = b"PK\x03\x04".to_vec();
-        bytes.extend_from_slice(&[0u8; 26]);
-        bytes.extend_from_slice(b"word/document.xml");
-        let p = temp("thing.dat", &bytes);
+        let p = temp("thing.dat", &zip(&["word/document.xml"]));
         assert_eq!(detect(&p).unwrap().format.id, "docx");
     }
 
@@ -717,10 +918,7 @@ mod tests {
     }
 
     fn zip_head() -> Vec<u8> {
-        let mut b = b"PK\x03\x04".to_vec();
-        b.extend([0u8; 26]);
-        b.extend_from_slice(b"data.txt");
-        b
+        zip(&["data.txt"])
     }
 
     #[test]
@@ -740,10 +938,7 @@ mod tests {
         ] {
             assert_eq!(detect_bytes(&zip_head(), Some(ext)).format.id, id, ".{ext}");
         }
-        let mut docx = zip_head();
-        docx.truncate(30);
-        docx.extend_from_slice(b"word/document.xml");
-        assert_eq!(detect_bytes(&docx, Some("zip")).format.id, "docx");
+        assert_eq!(detect_bytes(&zip(&["word/document.xml"]), Some("zip")).format.id, "docx");
     }
 
     #[test]
@@ -815,14 +1010,98 @@ mod tests {
     }
 
     /// Every extension in the registry detects as its own format when the
-    /// content is plain text (no signature, no textual lead).
+    /// content is plain text (no signature, no textual lead) — unless the
+    /// format is a binary one, which words can never be: those open as
+    /// the text they are, and the name's lie is said.
     #[test]
     fn every_extension_names_its_format() {
         for f in registry::FORMATS {
             for ext in f.exts {
                 let g = detect_bytes(b"hello\n", Some(ext));
-                assert_eq!(g.format.id, f.id, ".{ext} detected as {}", g.format.id);
+                let want = if text_may_be(f) { f.id } else { "txt" };
+                assert_eq!(g.format.id, want, ".{ext} detected as {}", g.format.id);
+                assert_eq!(g.mismatch().is_some(), want != f.id && f.id != "bin", ".{ext}");
             }
         }
+    }
+
+    /// A file named by its whole name, not an extension.
+    #[test]
+    fn a_whole_name_names_its_format() {
+        let p = temp("Makefile", b"all:\n\techo hi\n");
+        assert_eq!(detect(&p).unwrap().format.id, "make");
+        let p = temp("CMakeLists.txt", b"project(a)\n");
+        assert_eq!(detect(&p).unwrap().format.id, "cmake");
+        assert_eq!(detect_name(b"FROM alpine\n", "Dockerfile.dev").format.id, "docker");
+        assert_eq!(detect_name(b"A=1\n", ".env").format.id, "env");
+    }
+
+    /// A ZIP's kind is read from its members' own names: a folder that
+    /// only ends like `word/` is no Word document, a package with
+    /// relationships is not one either, and a streamed member (no size in
+    /// its header) hides nothing after it.
+    #[test]
+    fn a_zip_is_named_by_its_members_names_not_by_substrings() {
+        assert_eq!(detect_bytes(&zip(&["password/readme.txt", "xxl/a", "Contents/x"]), Some("zip")).format.id, "zip");
+        assert_eq!(detect_bytes(&zip(&["_rels/.rels", "3D/3dmodel.model"]), Some("3mf")).format.id, "3mf");
+        assert_eq!(detect_bytes(&zip(&["_rels/.rels", "3D/3dmodel.model"]), Some("zip")).format.id, "3mf");
+        assert_eq!(detect_bytes(&zip(&["[Content_Types].xml", "word/document.xml"]), None).format.id, "docx");
+        assert_eq!(detect_bytes(&zip(&["a-1.0.dist-info/METADATA"]), Some("zip")).format.id, "whl");
+        assert_eq!(detect_bytes(&zip(&["manifest.json"]), Some("xpi")).format.id, "crx");
+    }
+
+    #[test]
+    fn binaries_are_named_by_their_headers() {
+        let pad = |sig: &[u8]| [sig, &[0u8; 64]].concat();
+        for (sig, id) in [
+            (&b"\xd4\xc3\xb2\xa1"[..], "pcap"),
+            (b"PAR1", "parquet"),
+            (b"BLENDER-v300", "blend"),
+            (b"AT&TFORM", "djvu"),
+            (b"glTF", "glb"),
+            (b"\x1bLua\x54", "luac"),
+            (b"QFI\xfb", "vhd"),
+            (b"\xcf\xfa\xed\xfe", "macho"),
+            (b"\x1f\x9d\x90", "compress"),
+            (b"icns", "icns"),
+            (b"GGUF", "gguf"),
+            (b"\xff\xfb\x90\x00", "mp3"),
+            (b"\xff\xf1\x50\x80", "aac"),
+        ] {
+            assert_eq!(detect_bytes(&pad(sig), None).format.id, id, "{sig:?}");
+        }
+        // Thin signatures need their next bytes: a bitrate that does not
+        // exist is no MP3, an IFF that is no AIFF is no sound.
+        assert_eq!(detect_bytes(&pad(b"\xff\xfb\xf0\x00"), None).format.id, "bin");
+        assert_eq!(detect_bytes(b"FORM\0\0\0\x10ILBMBMHD", None).format.id, "bin");
+        assert_eq!(detect_bytes(b"FORM\0\0\0\x10AIFFCOMM", None).format.id, "aiff");
+        let mut mobi = vec![0u8; 60];
+        mobi.extend_from_slice(b"BOOKMOBI");
+        assert_eq!(detect_bytes(&mobi, None).format.id, "mobi");
+        let mut ts = vec![0u8; 188 * 6];
+        (0..6).for_each(|i| ts[i * 188] = 0x47);
+        assert_eq!(detect_bytes(&ts, Some("ts")).format.id, "m2ts");
+    }
+
+    /// Words under a binary's name open as words; a key named `.pub` and
+    /// a `.key` of either kind are named for what they are, without a lie.
+    #[test]
+    fn text_under_a_binary_name_is_text() {
+        let g = detect_bytes(b"notes, not a film\n", Some("mp4"));
+        assert_eq!(g.format.id, "txt");
+        assert!(g.mismatch().unwrap().contains("MP4"), "{:?}", g.mismatch());
+        let g = detect_bytes(b"ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIA me@host\n", Some("pub"));
+        assert_eq!(g.format.id, "sshkey");
+        assert_eq!(g.mismatch(), None, "`.pub` is an SSH key's name too");
+        assert_eq!(detect_bytes(b"words\n", Some("bin")).mismatch(), None, "`.bin` promises nothing");
+        assert_eq!(detect_name(b"module x\n", "go.mod").mismatch(), None, "a whole name is no extension");
+        let key = b"-----BEGIN PRIVATE KEY-----\nMIIB\n-----END PRIVATE KEY-----\n";
+        let g = detect_bytes(key, Some("key"));
+        assert_eq!((g.format.id, g.mismatch()), ("key", None));
+        let pgp = b"-----BEGIN PGP PUBLIC KEY BLOCK-----\n\nmQEN\n-----END PGP PUBLIC KEY BLOCK-----\n";
+        assert_eq!(detect_bytes(pgp, Some("asc")).format.id, "pgp");
+        assert_eq!(detect_bytes(b"a\tb\n1\t2\n3\t4\n", Some("xls")).format.id, "tsv");
+        assert_eq!(detect_bytes(b"a\tb\n1\t2\n3\t4\n", Some("tsv")).format.id, "tsv");
+        assert_eq!(detect_bytes(b"<?xml version=\"1.0\"?>\n<svg xmlns=\"x\"/>", None).format.id, "svg");
     }
 }

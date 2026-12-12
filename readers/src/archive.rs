@@ -21,7 +21,9 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         // Only these are read whole; a 4 GB ISO is described, not loaded.
         "zip" | "jar" | "whl" | "nupkg" | "vsix" | "ipa" | "epub" | "apk" | "docx" | "xlsx" | "pptx" | "odt"
         | "ods" | "odp" | "pages" | "numbers" | "keynote" | "crx" | "xpi" | "xps" | "3mf" | "dwf" => zip::slurp(path)?,
-        "tar" | "gzip" | "bzip2" | "xz" | "zstd" | "deb" | "cpio" | "ar" => zip::slurp(path)?,
+        "tar" | "gzip" | "bzip2" | "xz" | "zstd" | "lz4" | "compress" | "deb" | "rpm" | "cpio" | "ar" => {
+            zip::slurp(path)?
+        }
         _ => Vec::new(),
     };
     // Every enumeration keeps at most [`MEMBER_CAP`] members and knows
@@ -40,45 +42,48 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         "tar" => zip::tar_entries(&bytes)?,
         "cpio" => cpio_entries(&bytes)?,
         "ar" => ar_entries(&bytes).0,
-        "bzip2" | "xz" | "zstd" => {
-            let (inner, method) = match id.as_str() {
-                "bzip2" => (bunzip2(&bytes)?, "bzip2"),
-                "xz" => (unxz(&bytes)?, "xz"),
-                _ => (unzstd(&bytes)?, "zstd"),
-            };
-            let files = zip::tar_entries(&inner).unwrap_or_default();
-            if inner.len() > 512 && !files.entries.is_empty() {
-                doc = doc.note(format!("the {method} holds a TAR archive"));
-                files
-            } else {
-                let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                Listing::of(vec![Entry {
-                    name,
-                    size: inner.len() as u64,
-                    packed: size,
-                    method: method.into(),
-                    note: String::new(),
-                }])
+        "gzip" | "bzip2" | "xz" | "zstd" | "lz4" | "compress" => {
+            let (inner, method) = stream(&id, &bytes)?;
+            match inner_archive(&inner) {
+                Some((kind, files)) => {
+                    doc = doc.note(format!("the {method} holds a {kind} archive"));
+                    files
+                }
+                // Anything else is one stream: the file's name without
+                // the compression's extension.
+                None => {
+                    let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+                    Listing::of(vec![Entry {
+                        name,
+                        size: inner.len() as u64,
+                        packed: size,
+                        method: method.into(),
+                        note: String::new(),
+                    }])
+                }
             }
         }
+        "rpm" => match rpm(&bytes) {
+            Some((facts, files)) => {
+                for (k, v) in facts {
+                    doc = doc.meta(k, v);
+                }
+                files
+            }
+            None => match seven_entries(path) {
+                Some(found) => {
+                    doc = doc.note("listed by 7-Zip");
+                    found
+                }
+                None => return Ok(unread(doc, fmt.label(), size)),
+            },
+        },
         "deb" => {
             // A Debian package is an ar holding control.tar.* and data.tar.*:
             // when the data can be opened, its files are the archive a person
             // wants, not the package's wrapper.
             let (members, data) = ar_entries(&bytes);
-            let files = data.and_then(|(name, raw)| {
-                if name.ends_with(".tar.gz") {
-                    zip::gunzip(&raw).ok().and_then(|tar| zip::tar_entries(&tar).ok())
-                } else if name.ends_with(".tar.xz") {
-                    unxz(&raw).ok().and_then(|tar| zip::tar_entries(&tar).ok())
-                } else if name.ends_with(".tar.zst") {
-                    unzstd(&raw).ok().and_then(|tar| zip::tar_entries(&tar).ok())
-                } else if name.ends_with(".tar.bz2") {
-                    bunzip2(&raw).ok().and_then(|tar| zip::tar_entries(&tar).ok())
-                } else {
-                    None
-                }
-            });
+            let files = data.and_then(|(_, raw)| zip::tar_entries(&unpacked(&raw)?).ok());
             match files {
                 Some(files) if !files.entries.is_empty() => {
                     doc = doc.note("the package's data files (its ar wrapper is not listed)");
@@ -88,41 +93,15 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
             }
         }
         "iso" => Listing::of(iso_entries(path)?),
-        "gzip" => {
-            // A .tar.gz holds a TAR; anything else holds one stream.
-            let inner = zip::gunzip(&bytes).map_err(|e| e.to_string())?;
-            let tar = if inner.len() > 512 { zip::tar_entries(&inner).unwrap_or_default() } else { Listing::default() };
-            if !tar.entries.is_empty() {
-                doc = doc.note("the gzip holds a TAR archive");
-                tar
-            } else {
-                let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                Listing::of(vec![Entry {
-                    name,
-                    size: inner.len() as u64,
-                    packed: size,
-                    method: "deflate".into(),
-                    note: String::new(),
-                }])
-            }
-        }
         _ => {
-            // bzip2, xz, zstd, 7z, RAR, ISO, RPM, LZ4…: a header-only summary.
-            // 7-Zip (when installed) can still list 7z, RAR and CAB names.
+            // 7z, RAR, CAB, Brotli…: no decoder here. 7-Zip (when
+            // installed) can still list 7z, RAR and CAB names.
             match seven_entries(path) {
                 Some(found) => {
                     doc = doc.note("listed by 7-Zip");
                     found
                 }
-                None => {
-                    return Ok(doc
-                        .summary(format!("{} · {} · a compressed archive", fmt.label(), util::size(size)))
-                        .note("its contents need a decoder this reader does not carry; the compression is named by the header")
-                        .body(Body::unsupported(format!(
-                            "{}: compressed; this reader reads ZIP, TAR, gzip, xz, bzip2, zstd and cpio contents",
-                            fmt.label()
-                        ))));
-                }
+                None => return Ok(unread(doc, fmt.label(), size)),
             }
         }
     };
@@ -134,7 +113,11 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     // The member that explains the archive, read as text: a package's
     // manifest, a JAR's, an APK's, or a lone README — looked for among
     // the kept members.
-    let peek = peek(&bytes, &found.entries, &id).map(|(name, text)| Peek { name, text });
+    let peek = match id.as_str() {
+        "deb" => deb_control(&bytes),
+        _ => peek(&bytes, &found.entries, &id),
+    }
+    .map(|(name, text)| Peek { name, text });
     // The listing stops at the member cap: an archive with a million
     // members is a listing wall like any other. The totals, the count
     // and the peek are the archive's true ones; only the listing is
@@ -157,27 +140,165 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         .body(Body::Archive { entries: found.entries, peek }))
 }
 
-/// The text of the most telling small member, if the format is a ZIP.
-fn peek(bytes: &[u8], entries: &[crate::schema::Entry], id: &str) -> Option<(String, String)> {
-    if !matches!(id, "jar" | "apk" | "whl" | "crx" | "epub" | "docx" | "xlsx" | "pptx") {
+/// An archive this reader has no decoder for, and no 7-Zip to ask: what
+/// it is, and why its members are not listed.
+fn unread(doc: Doc, label: &str, size: u64) -> Doc {
+    doc.summary(format!("{label} · {} · a compressed archive", util::size(size)))
+        .note("its contents need a decoder this reader does not carry; the compression is named by the header")
+        .body(Body::unsupported(format!(
+            "{label}: this reader lists ZIP, TAR, cpio, ar, deb, RPM and ISO members and opens gzip, xz, lzma, \
+             bzip2, zstd, LZ4 and compress streams; 7z, RAR and CAB are listed when 7-Zip is installed"
+        )))
+}
+
+/// A one-stream compressor's bytes, and the name of its method.
+fn stream(id: &str, b: &[u8]) -> Result<(Vec<u8>, &'static str), String> {
+    Ok(match id {
+        "gzip" => (zip::gunzip(b)?, "gzip"),
+        "bzip2" => (bunzip2(b)?, "bzip2"),
+        // `.lzma` is the xz family's elder: the same LZMA, no container.
+        "xz" if !b.starts_with(b"\xfd7zXZ\x00") => (crate::codec::unlzma(b)?, "lzma"),
+        "xz" => (unxz(b)?, "xz"),
+        "lz4" => (crate::codec::unlz4(b)?, "LZ4"),
+        "compress" => (crate::codec::unlzw(b)?, "compress"),
+        _ => (unzstd(b)?, "zstd"),
+    })
+}
+
+/// `b` unpacked by whichever compression its first bytes name; `None`
+/// when they name none this reader opens.
+fn unpacked(b: &[u8]) -> Option<Vec<u8>> {
+    let id = match b {
+        [0x1f, 0x8b, ..] => "gzip",
+        [b'B', b'Z', b'h', ..] => "bzip2",
+        [0xfd, b'7', b'z', b'X', b'Z', 0, ..] => "xz",
+        [0x28, 0xb5, 0x2f, 0xfd, ..] => "zstd",
+        [0x04, 0x22, 0x4d, 0x18, ..] => "lz4",
+        [0x1f, 0x9d, ..] => "compress",
+        // LZMA alone has no magic: its usual properties byte and a
+        // dictionary size are what a payload starts with.
+        [0x5d, 0, 0, ..] => return crate::codec::unlzma(b).ok(),
+        _ => return None,
+    };
+    stream(id, b).ok().map(|(inner, _)| inner)
+}
+
+/// The archive a decompressed stream holds, if it holds one: a TAR, or
+/// the cpio of an initramfs or a package payload.
+fn inner_archive(inner: &[u8]) -> Option<(&'static str, Listing)> {
+    if inner.starts_with(b"0707") {
+        return cpio_entries(inner).ok().filter(|l| !l.entries.is_empty()).map(|l| ("cpio", l));
+    }
+    if inner.len() > 512 {
+        return zip::tar_entries(inner).ok().filter(|l| !l.entries.is_empty()).map(|l| ("TAR", l));
+    }
+    None
+}
+
+/// An RPM package: what its header says of it, and the files of its
+/// payload (a compressed cpio). The lead is 96 bytes; the signature and
+/// the header that follow are the same structure — an index of tags over
+/// a store of values.
+fn rpm(b: &[u8]) -> Option<(Vec<(&'static str, String)>, Listing)> {
+    /// One header structure at `at`: its tagged strings, and where it ends.
+    fn header(b: &[u8], at: usize) -> Option<(Vec<(u32, String)>, usize)> {
+        let h = b.get(at..at + 16)?;
+        if h[..3] != [0x8e, 0xad, 0xe8] {
+            return None;
+        }
+        let count = u32::from_be_bytes(h[8..12].try_into().ok()?) as usize;
+        let store_len = u32::from_be_bytes(h[12..16].try_into().ok()?) as usize;
+        let index = b.get(at + 16..(at + 16).checked_add(count.checked_mul(16)?)?)?;
+        let store = b.get(at + 16 + index.len()..(at + 16 + index.len()).checked_add(store_len)?)?;
+        let strings = index
+            .as_chunks::<16>()
+            .0
+            .iter()
+            .filter_map(|e| {
+                let word = |i: usize| u32::from_be_bytes([e[i], e[i + 1], e[i + 2], e[i + 3]]);
+                // A string (6) or the first of a translated one (9).
+                let text = store.get(word(8) as usize..).filter(|_| matches!(word(4), 6 | 9))?;
+                let end = text.iter().position(|c| *c == 0)?;
+                Some((word(0), String::from_utf8_lossy(&text[..end]).into_owned()))
+            })
+            .collect();
+        Some((strings, at + 16 + index.len() + store_len))
+    }
+    if b.get(..4) != Some(b"\xed\xab\xee\xdb") {
         return None;
     }
+    let (_, signature_end) = header(b, 96)?;
+    // The signature is padded to eight bytes; the header is not.
+    let (tags, payload_at) = header(b, signature_end.next_multiple_of(8))?;
+    let tag = |n: u32| tags.iter().find(|(t, _)| *t == n).map(|(_, v)| v.clone());
+    let facts = [
+        ("package", tag(1000)),
+        ("version", tag(1001).map(|v| tag(1002).map_or(v.clone(), |release| format!("{v}-{release}")))),
+        ("architecture", tag(1022)),
+        ("summary", tag(1004)),
+        ("license", tag(1014)),
+        ("vendor", tag(1011)),
+        ("url", tag(1020)),
+        ("payload", tag(1125)),
+    ]
+    .into_iter()
+    .filter_map(|(k, v)| Some((k, v?)))
+    .collect();
+    let files = unpacked(b.get(payload_at..)?).and_then(|cpio| cpio_entries(&cpio).ok()).unwrap_or_default();
+    Some((facts, files))
+}
+
+/// A Debian package's `control` file: what the package says of itself.
+fn deb_control(bytes: &[u8]) -> Option<(String, String)> {
+    let raw = ar_member(bytes, "control.tar")?;
+    let tar = if raw.get(257..262) == Some(b"ustar") { raw } else { unpacked(&raw)? };
+    // A TAR member: its 512-byte header, then its bytes.
+    let mut at = 0usize;
+    while let Some(h) = tar.get(at..at + 512) {
+        let name = String::from_utf8_lossy(&h[..100]);
+        let len = usize::from_str_radix(String::from_utf8_lossy(&h[124..135]).trim_matches(['\0', ' ']), 8).ok()?;
+        if name.trim_matches('\0').trim_start_matches("./") == "control" {
+            let (text, _) = util::decode(tar.get(at + 512..at + 512 + len.min(100_000))?);
+            return Some(("control".into(), text.trim().to_string()));
+        }
+        at += 512 + len.next_multiple_of(512);
+    }
+    None
+}
+
+/// The text of the most telling small member, if the format is a ZIP.
+fn peek(bytes: &[u8], entries: &[crate::schema::Entry], id: &str) -> Option<(String, String)> {
+    // By exact name first, then by its ending (a wheel's `METADATA` sits
+    // in a folder named by its version).
     let wanted: &[&str] = match id {
-        "jar" | "whl" | "crx" => &["META-INF/MANIFEST.MF", "METADATA"],
-        "apk" => &["AndroidManifest.xml", "META-INF/MANIFEST.MF"],
+        "jar" => &["META-INF/MANIFEST.MF"],
+        "whl" => &["METADATA"],
+        "crx" => &["manifest.json"],
+        "nupkg" => &[".nuspec"],
+        "vsix" => &["extension.vsixmanifest", "package.json"],
+        "apk" => &["META-INF/MANIFEST.MF"],
+        "ipa" => &["Info.plist"],
         "epub" => &["META-INF/container.xml", "content.opf"],
         "docx" => &["docProps/core.xml", "word/document.xml"],
         "xlsx" => &["docProps/core.xml", "xl/workbook.xml"],
         "pptx" => &["docProps/core.xml", "ppt/presentation.xml"],
-        _ => &[],
+        "3mf" => &["3D/3dmodel.model"],
+        _ => return None,
     };
     for name in wanted {
-        let entry =
-            entries.iter().find(|e| &e.name == name).or_else(|| entries.iter().find(|e| e.name.ends_with(name)))?;
+        let found = entries.iter().find(|e| e.name == *name).or_else(|| {
+            // The shallowest match: an app's own `Info.plist`, not a framework's.
+            entries.iter().filter(|e| e.name.ends_with(name)).min_by_key(|e| e.name.matches('/').count())
+        });
+        let Some(entry) = found else { continue };
         if entry.size > 100_000 || entry.method != "stored" && entry.method != "deflate" {
             continue;
         }
-        if let Ok(raw) = zip::zip_read(bytes, &entry.name) {
+        // A member that is not text (an APK's compiled manifest, a binary
+        // plist) explains nothing as text.
+        if let Ok(raw) = zip::zip_read(bytes, &entry.name)
+            && crate::detect::is_text(&raw)
+        {
             let (text, _) = util::decode(&raw);
             let text = text.trim();
             if !text.is_empty() {
@@ -190,6 +311,7 @@ fn peek(bytes: &[u8], entries: &[crate::schema::Entry], id: &str) -> Option<(Str
 
 /// An archive a ZIP reader cannot open (7z, RAR, CAB…): its members from
 /// the 7-Zip tool, when it is installed. Listing only; nothing is extracted.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn seven_entries(path: &Path) -> Option<Listing> {
     use std::time::{Duration, Instant};
     let deadline = Instant::now() + Duration::from_secs(10);
@@ -207,9 +329,16 @@ fn seven_entries(path: &Path) -> Option<Listing> {
     (!listing.entries.is_empty()).then_some(listing)
 }
 
+/// A browser tab and a phone have no 7-Zip to ask.
+#[cfg(any(target_arch = "wasm32", target_os = "android"))]
+fn seven_entries(_: &Path) -> Option<Listing> {
+    None
+}
+
 /// `7z l -slt`'s entry blocks as an archive listing: the first blocks are
 /// kept to the member cap; the rest are counted and summed (the tool's
 /// own output cap bounds the walk).
+#[cfg_attr(any(target_arch = "wasm32", target_os = "android"), allow(dead_code))]
 fn seven_list(text: &str) -> Listing {
     #[derive(Default)]
     struct Fields {
@@ -364,6 +493,16 @@ fn cpio_entries(b: &[u8]) -> Result<Listing, String> {
 /// still counts, sums and finds the data member — its names are borrowed,
 /// never kept.
 fn ar_entries(b: &[u8]) -> (Listing, Option<(String, Vec<u8>)>) {
+    ar_walk(b, "data.tar")
+}
+
+/// The bytes of the `ar` member whose name starts with `want`.
+fn ar_member(b: &[u8], want: &str) -> Option<Vec<u8>> {
+    ar_walk(b, want).1.map(|(_, raw)| raw)
+}
+
+/// The walk behind both: the listing, and the member named `want…`.
+fn ar_walk(b: &[u8], want: &str) -> (Listing, Option<(String, Vec<u8>)>) {
     let mut listing = Listing::default();
     let mut data = None;
     if !b.starts_with(b"!<arch>\n") {
@@ -391,7 +530,7 @@ fn ar_entries(b: &[u8]) -> (Listing, Option<(String, Vec<u8>)>) {
             }
             None => (Cow::Borrowed(trimmed), raw_size),
         };
-        if name.starts_with("data.tar") {
+        if name.starts_with(want) {
             data = Some((name.to_string(), body.to_vec()));
         }
         if !name.is_empty() && name != "//" {
@@ -611,6 +750,95 @@ mod tests {
         assert!(matches!(doc.body, Body::Unsupported { .. }));
     }
 
+    /// The elder `.lzma`, an LZ4 frame and a `.Z`: each opens as the one
+    /// file it holds; a gzip of a cpio (an initramfs) lists its files.
+    #[test]
+    fn the_small_compressors_open_and_name_their_member() {
+        let mut lzma = Vec::new();
+        lzma_rs::lzma_compress(&mut std::io::Cursor::new(b"hello"), &mut lzma).unwrap();
+        let mut lz4 = b"\x04\x22\x4d\x18\x64\x40\xa7".to_vec();
+        lz4.extend_from_slice(&0x8000_0005u32.to_le_bytes());
+        lz4.extend_from_slice(b"hello");
+        lz4.extend_from_slice(&0u32.to_le_bytes());
+        let z = crate::codec::tests::lzw(b"hello", None);
+        for (name, id, bytes, method) in
+            [("a.lzma", "xz", &lzma, "lzma"), ("a.lz4", "lz4", &lz4, "LZ4"), ("a.Z", "compress", &z, "compress")]
+        {
+            let p = temp(name, bytes);
+            let Body::Archive { entries, .. } = read(&p, Some(id)).unwrap().body else { panic!("{name}") };
+            assert_eq!((entries[0].name.as_str(), entries[0].size, entries[0].method.as_str()), ("a", 5, method));
+        }
+        let mut gz = Vec::new();
+        {
+            use std::io::Write as _;
+            let mut w = flate2::write::GzEncoder::new(&mut gz, flate2::Compression::fast());
+            w.write_all(&cpio_newc("init", b"#!/bin/sh")).unwrap();
+            w.finish().unwrap();
+        }
+        let p = temp("initrd.gz", &gz);
+        let doc = read(&p, Some("gzip")).unwrap();
+        let Body::Archive { entries, .. } = doc.body else { panic!("not an archive") };
+        assert_eq!(entries[0].name, "init");
+        assert!(doc.notes.iter().any(|n| n.contains("cpio")), "{:?}", doc.notes);
+    }
+
+    /// An RPM: its header's own words, and the files of its payload.
+    #[test]
+    fn an_rpm_names_itself_and_lists_its_payload() {
+        // One header structure: an index of (tag, type, offset, count) over
+        // a store of NUL-ended strings.
+        fn header(tags: &[(u32, &str)]) -> Vec<u8> {
+            let mut index = Vec::new();
+            let mut store = Vec::new();
+            for (tag, text) in tags {
+                for word in [*tag, 6, store.len() as u32, 1] {
+                    index.extend_from_slice(&word.to_be_bytes());
+                }
+                store.extend_from_slice(text.as_bytes());
+                store.push(0);
+            }
+            let mut h = b"\x8e\xad\xe8\x01\0\0\0\0".to_vec();
+            h.extend_from_slice(&(tags.len() as u32).to_be_bytes());
+            h.extend_from_slice(&(store.len() as u32).to_be_bytes());
+            [h, index, store].concat()
+        }
+        let mut rpm = b"\xed\xab\xee\xdb".to_vec();
+        rpm.resize(96, 0);
+        rpm.extend(header(&[(1000, "sig")]));
+        rpm.resize(rpm.len().next_multiple_of(8), 0);
+        rpm.extend(header(&[(1000, "hello"), (1001, "2.10"), (1002, "3"), (1022, "noarch"), (1004, "A greeting")]));
+        {
+            use std::io::Write as _;
+            let mut w = flate2::write::GzEncoder::new(&mut rpm, flate2::Compression::fast());
+            w.write_all(&cpio_newc("./usr/bin/hello", b"hi")).unwrap();
+            w.finish().unwrap();
+        }
+        let p = temp("hello.rpm", &rpm);
+        let doc = read(&p, Some("rpm")).unwrap();
+        let meta = |k: &str| doc.meta.iter().find(|m| m.k == k).map(|m| m.v.as_str());
+        assert_eq!((meta("package"), meta("version"), meta("architecture")), (Some("hello"), Some("2.10-3"), Some("noarch")));
+        let Body::Archive { entries, .. } = &doc.body else { panic!("not an archive") };
+        assert_eq!(entries[0].name, "./usr/bin/hello");
+        // A lying index (a count past the file) is no RPM to read, and no panic.
+        let mut bad = rpm[..96].to_vec();
+        bad.extend_from_slice(b"\x8e\xad\xe8\x01\0\0\0\0\xff\xff\xff\xff\xff\xff\xff\xff");
+        assert!(super::rpm(&bad).is_none());
+    }
+
+    /// A wheel's METADATA sits in a folder named by its version; an APK's
+    /// compiled manifest is no text to peek at.
+    #[test]
+    fn a_package_peeks_at_the_member_that_explains_it() {
+        let whl = zip::tests::stored_zip("a-1.0.dist-info/METADATA", b"Name: a\nVersion: 1.0\n");
+        let p = temp("a.whl", &whl);
+        let Body::Archive { peek, .. } = read(&p, Some("whl")).unwrap().body else { panic!("not an archive") };
+        assert_eq!(peek.unwrap().name, "a-1.0.dist-info/METADATA");
+        let apk = zip::tests::stored_zip("AndroidManifest.xml", b"\x03\x00\x08\x00\x00\x01\x02\x00");
+        let p = temp("a.apk", &apk);
+        let Body::Archive { peek, .. } = read(&p, Some("apk")).unwrap().body else { panic!("not an archive") };
+        assert!(peek.is_none());
+    }
+
     #[test]
     fn an_xz_stream_opens_and_names_its_member() {
         let mut compressed = Vec::new();
@@ -705,7 +933,7 @@ mod tests {
         img[16 * S + 156..16 * S + 190].copy_from_slice(&root);
         // The root directory at sector 18: one file record.
         let name = b"HELLO.TXT;1";
-        let len = 33 + name.len() + usize::from(name.len() % 2 == 0);
+        let len = 33 + name.len() + usize::from(name.len().is_multiple_of(2));
         let d = 18 * S;
         img[d] = len as u8;
         img[d + 2..d + 6].copy_from_slice(&19u32.to_le_bytes());

@@ -2,6 +2,7 @@
 //! the others are converted with ffmpeg when it is installed, and otherwise
 //! get a real description (container, codec, duration, size).
 
+use crate::probe::Info;
 use crate::registry;
 use crate::schema::{Body, Doc};
 use crate::util;
@@ -10,8 +11,14 @@ use std::path::{Path, PathBuf};
 use std::time::{Duration, Instant, SystemTime};
 
 /// Formats the window's engine plays directly.
-const PLAYABLE: &[&str] =
-    &["mp3", "wav", "ogg", "opus", "flac", "m4a", "aac", "mp4", "webm", "matroska", "mov", "mpeg"];
+const PLAYABLE: &[&str] = &["mp3", "wav", "ogg", "opus", "flac", "m4a", "aac", "mp4", "webm", "matroska", "mov"];
+
+/// The picture codecs the window's engine decodes inside those containers
+/// (an unnamed one is taken as playable: the header did not say).
+const ENGINE_VIDEO: &[&str] = &["", "H.264", "VP8", "VP9", "AV1"];
+
+/// Sound codecs the engine does not decode, whatever the container.
+const NOT_ENGINE_AUDIO: &[&str] = &["AC-3", "E-AC-3", "DTS", "ALAC", "AMR", "AMR-WB", "TrueHD"];
 
 /// Containers Chromium does not open, and whether they are sound only:
 /// `(id, audio)`. ffmpeg puts them in WebM or Ogg, which it does.
@@ -21,9 +28,19 @@ const CONVERT: &[(&str, bool)] = &[
     ("flv", false),
     ("3gp", false),
     ("m2ts", false),
+    ("mpeg", false),
+    ("realmedia", false),
+    ("mxf", false),
     ("aiff", true),
-    ("midi", true),
     ("amr", true),
+    ("ac3", true),
+    ("wavpack", true),
+    ("ape", true),
+    ("musepack", true),
+    ("tta", true),
+    ("au", true),
+    ("caf", true),
+    ("tracker", true),
 ];
 
 /// How long a conversion may take before it gives up and the details stand:
@@ -35,6 +52,12 @@ const DEADLINE: Duration = Duration::from_secs(40);
 #[cfg_attr(target_os = "android", allow(dead_code))]
 fn audio(id: &str) -> bool {
     matches!(id, "mp3" | "wav" | "ogg" | "opus" | "flac" | "m4a" | "aac" | "aiff" | "midi" | "amr" | "wma")
+        || convertible(Path::new(""), id) == Some(true)
+}
+
+/// Whether a file holds a codec the window's engine does not decode.
+fn undecodable(info: &Info, sound_only: bool) -> bool {
+    !sound_only && !ENGINE_VIDEO.contains(&info.vcodec.as_str()) || NOT_ENGINE_AUDIO.contains(&info.acodec.as_str())
 }
 
 /// Read a media file: where to play it, or what it holds.
@@ -44,8 +67,9 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let fmt = registry::by_id(&id).unwrap_or_else(|| registry::by_id("bin").unwrap());
     let name = label(fmt, path);
     let mut doc = fmt.doc(path).meta("size", util::size(meta_size(path)));
-    // The container's own numbers: MP4/MOV (`moov`), Matroska, RIFF, MP3.
-    let (w, h, ms, codec) = probe(path, &id).unwrap_or_default();
+    // The container's own numbers and tags, from its header bytes.
+    let info = crate::probe::probe(path, &id).unwrap_or_default();
+    let (w, h, ms, codec) = (info.width, info.height, info.ms, info.codec());
     if ms > 0 {
         doc = doc.meta("duration", util::duration(ms)).meta("duration_ms", ms.to_string());
     }
@@ -53,9 +77,24 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         doc = doc.meta("dimensions", format!("{w} × {h}"));
     }
     if !codec.is_empty() {
-        doc = doc.meta("codec", codec);
+        doc = doc.meta("codec", codec.clone());
     }
-    if PLAYABLE.contains(&id.as_str()) {
+    for (k, v) in &info.tags {
+        doc = doc.meta(*k, v);
+    }
+    let facts = facts(name, &info);
+    if id == "midi" {
+        // ffmpeg reads no MIDI either: there is nothing recorded to convert.
+        return Ok(doc.summary(facts).body(Body::unsupported(
+            "MIDI is a score, not recorded sound: the window has no synthesizer for it",
+        )));
+    }
+    // A container the engine opens may still hold a codec it does not
+    // decode (an iPhone's HEVC in an MP4, AC-3 in a Matroska): that file
+    // is converted like a container it cannot open.
+    let sound_only = info.video.map_or(audio(&id), |video| !video);
+    let undecodable = undecodable(&info, sound_only);
+    if PLAYABLE.contains(&id.as_str()) && !undecodable {
         // Android's page is served images only (its WebView's own rule): a
         // player there has nothing to load, so the details stand alone.
         #[cfg(target_os = "android")]
@@ -68,37 +107,54 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         #[cfg(not(target_os = "android"))]
         {
             let src = aio_file_url(&path.to_string_lossy());
-            let body = if audio(&id) {
-                Body::Audio { src, duration_ms: ms, codec: String::new() }
+            // A container with no picture track is sound, whatever its name
+            // (`.mka`, an MP4 or WebM of sound alone); one that did not say
+            // goes by its format.
+            let body = if sound_only {
+                Body::Audio { src, duration_ms: ms, codec }
             } else {
-                Body::Video { src, width: w, height: h, duration_ms: ms, codec: String::new() }
+                Body::Video { src, width: w, height: h, duration_ms: ms, codec }
             };
-            return Ok(doc.summary(fmt.label().to_string()).body(body));
+            return Ok(doc.summary(facts).body(body));
         }
     }
     // Chromium will not open this container: ffmpeg can put it in one it
     // will. The conversion is kept per version of the file, so opening it
     // again costs nothing; no ffmpeg, or a failure, leaves the metadata
     // above and says why.
-    match converted(path, &id) {
+    let what = if undecodable { "codec" } else { "container" };
+    match converted(path, &id, undecodable.then_some(sound_only)) {
         Converted::Done { file, kind, audio } => {
+            // A container whose own header gave no numbers (an MPEG
+            // stream, a tracker module) takes them from its playable copy.
+            let copy = crate::probe::probe(&file, if kind == "WebM" { "webm" } else { "ogg" }).unwrap_or_default();
+            if ms == 0 && copy.ms > 0 {
+                doc = doc.meta("duration", util::duration(copy.ms)).meta("duration_ms", copy.ms.to_string());
+            }
+            if (w == 0 || h == 0) && copy.width > 0 && copy.height > 0 && !audio {
+                doc = doc.meta("dimensions", format!("{} × {}", copy.width, copy.height));
+            }
+            let (w, h) = if w == 0 || h == 0 { (copy.width, copy.height) } else { (w, h) };
+            let ms = if ms == 0 { copy.ms } else { ms };
+            // The codec stays the file's own: the copy's is not what it holds.
+            let facts = self::facts(name, &Info { width: w, height: h, ms, ..info.clone() });
             let src = crate::util::file_url(&file.to_string_lossy());
             let body = if audio {
-                Body::Audio { src, duration_ms: ms, codec: String::new() }
+                Body::Audio { src, duration_ms: ms, codec }
             } else {
-                Body::Video { src, width: w, height: h, duration_ms: ms, codec: String::new() }
+                Body::Video { src, width: w, height: h, duration_ms: ms, codec }
             };
             Ok(doc
                 .note(format!("converted to {kind} with ffmpeg (kept for this version of the file)"))
-                .summary(format!("{name} · converted"))
+                .summary(format!("{facts} · converted"))
                 .body(body))
         }
-        Converted::Failed(why) => Ok(doc.note(format!("ffmpeg could not convert it: {why}")).body(Body::unsupported(
-            format!(
-                "{name}: Chromium's player does not decode this container and ffmpeg could not convert it; the file's own details are above"
-            ),
-        ))),
-        Converted::NoTool => Ok(doc.body(Body::unsupported(no_tool(name)))),
+        Converted::Failed(why) => Ok(doc.note(format!("ffmpeg could not convert it: {why}")).summary(facts).body(
+            Body::unsupported(format!(
+                "{name}: Chromium's player does not decode this {what} and ffmpeg could not convert it; the file's own details are above"
+            )),
+        )),
+        Converted::NoTool => Ok(doc.summary(facts).body(Body::unsupported(no_tool(name, what)))),
         Converted::NotNeeded => Ok(doc
             .summary(format!("{name} · the window has no player for it"))
             .body(Body::unsupported(format!(
@@ -108,15 +164,46 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
 }
 
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-fn no_tool(name: &str) -> String {
+fn no_tool(name: &str, what: &str) -> String {
     format!(
-        "{name}: Chromium's player does not decode this container; install ffmpeg and it will be converted to play. The file's own details are above"
+        "{name}: Chromium's player does not decode this {what}; install ffmpeg and it will be converted to play. The file's own details are above"
     )
 }
 
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-fn no_tool(name: &str) -> String {
-    format!("{name}: Chromium's player does not decode this container; the file's own details are above")
+fn no_tool(name: &str, what: &str) -> String {
+    format!("{name}: Chromium's player does not decode this {what}; the file's own details are above")
+}
+
+/// One line of what a file is, from the parts its header gave:
+/// `MP4 video · 64 × 48 · 0:01 · H.264`, `FLAC audio · 0:01 · 44.1 kHz stereo`.
+/// Sound names its codec when the format's name does not already.
+fn facts(name: &str, info: &Info) -> String {
+    let mut parts = vec![name.to_string()];
+    if info.width > 0 && info.height > 0 {
+        parts.push(format!("{} × {}", info.width, info.height));
+    }
+    if info.ms > 0 {
+        let s = (info.ms + 500) / 1000;
+        parts.push(if s < 3600 {
+            format!("{}:{:02}", s / 60, s % 60)
+        } else {
+            format!("{}:{:02}:{:02}", s / 3600, s / 60 % 60, s % 60)
+        });
+    }
+    if info.video == Some(true) {
+        parts.push(info.vcodec.clone());
+    } else {
+        if !name.to_ascii_lowercase().contains(&info.acodec.to_ascii_lowercase()) {
+            parts.push(info.acodec.clone());
+        }
+        parts.push(info.sound());
+    }
+    if let Some((_, n)) = info.tags.iter().find(|t| t.0 == "tracks") {
+        parts.push(util::counted(n.parse().unwrap_or(0), "track", "tracks"));
+    }
+    parts.retain(|p| !p.is_empty());
+    parts.join(" · ")
 }
 
 fn meta_size(path: &Path) -> u64 {
@@ -161,18 +248,20 @@ fn convertible(path: &Path, id: &str) -> Option<bool> {
 
 /// The playable copy of `path`, converting it first when it is not there.
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
-fn converted(path: &Path, id: &str) -> Converted {
-    let Some(sound) = convertible(path, id) else { return Converted::NotNeeded };
+fn converted(path: &Path, id: &str, codec: Option<bool>) -> Converted {
+    // `codec`: a codec the engine lacks forces the conversion, and says
+    // whether the file is sound alone.
+    let Some(sound) = codec.or_else(|| convertible(path, id)) else { return Converted::NotNeeded };
     let Some(ffmpeg) = ffmpeg() else { return Converted::NoTool };
-    match convert_with(path, id, &ffmpeg, &cache_dir(), DEADLINE) {
+    match convert_as(path, sound, &ffmpeg, &cache_dir(), DEADLINE) {
         Ok(file) => Converted::Done { file, kind: if sound { "Ogg" } else { "WebM" }, audio: sound },
         Err(why) => Converted::Failed(why),
     }
 }
 
 #[cfg(any(target_arch = "wasm32", target_os = "android"))]
-fn converted(path: &Path, id: &str) -> Converted {
-    match convertible(path, id) {
+fn converted(path: &Path, id: &str, codec: Option<bool>) -> Converted {
+    match codec.or_else(|| convertible(path, id)) {
         Some(_) => Converted::NoTool,
         None => Converted::NotNeeded,
     }
@@ -183,8 +272,15 @@ fn converted(path: &Path, id: &str) -> Converted {
 /// for this version of the source is returned as it is. `deadline` bounds
 /// each attempt, so a long film cannot hold the window.
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+#[cfg(test)]
 fn convert_with(path: &Path, id: &str, ffmpeg: &Path, dir: &Path, budget: Duration) -> Result<PathBuf, String> {
     let sound = convertible(path, id).ok_or_else(|| format!("{id} is not converted"))?;
+    convert_as(path, sound, ffmpeg, dir, budget)
+}
+
+/// [`convert_with`]'s work, for a file known to be `sound` alone or a film.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+fn convert_as(path: &Path, sound: bool, ffmpeg: &Path, dir: &Path, budget: Duration) -> Result<PathBuf, String> {
     let key = cache_key(path)?;
     std::fs::create_dir_all(dir).map_err(|e| format!("cannot make {}: {e}", dir.display()))?;
     util::private(dir, true);
@@ -423,210 +519,40 @@ fn last_line(s: &str) -> Option<String> {
     Some(if line.chars().count() > 160 { line.chars().take(157).collect::<String>() + "…" } else { line.to_string() })
 }
 
-/// Duration in ms, size and codec of a media file: the common containers'
-/// headers, read directly. `(width, height, ms, codec)`.
-fn probe(path: &Path, id: &str) -> Result<(u32, u32, u64, String), String> {
-    let head = crate::detect::read_head(path, 4 << 20)?;
-    Ok(match id {
-        "wav" => riff_wav(&head),
-        "avi" => riff_avi(&head),
-        "mp3" => mp3(&head),
-        "flac" => flac(&head),
-        "ogg" | "opus" => ogg(&head),
-        "matroska" | "webm" => matroska(&head),
-        _ => iso_bmff(&head),
-    })
-}
-
-/// `(w, h, ms, codec)` of a WAV.
-fn riff_wav(b: &[u8]) -> (u32, u32, u64, String) {
-    let mut at = 12usize;
-    let mut byte_rate = 0u32;
-    let mut codec = String::new();
-    while at + 8 <= b.len() {
-        let tag = &b[at..at + 4];
-        let len = u32::from_le_bytes([b[at + 4], b[at + 5], b[at + 6], b[at + 7]]) as usize;
-        if tag == b"fmt " && at + 8 + 16 <= b.len() {
-            let fmt = u16::from_le_bytes([b[at + 8], b[at + 9]]);
-            let ch = u16::from_le_bytes([b[at + 10], b[at + 11]]);
-            let rate = u32::from_le_bytes([b[at + 12], b[at + 13], b[at + 14], b[at + 15]]);
-            byte_rate = u32::from_le_bytes([b[at + 16], b[at + 17], b[at + 18], b[at + 19]]);
-            let bits = u16::from_le_bytes([b[at + 22], b[at + 23]]);
-            codec = match fmt {
-                1 => "PCM",
-                3 => "IEEE float",
-                6 => "A-law",
-                7 => "µ-law",
-                0x55 => "MP3",
-                0xff => "extensible",
-                _ => "WAV",
-            }
-            .to_string();
-            if ch > 2 {
-                codec = format!("{codec}, {ch} channels");
-            }
-            let _ = (rate, bits);
-        }
-        if tag == b"data" && byte_rate > 0 {
-            return (0, 0, (len as u64 * 1000) / byte_rate as u64, codec);
-        }
-        at += 8 + len + (len & 1);
-    }
-    (0, 0, 0, codec)
-}
-
-fn riff_avi(b: &[u8]) -> (u32, u32, u64, String) {
-    let (mut w, mut h) = (0u32, 0u32);
-    if let Some(at) = find(b, b"avih")
-        && at + 8 + 40 <= b.len()
-    {
-        w = u32::from_le_bytes([b[at + 8 + 32], b[at + 8 + 33], b[at + 8 + 34], b[at + 8 + 35]]);
-        h = u32::from_le_bytes([b[at + 8 + 36], b[at + 8 + 37], b[at + 8 + 38], b[at + 8 + 39]]);
-    }
-    (w, h, 0, String::new())
-}
-
-fn mp3(b: &[u8]) -> (u32, u32, u64, String) {
-    // MPEG audio frame header: bitrate and sample rate give the frame's length.
-    let mut at = 0usize;
-    if b.starts_with(b"ID3") && b.len() >= 10 {
-        at = 10
-            + (((b[6] & 0x7f) as usize) << 21
-                | ((b[7] & 0x7f) as usize) << 14
-                | ((b[8] & 0x7f) as usize) << 7
-                | (b[9] & 0x7f) as usize);
-    }
-    while at + 4 <= b.len() {
-        if b[at] == 0xff && (b[at + 1] & 0xe0) == 0xe0 {
-            let version = (b[at + 1] >> 3) & 3;
-            let layer = (b[at + 1] >> 1) & 3;
-            let bitrate_i = (b[at + 2] >> 4) as usize;
-            let rate_i = ((b[at + 2] >> 2) & 3) as usize;
-            const RATES: [u32; 3] = [44100, 48000, 32000];
-            const BR_V1L3: [u32; 15] = [0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320];
-            let rate = RATES.get(rate_i).copied().unwrap_or(44100);
-            let br = if layer == 1 { BR_V1L3.get(bitrate_i).copied().unwrap_or(0) } else { 128 };
-            if br > 0 {
-                let codec = if version == 3 { "MP3" } else { "MP3 (V2)" };
-                // Length is only known with the bitrate; a rough estimate
-                // from the frame's bitrate is what a header can say.
-                return (0, 0, 0, format!("{codec}, {} kbps, {} Hz", br, rate));
-            }
-            break;
-        }
-        at += 1;
-    }
-    (0, 0, 0, "MP3".into())
-}
-
-fn flac(b: &[u8]) -> (u32, u32, u64, String) {
-    if let Some(at) = find(b, b"STREAMINFO") {
-        // STREAMINFO: 34 bytes; sample rate 20 bits and total samples 36 bits.
-        let _ = at;
-    }
-    (0, 0, 0, "FLAC".into())
-}
-
-fn ogg(b: &[u8]) -> (u32, u32, u64, String) {
-    let codec = if find(b, b"OpusHead").is_some() {
-        "Opus"
-    } else if find(b, b"\x01vorbis").is_some() {
-        "Vorbis"
-    } else if find(b, b"\x80theora").is_some() {
-        "Theora"
-    } else {
-        "Ogg"
-    };
-    (0, 0, 0, codec.into())
-}
-
-fn matroska(b: &[u8]) -> (u32, u32, u64, String) {
-    (0, 0, 0, if b.starts_with(b"fLaC") { "FLAC" } else { "Matroska" }.into())
-}
-
-/// MP4/MOV/3GP: the `moov` box's duration (timescale and `mvhd`), and the
-/// video track's size from `tkhd`.
-fn iso_bmff(b: &[u8]) -> (u32, u32, u64, String) {
-    let (w, h, mut ms) = (0u32, 0u32, 0u64);
-    let mut codec = String::new();
-    if let Some(moov) = find(b, b"moov") {
-        let start = moov.saturating_sub(4);
-        if let Some(mvhd) = find(&b[start.min(b.len())..], b"mvhd") {
-            let p = start + mvhd + 4;
-            if p + 20 <= b.len() {
-                let version = b[p];
-                let (timescale, duration) = if version == 1 {
-                    if p + 32 > b.len() {
-                        return (0, 0, 0, String::new());
-                    }
-                    let ts = u32::from_be_bytes([b[p + 20], b[p + 21], b[p + 22], b[p + 23]]);
-                    let dur = u64::from_be_bytes([
-                        b[p + 24],
-                        b[p + 25],
-                        b[p + 26],
-                        b[p + 27],
-                        b[p + 28],
-                        b[p + 29],
-                        b[p + 30],
-                        b[p + 31],
-                    ]);
-                    (ts, dur)
-                } else {
-                    let ts = u32::from_be_bytes([b[p + 12], b[p + 13], b[p + 14], b[p + 15]]);
-                    let dur = u32::from_be_bytes([b[p + 16], b[p + 17], b[p + 18], b[p + 19]]) as u64;
-                    (ts, dur)
-                };
-                if timescale > 0 {
-                    ms = duration.saturating_mul(1000) / timescale as u64;
-                }
-            }
-        }
-        for (needle, name) in [
-            (b"avc1".as_slice(), "H.264"),
-            (b"hev1", "HEVC"),
-            (b"hvc1", "HEVC"),
-            (b"vp09", "VP9"),
-            (b"av01", "AV1"),
-            (b"mp4a", "AAC"),
-            (b"Opus", "Opus"),
-            (b"alac", "ALAC"),
-        ] {
-            if find(b, needle).is_some() {
-                codec = name.into();
-                break;
-            }
-        }
-    }
-    let _ = (w, h);
-    (0, 0, ms, codec)
-}
-
-fn find(hay: &[u8], needle: &[u8]) -> Option<usize> {
-    hay.windows(needle.len()).position(|w| w == needle)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
-    fn a_wav_reports_its_length_from_its_byte_rate() {
-        // RIFF, WAVE, fmt (16 bytes PCM mono 8 kHz, 8000 B/s), data (16000 bytes = 2 s)
-        let mut b = Vec::new();
-        b.extend_from_slice(b"RIFF");
-        b.extend_from_slice(&0u32.to_le_bytes());
-        b.extend_from_slice(b"WAVEfmt ");
-        b.extend_from_slice(&16u32.to_le_bytes());
-        b.extend_from_slice(&1u16.to_le_bytes());
-        b.extend_from_slice(&1u16.to_le_bytes());
-        b.extend_from_slice(&8000u32.to_le_bytes());
-        b.extend_from_slice(&8000u32.to_le_bytes());
-        b.extend_from_slice(&1u16.to_le_bytes());
-        b.extend_from_slice(&8u16.to_le_bytes());
-        b.extend_from_slice(b"data");
-        b.extend_from_slice(&16000u32.to_le_bytes());
-        let (_, _, ms, codec) = riff_wav(&b);
-        assert_eq!((ms, codec.as_str()), (2000, "PCM"));
+    fn a_summary_says_only_what_the_header_gave() {
+        let film = Info { width: 64, height: 48, ms: 1000, video: Some(true), vcodec: "H.264".into(), ..Info::default() };
+        assert_eq!(facts("MP4 video", &film), "MP4 video · 64 × 48 · 0:01 · H.264");
+        let sound = Info { ms: 3_725_000, acodec: "FLAC".into(), rate: 44100, channels: 2, ..Info::default() };
+        assert_eq!(facts("FLAC audio", &sound), "FLAC audio · 1:02:05 · 44.1 kHz stereo");
+        // A name that does not say the codec gets it said.
+        assert_eq!(facts("Ogg audio", &Info { acodec: "Vorbis".into(), ..Info::default() }), "Ogg audio · Vorbis");
+        assert_eq!(facts("MPEG video", &Info::default()), "MPEG video");
+    }
+
+    #[test]
+    fn a_midi_is_described_not_converted() {
+        let f = crate::scratch::file("a.mid", b"MThd\0\0\0\x06\0\0\0\x01\x01\xe0MTrk\0\0\0\x05\x87\x40\xff\x2f\0");
+        let doc = read(&f, Some("midi")).unwrap();
+        assert_eq!(doc.summary, "MIDI · 0:01 · 1 track");
+        assert!(doc.notes.is_empty(), "{:?}", doc.notes);
+        assert!(matches!(&doc.body, Body::Unsupported { why, .. } if why.starts_with("MIDI is a score")));
+    }
+
+    #[cfg(not(target_os = "android"))]
+    #[test]
+    fn a_container_of_sound_alone_gets_the_sound_player() {
+        // A Matroska segment whose only track is sound (type 2).
+        let b = b"\x18\x53\x80\x67\x88\x16\x54\xae\x6b\x83\xae\x81\x83\x81\x02";
+        let f = crate::scratch::file("a.mka", b);
+        assert!(matches!(read(&f, Some("matroska")).unwrap().body, Body::Audio { .. }));
+        // No header to say: the format's own kind stands.
+        let f = crate::scratch::file("a.mkv", b"");
+        assert!(matches!(read(&f, Some("matroska")).unwrap().body, Body::Video { .. }));
     }
 
     #[test]
@@ -647,10 +573,26 @@ mod tests {
     fn only_containers_the_window_cannot_open_are_converted() {
         assert_eq!(convertible(Path::new("a.avi"), "avi"), Some(false));
         assert_eq!(convertible(Path::new("a.aiff"), "aiff"), Some(true));
-        assert_eq!(convertible(Path::new("a.midi"), "midi"), Some(true));
+        // A score is not recorded sound: ffmpeg has nothing to convert.
+        assert_eq!(convertible(Path::new("a.midi"), "midi"), None);
         assert_eq!(convertible(Path::new("a.wma"), "wmv"), Some(true));
         assert_eq!(convertible(Path::new("a.wmv"), "wmv"), Some(false));
         assert_eq!(convertible(Path::new("a.mp4"), "mp4"), None);
+    }
+
+    /// An MP4 the engine opens may hold a picture it cannot decode: that
+    /// one is converted; H.264 and an unnamed codec play as they are.
+    #[test]
+    fn a_codec_the_engine_lacks_is_converted() {
+        let film = |v: &str, a: &str| Info { vcodec: v.into(), acodec: a.into(), video: Some(true), ..Info::default() };
+        assert!(undecodable(&film("HEVC", "AAC"), false));
+        assert!(undecodable(&film("MPEG-2", ""), false));
+        assert!(undecodable(&film("H.264", "AC-3"), false));
+        assert!(!undecodable(&film("H.264", "AAC"), false));
+        assert!(!undecodable(&film("", ""), false));
+        // Sound alone is judged by its sound.
+        assert!(!undecodable(&film("", "Opus"), true));
+        assert!(undecodable(&film("", "ALAC"), true));
     }
 
     #[test]

@@ -1,5 +1,6 @@
-//! Tables: CSV, TSV and pipe-separated files with real quoting, a header
-//! guessed when there is one, and a cell count that says what it costs.
+//! Tables: CSV, TSV, pipe- and semicolon-separated files with real
+//! quoting, the delimiter the rows agree on, a header guessed when there
+//! is one, and a cell count that says what it costs.
 
 use crate::registry;
 use crate::schema::{Body, Doc};
@@ -18,8 +19,9 @@ const TABLE_HEAD: usize = 16 * 1024 * 1024;
 /// more without holding the file's rows in memory.
 const KEEP: usize = ROW_CAP + 1;
 
-/// Read a delimited table. The delimiter follows the format; the first
-/// row is a header when it alone is all text over numeric columns.
+/// Read a delimited table. The delimiter is the one its rows agree on
+/// ([`delimiter`]); the first row is a header when it alone is all text
+/// over numeric columns.
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
     let size = doc_size(path);
@@ -64,12 +66,8 @@ fn head_lines(path: &Path, size: u64) -> Result<Vec<u8>, String> {
 /// true size, which `bytes` may only be the head of.
 pub fn core(doc: &Doc, id: &str, bytes: &[u8], size: u64) -> Result<Doc, String> {
     let fmt = registry::by_id(id).unwrap_or_else(|| registry::by_id("csv").unwrap());
-    let delim = match id {
-        "tsv" => b'\t',
-        "psv" => b'|',
-        _ => b',',
-    };
     let (text, encoding) = util::decode(bytes);
+    let delim = delimiter(id, &text);
     let Parsed { mut rows, total, width, open, partial } = parse_with(&text, delim);
     let cut = size > bytes.len() as u64;
     // The cut can end inside a quoted field: its half-made last row is no
@@ -97,6 +95,7 @@ pub fn core(doc: &Doc, id: &str, bytes: &[u8], size: u64) -> Result<Doc, String>
         .clone()
         .meta("size", util::size(size))
         .meta("encoding", encoding)
+        .meta("delimiter", delimiter_name(delim))
         .meta("columns", width.to_string())
         .meta("rows", (total - usize::from(header)).to_string())
         .meta("header", if header { "first row" } else { "none (columns numbered)" });
@@ -122,6 +121,44 @@ pub fn core(doc: &Doc, id: &str, bytes: &[u8], size: u64) -> Result<Doc, String>
             util::counted(width, "column", "columns")
         ))
         .body(Body::Table { columns, rows: body_rows, total: total - usize::from(header), mono: id != "csv" }))
+}
+
+/// The delimiter of `text`: a TSV's is its tab; any other table's is the
+/// candidate most of its first lines agree on — a spreadsheet's `;` export
+/// (where the comma is the decimal mark) is named `.csv` as often as a `,`
+/// one. The format's own delimiter wins a tie, and stands when no
+/// candidate splits the first line at all.
+fn delimiter(id: &str, text: &str) -> u8 {
+    let own = match id {
+        "tsv" => return b'\t',
+        "psv" => b'|',
+        _ => b',',
+    };
+    let lines: Vec<&str> = text.lines().filter(|l| !l.trim().is_empty()).take(10).collect();
+    let Some(first) = lines.first() else { return own };
+    // Delimiters outside quotes: a quoted `a, b` is one cell.
+    let count = |line: &str, d: u8| {
+        let mut quoted = false;
+        line.bytes().filter(|b| (*b == b'"').then(|| quoted = !quoted).is_none() && !quoted && *b == d).count()
+    };
+    let mut best = (0, 0, own);
+    for d in [own, b',', b';', b'\t', b'|'] {
+        let n = count(first, d);
+        let agree = lines.iter().filter(|l| count(l, d) == n).count();
+        if n > 0 && (agree, n) > (best.0, best.1) {
+            best = (agree, n, d);
+        }
+    }
+    best.2
+}
+
+fn delimiter_name(d: u8) -> &'static str {
+    match d {
+        b'\t' => "tab",
+        b';' => "semicolon",
+        b'|' => "pipe",
+        _ => "comma",
+    }
 }
 
 /// What a parse produced: the rows it kept (at most [`KEEP`]), how many
@@ -212,21 +249,23 @@ fn parse_with(text: &str, delim: u8) -> Parsed {
     Parsed { rows, total, width, open: quoted, partial }
 }
 
-/// Is the first row all words over columns that are mostly numbers?
+/// Is the first row a header: all distinct words, over at least one
+/// column of numbers? (A table of words alone has no tell: its columns
+/// are numbered.)
 pub fn looks_like_header(rows: &[Vec<String>]) -> bool {
     let Some((first, rest)) = rows.split_first() else { return false };
     if rest.is_empty() {
         return false;
     }
-    let named = first.iter().all(|c| !c.trim().is_empty() && c.parse::<f64>().is_err());
+    // A decimal comma (`1,5`) is a number where `;` delimits.
+    let number = |c: &str| c.trim().replace(',', ".").parse::<f64>().is_ok();
+    let named = first.iter().enumerate().all(|(i, c)| !c.trim().is_empty() && !number(c) && !first[..i].contains(c));
     let sample = &rest[..rest.len().min(20)];
-    let numeric_columns = (0..first.len())
-        .filter(|i| {
-            let seen: Vec<&String> = sample.iter().filter_map(|r| r.get(*i)).filter(|c| !c.trim().is_empty()).collect();
-            !seen.is_empty() && seen.iter().all(|c| c.parse::<f64>().is_ok())
+    named
+        && (0..first.len()).any(|i| {
+            let mut seen = sample.iter().filter_map(|r| r.get(i)).filter(|c| !c.trim().is_empty()).peekable();
+            seen.peek().is_some() && seen.all(|c| number(c))
         })
-        .count();
-    named && numeric_columns * 2 >= first.len()
 }
 
 fn doc_size(path: &Path) -> u64 {
@@ -261,6 +300,9 @@ mod tests {
     fn a_header_is_guessed_from_numeric_columns() {
         assert!(looks_like_header(&parse("name,age\nada,36\nbo,7\n", b',')));
         assert!(!looks_like_header(&parse("1,2\n3,4\n", b',')));
+        // One numeric column among words is tell enough; none is not.
+        assert!(looks_like_header(&parse("name,age,city\nada,36,London\n", b',')));
+        assert!(!looks_like_header(&parse("ada,London\nbo,Paris\n", b',')));
     }
 
     #[test]
@@ -271,6 +313,26 @@ mod tests {
         assert_eq!(columns, ["a", "b"]);
         assert_eq!(rows, vec![vec!["1", "2"]]);
         assert_eq!(total, 1);
+    }
+
+    /// A `;` export named `.csv`, a `.ssv`, a tab table named `.csv`: the
+    /// rows say their delimiter; a quoted comma is no vote, and a file
+    /// with no delimiter at all keeps its format's own.
+    #[test]
+    fn the_delimiter_is_the_one_the_rows_agree_on() {
+        assert_eq!(delimiter("csv", "a;b;c\n1,5;2;3\n"), b';');
+        assert_eq!(delimiter("psv", "a;b\n1;2\n"), b';');
+        assert_eq!(delimiter("psv", "a|b\n1|2\n"), b'|');
+        assert_eq!(delimiter("csv", "a\tb\n1\t2\n"), b'\t');
+        assert_eq!(delimiter("csv", "\"x, y\";b\n1;2\n"), b';');
+        assert_eq!(delimiter("csv", "a,b\n1,2\n"), b',');
+        assert_eq!(delimiter("csv", "words only\n"), b',');
+        assert_eq!(delimiter("tsv", "a,b\n"), b'\t');
+        let p = temp("a.csv", "name;price\nada;1,5\nbo;2,5\n");
+        let doc = read(&p, Some("csv")).unwrap();
+        let Body::Table { columns, rows, .. } = doc.body else { panic!("not a table") };
+        assert_eq!(columns, ["name", "price"]);
+        assert_eq!(rows[0], ["ada", "1,5"]);
     }
 
     #[test]

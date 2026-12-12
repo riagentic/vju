@@ -95,14 +95,13 @@ pub fn read_path(path: &str) -> Result<Doc, String> {
 
 /// Read `name`'s bytes as the family the content names.
 pub fn read_bytes(name: &str, bytes: &[u8]) -> Result<Doc, String> {
-    let ext = std::path::Path::new(name).extension().map(|e| e.to_string_lossy().to_ascii_lowercase());
-    let guess = crate::detect::detect_bytes(bytes, ext.as_deref());
+    let guess = crate::detect::detect_name(bytes, name);
     let fmt = guess.format;
     let doc = fmt.for_file(String::new(), name.to_string(), bytes.len() as u64);
     let core = doc.clone();
     let doc = match fmt.family {
         crate::registry::Family::Text => {
-            let named = ext.as_deref().and_then(registry::by_ext);
+            let named = registry::of_name(name);
             crate::text::core(named, fmt.id, String::new(), name.to_string(), bytes.len() as u64, bytes).0
         }
         crate::registry::Family::Data => crate::data::core(&core, fmt.id, bytes)?,
@@ -313,7 +312,9 @@ mod tests {
                 std::fs::write(&p, b"hello\n").unwrap();
                 let doc =
                     read_path(&p.to_string_lossy()).unwrap_or_else(|e| panic!(".{ext} ({}) did not open: {e}", f.id));
-                assert_eq!(doc.format, f.id, ".{ext} opened as {}", doc.format);
+                // Words under a binary's name open as the words they are.
+                let want = if crate::detect::detect_bytes(b"hello\n", Some(ext)).format.id == "txt" { "txt" } else { f.id };
+                assert_eq!(doc.format, want, ".{ext} opened as {}", doc.format);
             }
         }
         _ = std::fs::remove_dir_all(&dir);

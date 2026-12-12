@@ -43,15 +43,14 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let size = doc_size(path);
     let bytes = util::head(path, size, BODY_HEAD)?;
     let id = crate::format_of(path, format);
-    let named = path.extension().and_then(|e| registry::by_ext(&e.to_string_lossy()));
+    let named = registry::of_name(&file_name(path));
     let (doc, _) = core(named, &id, path.to_string_lossy().into_owned(), file_name(path), size, &bytes);
-    #[cfg(not(test))]
+    #[cfg_attr(any(test, target_arch = "wasm32", target_os = "android"), allow(unused_mut))]
     let mut doc = doc;
-    #[cfg(test)]
-    let doc = doc;
+
     // A PostScript or EPS page: Ghostscript (when installed) draws it; its
     // source stays one key away (s). Tests never depend on the tool.
-    #[cfg(not(test))]
+    #[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
     if id == "ps"
         && let Some(page) = postscript_page(path, &bytes)
     {
@@ -66,14 +65,14 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
 
 /// Keep the drawn first pages under 64 MB: the oldest go first, never the
 /// one just made.
-#[cfg(not(test))]
+#[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
 const PS_CACHE_MAX: u64 = 64 * 1024 * 1024;
 
 /// The first page of a PostScript/EPS document as a PNG, through
 /// Ghostscript, cached by the file's path, size and time. The folder and
 /// its copies are kept to their owner, and a planted symlink is never
 /// taken for a copy.
-#[cfg(not(test))]
+#[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
 fn postscript_page(path: &Path, head: &[u8]) -> Option<Body> {
     use std::hash::{Hash, Hasher};
     use std::time::{Duration, Instant};
@@ -125,7 +124,7 @@ fn postscript_page(path: &Path, head: &[u8]) -> Option<Body> {
 }
 
 /// A PNG's pixel size from its IHDR (the files Ghostscript writes).
-#[cfg(not(test))]
+#[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
 fn png_size(path: &Path) -> Option<(u32, u32)> {
     let head = crate::detect::read_head(path, 24).ok()?;
     if head.len() < 24 || !head.starts_with(b"\x89PNG\r\n\x1a\n") {
@@ -181,6 +180,9 @@ pub fn core(
     if id == "ps" {
         doc = postscript_meta(doc, &text);
     }
+    if id == "eml" {
+        doc = mail_meta(doc, &text, fmt.label());
+    }
     if id == "m3u" {
         let entries = text.lines().filter(|l| !l.trim().is_empty() && !l.trim_start().starts_with('#')).count();
         doc = doc.meta("entries", entries.to_string());
@@ -195,6 +197,89 @@ pub fn core(
         _ => Body::Text { text: text.clone(), lang: Some(lang_of(id).into()), mono: true, lines },
     };
     (doc.body(body), text)
+}
+
+/// An email's own header: who, to whom, about what, when — each with
+/// its encoded words (`=?utf-8?B?…?=`) read; a mailbox says how many
+/// messages it holds. The message itself stays as it was written.
+fn mail_meta(mut doc: Doc, text: &str, label: &str) -> Doc {
+    // A mailbox's messages each begin `From ` at a line's start.
+    let messages = text.lines().filter(|l| l.starts_with("From ")).count();
+    if messages > 1 {
+        doc = doc.meta("messages", messages.to_string());
+    }
+    // The first header block, its folded lines joined.
+    let mut fields: Vec<(String, String)> = Vec::new();
+    for line in text.lines().skip(usize::from(text.starts_with("From "))).take(500) {
+        if line.is_empty() {
+            break;
+        }
+        match (line.starts_with([' ', '\t']), fields.last_mut()) {
+            (true, Some((_, value))) => value.push_str(&format!(" {}", line.trim())),
+            _ => fields.extend(line.split_once(':').map(|(k, v)| (k.to_ascii_lowercase(), v.trim().to_string()))),
+        }
+    }
+    let field = |name: &str| fields.iter().find(|(k, _)| k == name).map(|(_, v)| mail_words(v));
+    for (name, key) in [("from", "from"), ("to", "to"), ("cc", "cc"), ("subject", "subject"), ("date", "date")] {
+        if let Some(v) = field(name).filter(|v| !v.is_empty()) {
+            doc = doc.meta(key, v);
+        }
+    }
+    match (messages > 1, field("subject").filter(|s| !s.is_empty())) {
+        (true, _) => doc.summary(format!("{label} · {messages} messages")),
+        (false, Some(subject)) => doc.summary(format!("{label} · {subject}")),
+        _ => doc,
+    }
+}
+
+/// A header value with its encoded words read: `=?charset?B?base64?=`
+/// and `=?charset?Q?quoted=20printable?=`, in UTF-8 or Latin-1. A word in
+/// a charset this reader does not know stays as it is written.
+fn mail_words(value: &str) -> String {
+    let mut out = String::new();
+    let mut rest = value;
+    while let Some(start) = rest.find("=?") {
+        let mut parts = rest[start + 2..].splitn(3, '?');
+        let (Some(charset), Some(kind), Some(tail)) = (parts.next(), parts.next(), parts.next()) else { break };
+        let Some(end) = tail.find("?=") else { break };
+        let bytes = match kind {
+            "B" | "b" => util::unbase64(&tail[..end]),
+            "Q" | "q" => Some(quoted(&tail[..end].replace('_', " "))),
+            _ => None,
+        };
+        let word = bytes.and_then(|b| match charset.to_ascii_lowercase().as_str() {
+            "utf-8" | "utf8" | "us-ascii" => Some(String::from_utf8_lossy(&b).into_owned()),
+            "iso-8859-1" | "latin1" | "windows-1252" => Some(b.iter().map(|c| *c as char).collect()),
+            _ => None,
+        });
+        // Only white space between two encoded words is not text.
+        let before = &rest[..start];
+        if !(before.trim().is_empty() && !out.is_empty()) {
+            out.push_str(before);
+        }
+        // The whole word: `=?`, its charset, its kind, its text, `?=`.
+        let whole = charset.len() + kind.len() + end + 6;
+        match word {
+            Some(word) => out.push_str(&word),
+            None => out.push_str(&rest[start..start + whole]),
+        }
+        rest = &rest[start + whole..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Quoted-printable bytes: `=C3=A9` is two bytes, the rest are themselves.
+fn quoted(s: &str) -> Vec<u8> {
+    let b = s.as_bytes();
+    let mut out = Vec::with_capacity(b.len());
+    let mut at = 0;
+    while at < b.len() {
+        let hex = (b[at] == b'=').then(|| s.get(at + 1..at + 3).and_then(|h| u8::from_str_radix(h, 16).ok())).flatten();
+        out.push(hex.unwrap_or(b[at]));
+        at += if hex.is_some() { 3 } else { 1 };
+    }
+    out
 }
 
 /// The header lines of a PostScript document (EPS and AI included): what
@@ -400,6 +485,22 @@ fn file_name(path: &Path) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_email_says_who_and_what() {
+        assert_eq!(mail_words("=?UTF-8?B?SMOpbGxv?= there"), "Héllo there");
+        assert_eq!(mail_words("=?iso-8859-1?Q?caf=E9_au?= =?utf-8?q?_lait?="), "café au lait");
+        assert_eq!(mail_words("Re: =?x-odd?B?AAAA?= plain =? cut"), "Re: =?x-odd?B?AAAA?= plain =? cut");
+        let mail = b"From: Ada <ada@example.org>\nSubject: =?UTF-8?B?SMOpbGxv?=\n and more\nTo: bob@example.org\n\nSubject: not a header\n";
+        let p = temp("a.eml", mail);
+        let doc = read(&p, Some("eml")).unwrap();
+        let meta = |k: &str| doc.meta.iter().find(|m| m.k == k).map(|m| m.v.as_str());
+        assert_eq!((meta("from"), meta("subject")), (Some("Ada <ada@example.org>"), Some("Héllo and more")));
+        assert_eq!(doc.summary, "Email message · Héllo and more");
+        let mbox = b"From a@x Mon Jan  1 2026\nSubject: one\n\nbody\n\nFrom b@x Mon Jan  1 2026\nSubject: two\n\nbody\n";
+        let p = temp("a.mbox", mbox);
+        assert_eq!(read(&p, Some("eml")).unwrap().summary, "Email message · 2 messages");
+    }
 
     fn temp(name: &str, bytes: &[u8]) -> crate::scratch::File {
         crate::scratch::file(name, bytes)

@@ -376,7 +376,9 @@ mod document {
             Body::Cards { cards } => cards_view(cards),
             Body::Diff { hunks } => diff_view(hunks),
             Body::Sections { sections } => sections_view(sections),
-            Body::Font { families, style, glyphs, upem } => font_view(families, style, glyphs, upem),
+            Body::Font { families, style, glyphs, upem, src } => rsx! {
+                FontView { name, families, style, glyphs, upem, src }
+            },
             Body::Unsupported { why, preview } => rsx! {
                 div { class: "unsupported", "data-t": "unsupported",
                     aio::kit::EmptyState { title: rsx! { "No preview" }, description: rsx! { p { "{why}" } } }
@@ -457,11 +459,12 @@ mod document {
         rsx! {
             div { class: "table-body", "data-t": "table",
                 div { class: "scroll",
-                    table { class: if mono { "grid mono" } else { "grid" },
+                    table { class: if mono { "cells mono" } else { "cells" },
                         thead { tr {
-                            th { "#" }
-                            for c in heads {
-                                th { key: "{c}", "{c}" }
+                            th { class: "num", "#" }
+                            // By place: two columns may share a name.
+                            for (j, c) in heads.into_iter().enumerate() {
+                                th { key: "{j}", "{c}" }
                             }
                         } }
                         tbody { {body} }
@@ -513,7 +516,7 @@ mod document {
         rsx! {
             div { class: "archive-body", "data-t": "archive",
                 div { class: "scroll",
-                    table { class: "grid mono",
+                    table { class: "cells mono",
                         thead { tr { th { "name" } th { "size" } th { "packed" } th { "method" } } }
                         tbody { {rows} }
                     }
@@ -626,7 +629,7 @@ mod document {
             .collect::<Vec<_>>();
         rsx! {
             div { class: "sections-body scroll", "data-t": "sections",
-                table { class: "grid mono",
+                table { class: "cells mono",
                     thead { tr { th { "section" } th { "offset" } th { "size" } th { "note" } } }
                     tbody { {rows} }
                 }
@@ -634,14 +637,57 @@ mod document {
         }
     }
 
-    fn font_view(families: Vec<String>, style: String, glyphs: u32, upem: u16) -> View {
-        let title = if families.is_empty() { "Untitled font".to_string() } else { families.join(", ") };
-        let sample = title.clone();
+    /// A font drawn in itself: `src` (the font, as a `data:` URL) is loaded
+    /// as a face of its own — an `@font-face` under a family name no other
+    /// font has — and the sample is set in it once the engine took it. A
+    /// font the engine cannot load (no `src`: a Type 1; or a broken file)
+    /// shows its name in the window's own font, and says so instead of
+    /// passing for a sample.
+    #[component]
+    fn FontView(name: String, families: Vec<String>, style: String, glyphs: u32, upem: u16, src: String) -> View {
+        use aio::ui::EvalExt;
+        use std::hash::{Hash, Hasher};
+        // It goes into a CSS string: one that could end that string is no font.
+        let src = if src.contains(['"', '\\', '\n']) { String::new() } else { src };
+        let mut hash = std::collections::hash_map::DefaultHasher::new();
+        src.hash(&mut hash);
+        let face = format!("view-font-{:x}", hash.finish());
+        // `None` while the engine loads it, then whether it took it.
+        let drawn = signal(|| if src.is_empty() { Some(false) } else { None });
+        let load = (!src.is_empty()).then(|| {
+            format!(
+                "try {{ return (await document.fonts.load('16px \"{face}\"')).some((f) => f.status === 'loaded'); }}
+                catch {{ return false; }}"
+            )
+        });
+        let title = if families.is_empty() { name } else { families.join(", ") };
         rsx! {
-            div { class: "font-body", "data-t": "font",
-                div { class: "font-sample",
-                    p { style: "font-size: 44px; line-height: 1.2", "{sample}" }
-                    p { style: "font-size: 20px", "The quick brown fox jumps over the lazy dog. 0123456789" }
+            div {
+                key: "{src}",
+                class: "font-body",
+                "data-t": "font",
+                onmounted: move |_| {
+                    if let Some(js) = load.clone() {
+                        _ = spawn(async move { drawn.set(Some(aio::ui::eval(&js).join().await.unwrap_or(false))) });
+                    }
+                },
+                if !src.is_empty() {
+                    style { "@font-face {{ font-family: \"{face}\"; src: url(\"{src}\"); }}" }
+                }
+                if drawn.get() == Some(true) {
+                    div { class: "font-sample drawn", "data-t": "font-sample", style: "--view-font: \"{face}\"",
+                        p { class: "font-title", "{title}" }
+                        for px in [14, 20, 28, 40] {
+                            p { key: "{px}", style: "font-size: {px}px", "The quick brown fox jumps over the lazy dog" }
+                        }
+                        p { "ABCDEFGHIJKLMNOPQRSTUVWXYZ abcdefghijklmnopqrstuvwxyz" }
+                        p { "0123456789 .,:;!? ()[]{{}} &@#%*+-=/ \"'" }
+                    }
+                } else if drawn.get() == Some(false) {
+                    div { class: "font-sample", "data-t": "font-plain",
+                        p { class: "font-title", "{title}" }
+                        p { class: "table-note", "Not drawn in this font: the window cannot load it." }
+                    }
                 }
                 p { class: "table-note",
                     "{style}"

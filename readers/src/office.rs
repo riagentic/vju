@@ -22,8 +22,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     }
     let listing = zip::zip_entries(&bytes)?;
     let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
-    let core =
-        read_member(&bytes, &names, &["docProps/core.xml", "meta.xml"]).map(|x| xml_texts(&x)).unwrap_or_default();
+    let core = read_member(&bytes, &names, &["docProps/core.xml", "meta.xml"]).map(|x| properties(&x)).unwrap_or_default();
     let mut body: Option<Body> = None;
     let mut summary = fmt.label().to_string();
     let mut pages_cut = false;
@@ -48,7 +47,22 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         }
         "xlsx" | "xlsm" | "ods" | "ots" => {
             if let Some(table) = read_sheet(&bytes, &names, &id) {
-                summary = format!("{} · {}", fmt.label(), util::counted(table.rows.len(), "row", "rows"));
+                summary = format!(
+                    "{} · {} × {}",
+                    fmt.label(),
+                    util::counted(table.total, "row", "rows"),
+                    util::counted(table.columns.len(), "column", "columns")
+                );
+                if table.sheets.len() > 1 {
+                    summary = format!("{summary} · {} sheets", table.sheets.len());
+                    doc = doc.note(format!("the first of {} sheets is shown: {}", table.sheets.len(), table.sheets[0]));
+                }
+                if !table.sheets.is_empty() {
+                    doc = doc.meta("sheets", table.sheets.iter().take(40).cloned().collect::<Vec<_>>().join(", "));
+                }
+                if table.total > table.rows.len() {
+                    doc = doc.note(format!("more than {} rows: only the first are shown", crate::schema::ROW_CAP));
+                }
                 body = Some(Body::Table { columns: table.columns, rows: table.rows, total: table.total, mono: false });
             }
         }
@@ -57,18 +71,15 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
             let mut slides: Vec<&str> = names
                 .iter()
                 .copied()
-                .filter(|n| {
-                    n.starts_with("ppt/slides/slide") && n.ends_with(".xml")
-                        || n.starts_with("ppt/slides/slide") && n.ends_with(".xml")
-                })
-                .filter(|n| !n.contains("rels"))
+                .filter(|n| n.starts_with("ppt/slides/slide") && n.ends_with(".xml"))
                 .collect();
             if slides.is_empty() {
                 // ODF's deck text is in `content.xml` (one page per slide is
                 // not kept there: the whole text is one page).
                 slides = names.iter().copied().filter(|n| *n == "content.xml").collect();
             }
-            slides.sort();
+            // By slide number: `slide10` comes after `slide2`.
+            slides.sort_by_key(|n| n.trim_end_matches(".xml").rsplit("slide").next().and_then(|d| d.parse::<u32>().ok()));
             for (i, name) in slides.iter().enumerate() {
                 if let Some(xml) = read_member(&bytes, &names, &[name]) {
                     let t = xml_texts(&xml);
@@ -108,8 +119,8 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         }
         _ => {}
     }
-    if !core.is_empty() {
-        doc = doc.meta("properties", core.chars().take(600).collect::<String>());
+    for (k, v) in core {
+        doc = doc.meta(k, v);
     }
     if pages_cut {
         doc = doc.note("only the first 2 MB of a page are shown");
@@ -120,9 +131,50 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         .body(body.unwrap_or(Body::unsupported(format!("{}: no readable part was found inside", fmt.label())))))
 }
 
+/// What a document says of itself (OOXML's `core.xml`, ODF's `meta.xml`):
+/// its title, who wrote it, when — each under its own name.
+fn properties(xml: &str) -> Vec<(&'static str, String)> {
+    const KNOWN: [(&str, &str); 12] = [
+        ("dc:title", "title"),
+        ("dc:subject", "subject"),
+        ("meta:initial-creator", "author"),
+        ("dc:creator", "author"),
+        ("cp:lastModifiedBy", "last changed by"),
+        ("cp:keywords", "keywords"),
+        ("meta:keyword", "keywords"),
+        ("dc:description", "description"),
+        ("dcterms:created", "created"),
+        ("meta:creation-date", "created"),
+        ("dcterms:modified", "changed"),
+        ("meta:generator", "written by"),
+    ];
+    let mut out: Vec<(&'static str, String)> = Vec::new();
+    for (_, close, name, closing) in tags(xml) {
+        let Some((_, key)) = KNOWN.iter().find(|(tag, _)| *tag == name).filter(|_| !closing) else { continue };
+        let value = unescape(xml[close + 1..next_tag(xml, close + 1)].trim());
+        // The first of a kind stands: ODF's first author is the one who made it.
+        if !value.is_empty() && !out.iter().any(|(k, _)| k == key) {
+            out.push((key, value.chars().take(300).collect()));
+        }
+    }
+    out
+}
+
+/// An attribute's value in a tag's own text (`r="B2"`), unescaped.
+fn attr(tag: &str, name: &str) -> Option<String> {
+    let at = tag.match_indices(name).find(|(i, _)| {
+        tag[..*i].ends_with(char::is_whitespace) && tag[i + name.len()..].starts_with('=')
+    })?.0;
+    let rest = &tag[at + name.len() + 1..];
+    let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
+    Some(unescape(rest[1..].split(quote).next()?))
+}
+
 fn read_member(bytes: &[u8], names: &[&str], wanted: &[&str]) -> Option<String> {
     for w in wanted {
-        let name = names.iter().find(|n| **n == *w).or_else(|| names.iter().find(|n| n.ends_with(w)))?;
+        let Some(name) = names.iter().find(|n| **n == *w).or_else(|| names.iter().find(|n| n.ends_with(w))) else {
+            continue;
+        };
         if let Ok(raw) = zip::zip_read(bytes, name) {
             let (text, _) = util::decode(&raw);
             return Some(text);
@@ -231,47 +283,160 @@ struct Sheet {
     columns: Vec<String>,
     rows: Vec<Vec<String>>,
     total: usize,
+    /// The workbook's sheets, by name, in its own order.
+    sheets: Vec<String>,
 }
 
-/// A worksheet's cells: OOXML's shared strings and `sheet1.xml`, ODF's
-/// `table:table` rows.
+/// The widest a sheet's row is taken: a cell far out in column `XFD`
+/// must not make every row that wide.
+const SHEET_WIDTH: usize = 1024;
+
+/// A column's index from a cell reference: `A1` is 0, `AB12` is 27.
+fn column_of(reference: &str) -> Option<usize> {
+    let letters = reference.bytes().take_while(u8::is_ascii_alphabetic);
+    let n = letters.fold(0usize, |n, c| n.saturating_mul(26).saturating_add((c.to_ascii_uppercase() - b'A') as usize + 1));
+    n.checked_sub(1)
+}
+
+/// A column's spreadsheet name: 0 is `A`, 27 is `AB`.
+fn column_name(mut i: usize) -> String {
+    let mut name = Vec::new();
+    loop {
+        name.push(b'A' + (i % 26) as u8);
+        if i < 26 {
+            break;
+        }
+        i = i / 26 - 1;
+    }
+    name.reverse();
+    String::from_utf8(name).unwrap_or_default()
+}
+
+/// Which of a workbook's cell styles are dates: a serial number under
+/// one of them is a day, not a count. Built-in formats by their number,
+/// a custom one by its letters (outside its quotes and brackets).
+fn date_styles(styles: &str) -> Vec<bool> {
+    let mut custom: Vec<(u32, bool)> = Vec::new();
+    let mut out = Vec::new();
+    let mut in_xfs = false;
+    for (open, close, name, closing) in tags(styles) {
+        let tag = &styles[open..close];
+        match (name, closing) {
+            ("numFmt", false) => {
+                let code = attr(tag, "formatCode").unwrap_or_default();
+                let mut bare = String::new();
+                let mut skip = None;
+                for c in code.chars() {
+                    match (skip, c) {
+                        (Some(end), _) if c == end => skip = None,
+                        (Some(_), _) => {}
+                        (None, '"') => skip = Some('"'),
+                        (None, '[') => skip = Some(']'),
+                        _ => bare.push(c.to_ascii_lowercase()),
+                    }
+                }
+                let id = attr(tag, "numFmtId").and_then(|n| n.parse().ok()).unwrap_or(0);
+                custom.push((id, bare.contains(['d', 'y', 'h']) || bare.contains("mm") || bare.contains("ss")));
+            }
+            ("cellXfs", closing) => in_xfs = !closing,
+            ("xf", false) if in_xfs => {
+                let id: u32 = attr(tag, "numFmtId").and_then(|n| n.parse().ok()).unwrap_or(0);
+                let date = matches!(id, 14..=22 | 27..=36 | 45..=47 | 50..=58)
+                    || custom.iter().any(|(n, date)| *n == id && *date);
+                out.push(date);
+            }
+            _ => {}
+        }
+    }
+    out
+}
+
+/// A spreadsheet's serial day as a date, a time, or both: day 0 is
+/// 1899-12-30 (1904-01-01 in a workbook that says so).
+fn serial_date(value: &str, from_1904: bool) -> Option<String> {
+    let serial: f64 = value.trim().parse().ok().filter(|n: &f64| (0.0..2_958_466.0).contains(n))?;
+    let days = serial.floor() + if from_1904 { 1462.0 } else { 0.0 };
+    let seconds = ((serial - serial.floor()) * 86_400.0).round() as i64;
+    let stamp = view_doc::utc((days as i64 - 25_569) * 86_400 + seconds);
+    let (date, time) = stamp.trim_end_matches(" UTC").split_once(' ')?;
+    Some(match (serial < 1.0, seconds == 0) {
+        (true, _) => time.to_string(),
+        (false, true) => date.to_string(),
+        (false, false) => format!("{date} {time}"),
+    })
+}
+
+/// A worksheet's cells, each in its own column: OOXML's first sheet (its
+/// shared strings, its dates), ODF's first `table:table`. The first row
+/// names the columns when it is a header; else they are lettered.
 fn read_sheet(bytes: &[u8], names: &[&str], id: &str) -> Option<Sheet> {
     let mut rows: Vec<Vec<String>> = Vec::new();
+    let mut sheets: Vec<String> = Vec::new();
+    // A cell placed at its column: the gap before it is empty cells.
+    fn place(row: &mut Vec<String>, at: usize, value: String) {
+        if at < SHEET_WIDTH && !value.is_empty() {
+            if row.len() <= at {
+                row.resize(at + 1, String::new());
+            }
+            row[at] = value;
+        }
+    }
     if id.starts_with("xls") {
         let shared: Vec<String> =
             read_member(bytes, names, &["xl/sharedStrings.xml"]).map(|x| strings_shared(&x)).unwrap_or_default();
-        let sheet = read_member(bytes, names, &["xl/worksheets/sheet1.xml"])?;
+        let dates = read_member(bytes, names, &["xl/styles.xml"]).map(|x| date_styles(&x)).unwrap_or_default();
+        let workbook = read_member(bytes, names, &["xl/workbook.xml"]).unwrap_or_default();
+        let mut from_1904 = false;
+        for (open, close, name, closing) in tags(&workbook) {
+            match (name, closing) {
+                ("sheet", false) => sheets.extend(attr(&workbook[open..close], "name")),
+                ("workbookPr", false) => {
+                    from_1904 = matches!(attr(&workbook[open..close], "date1904").as_deref(), Some("1" | "true"))
+                }
+                _ => {}
+            }
+        }
+        // The lowest-numbered sheet part: `sheet1.xml` unless it was removed.
+        let part = names
+            .iter()
+            .filter(|n| n.starts_with("xl/worksheets/sheet") && n.ends_with(".xml"))
+            .min_by_key(|n| n.trim_end_matches(".xml").rsplit("sheet").next().and_then(|d| d.parse::<u32>().ok()))?;
+        let sheet = read_member(bytes, names, &[part])?;
         let mut row: Vec<String> = Vec::new();
         let mut cell = String::new();
-        let mut shared_cell = false;
-        let mut in_cell = false;
+        // The open cell: its column, its type, whether its style is a date.
+        let mut open_cell: Option<(usize, String, bool)> = None;
         let mut in_value = false;
         for (open, close, name, closing) in tags(&sheet) {
+            let tag = &sheet[open..close];
             match (name, closing) {
                 ("row", true) => rows.push(std::mem::take(&mut row)),
                 ("c", false) => {
-                    in_cell = true;
+                    let column = attr(tag, "r").and_then(|r| column_of(&r)).unwrap_or(row.len());
+                    let date = attr(tag, "s").and_then(|s| s.parse::<usize>().ok()).is_some_and(|s| dates.get(s) == Some(&true));
                     cell.clear();
-                    shared_cell =
-                        sheet[open + 1..close].contains("t=\"s\"") || sheet[open + 1..close].contains("t='s'");
+                    // `<c …/>` is an empty cell: nothing closes it.
+                    open_cell = (!tag.ends_with('/')).then(|| (column, attr(tag, "t").unwrap_or_default(), date));
                 }
                 ("c", true) => {
-                    if in_cell {
-                        let value = if shared_cell {
-                            shared.get(cell.trim().parse::<usize>().unwrap_or(usize::MAX)).cloned().unwrap_or_default()
-                        } else {
-                            std::mem::take(&mut cell)
+                    if let Some((column, kind, date)) = open_cell.take() {
+                        let raw = std::mem::take(&mut cell);
+                        let value = match kind.as_str() {
+                            "s" => shared.get(raw.trim().parse::<usize>().unwrap_or(usize::MAX)).cloned().unwrap_or_default(),
+                            "b" => if raw.trim() == "1" { "TRUE" } else { "FALSE" }.to_string(),
+                            "" | "n" if date => serial_date(&raw, from_1904).unwrap_or(raw),
+                            _ => raw,
                         };
-                        row.push(value);
+                        place(&mut row, column, value);
                     }
-                    in_cell = false;
                 }
-                ("v", false) | ("t", false) => {
+                // A cell's value, or an inline string's text — never its formula.
+                ("v", false) | ("t", false) if open_cell.is_some() => {
                     in_value = true;
                     cell.push_str(&unescape(&sheet[close + 1..next_tag(&sheet, close + 1)]));
                 }
                 ("v", true) | ("t", true) => in_value = false,
-                _ if in_value => {
+                _ if in_value && !closing => {
                     cell.push_str(&unescape(&sheet[close + 1..next_tag(&sheet, close + 1)]));
                 }
                 _ => {}
@@ -281,60 +446,75 @@ fn read_sheet(bytes: &[u8], names: &[&str], id: &str) -> Option<Sheet> {
             rows.push(row);
         }
     } else {
-        // ODF: rows of `table:table-cell`, the text in `text:p` (or plain).
+        // ODF: rows of `table:table-cell`, the text in `text:p`. A cell may
+        // stand for many (`number-columns-repeated`): empty ones only move
+        // the next cell along.
         let sheet = read_member(bytes, names, &["content.xml"])?;
         let mut row: Vec<String> = Vec::new();
         let mut cell = String::new();
-        let mut in_cell = false;
-        for (close, name, closing) in tags_plain(&sheet) {
-            let (name, closing) = (name, closing);
+        let (mut column, mut repeat, mut in_cell) = (0usize, 1usize, false);
+        let mut tables = 0usize;
+        for (open, close, name, closing) in tags(&sheet) {
+            let tag = &sheet[open..close];
             match (name, closing) {
+                ("table:table", false) => {
+                    tables += 1;
+                    sheets.extend(attr(tag, "table:name"));
+                }
+                // Only the first sheet's rows are shown.
+                _ if tables != 1 => {}
                 ("table:table-row", true) => {
-                    if !cell.is_empty() {
-                        row.push(std::mem::take(&mut cell));
-                        in_cell = false;
-                    }
                     rows.push(std::mem::take(&mut row));
+                    column = 0;
                 }
                 ("table:table-cell", false) | ("table:covered-table-cell", false) => {
-                    in_cell = true;
+                    repeat = attr(tag, "table:number-columns-repeated").and_then(|n| n.parse().ok()).unwrap_or(1);
                     cell.clear();
+                    in_cell = !tag.ends_with('/');
+                    if !in_cell {
+                        column = column.saturating_add(repeat);
+                    }
                 }
                 ("table:table-cell", true) | ("table:covered-table-cell", true) => {
                     if in_cell {
-                        row.push(std::mem::take(&mut cell));
+                        let value = std::mem::take(&mut cell);
+                        for i in 0..repeat.min(SHEET_WIDTH) {
+                            place(&mut row, column + i, value.clone());
+                        }
+                        column = column.saturating_add(repeat);
                     }
                     in_cell = false;
                 }
-                ("text:p", false) | ("text:span", false) | ("text:s", false) => {
-                    if !cell.is_empty() {
+                ("text:p", false) | ("text:span", false) | ("text:s", false) | ("text:a", false) if in_cell => {
+                    if name == "text:p" && !cell.is_empty() {
                         cell.push(' ');
                     }
-                    let text = &sheet[close + 1..next_tag(&sheet, close + 1)];
-                    cell.push_str(&unescape(text));
+                    cell.push_str(&unescape(&sheet[close + 1..next_tag(&sheet, close + 1)]));
                 }
-                _ if in_cell => {
-                    let text = &sheet[close + 1..next_tag(&sheet, close + 1)];
-                    if !text.trim().is_empty() && !text.starts_with('<') {
-                        cell.push_str(&unescape(text));
-                    }
+                // Text after a closed span is still its paragraph's.
+                ("text:span", true) | ("text:s", true) | ("text:a", true) if in_cell => {
+                    cell.push_str(&unescape(&sheet[close + 1..next_tag(&sheet, close + 1)]));
                 }
                 _ => {}
             }
         }
     }
+    // Rows after the last one that holds anything are the sheet's padding.
+    while rows.last().is_some_and(|r| r.iter().all(String::is_empty)) {
+        rows.pop();
+    }
     let width = rows.iter().map(Vec::len).max().unwrap_or(0);
     if width == 0 {
         return None;
     }
+    for row in &mut rows {
+        row.resize(width, String::new());
+    }
+    let header = crate::table::looks_like_header(&rows[..rows.len().min(21)]);
+    let columns = if header { rows.remove(0) } else { (0..width).map(column_name).collect() };
     let total = rows.len();
     rows.truncate(crate::schema::ROW_CAP);
-    Some(Sheet { columns: (0..width).map(|i| format!("col {}", i + 1)).collect(), rows, total })
-}
-
-/// Every tag as `(close, name, is_closing)`.
-fn tags_plain(xml: &str) -> Vec<(usize, &str, bool)> {
-    tags(xml).into_iter().map(|(_, close, name, closing)| (close, name, closing)).collect()
+    Some(Sheet { columns, rows, total, sheets })
 }
 
 /// The `<si>` entries of a workbook's shared strings, in order.
@@ -865,6 +1045,103 @@ fn clean(s: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn table(doc: &Doc) -> (Vec<String>, Vec<Vec<String>>) {
+        match &doc.body {
+            Body::Table { columns, rows, .. } => (columns.clone(), rows.clone()),
+            other => panic!("not a table: {other:?}"),
+        }
+    }
+
+    /// A workbook's cell sits in the column its reference names: an empty
+    /// cell before it is a gap, not a shift. A serial number under a date
+    /// style is a day; a formula's text is never the value.
+    #[test]
+    fn a_workbook_keeps_its_cells_in_their_columns() {
+        let styles = r#"<styleSheet><numFmts><numFmt numFmtId="164" formatCode="yyyy\-mm\-dd"/>
+            <numFmt numFmtId="165" formatCode="0.00 &quot;days&quot;"/></numFmts>
+            <cellXfs><xf numFmtId="0"/><xf numFmtId="164"/><xf numFmtId="165"/><xf numFmtId="14"/></cellXfs></styleSheet>"#;
+        let strings = "<sst><si><t>name</t></si><si><r><t>A</t></r><r><t>da</t></r></si><si><t>when</t></si></sst>";
+        let sheet = r#"<worksheet><sheetData>
+            <row r="1"><c r="A1" t="s"><v>0</v></c><c r="B1" t="str"><v>ok</v></c><c r="C1" t="s"><v>2</v></c><c r="D1" t="inlineStr"><is><t>n</t></is></c></row>
+            <row r="2"><c r="A2" t="s"><v>1</v></c><c r="B2"/><c r="C2" s="1"><v>45292</v></c><c r="D2" s="2"><f>1+1</f><v>2</v></c></row>
+            <row r="3"><c r="B3" t="b"><v>1</v></c><c r="C3" s="3"><v>45292.5</v></c><c r="D3" s="2"><v>3</v></c></row>
+            </sheetData></worksheet>"#;
+        let book = r#"<workbook><workbookPr/><sheets><sheet name="Year &amp; day" sheetId="1"/><sheet name="Two" sheetId="2"/></sheets></workbook>"#;
+        let zip = zip::tests::stored_members(&[
+            ("xl/workbook.xml", book.as_bytes()),
+            ("xl/styles.xml", styles.as_bytes()),
+            ("xl/sharedStrings.xml", strings.as_bytes()),
+            ("xl/worksheets/sheet2.xml", b"<worksheet/>"),
+            ("xl/worksheets/sheet1.xml", sheet.as_bytes()),
+        ]);
+        let p = crate::scratch::file("a.xlsx", zip);
+        let doc = read(&p, Some("xlsx")).unwrap();
+        let (columns, rows) = table(&doc);
+        // The first row names the columns: words over a column of numbers.
+        assert_eq!(columns, ["name", "ok", "when", "n"]);
+        // `B2` is empty and `A3` is absent: the cells after them stay put.
+        // A quoted word in a number format (`"days"`) makes no date.
+        assert_eq!(rows[0], ["Ada", "", "2024-01-01", "2"]);
+        assert_eq!(rows[1], ["", "TRUE", "2024-01-01 12:00:00", "3"]);
+        assert_eq!(doc.summary, "Excel workbook · 2 rows × 4 columns · 2 sheets");
+        assert!(doc.meta.iter().any(|m| m.k == "sheets" && m.v == "Year & day, Two"));
+    }
+
+    #[test]
+    fn a_column_has_a_number_and_a_name() {
+        assert_eq!((column_of("A1"), column_of("Z9"), column_of("AB12")), (Some(0), Some(25), Some(27)));
+        assert_eq!((column_of("7"), column_of("")), (None, None));
+        assert_eq!([0, 25, 26, 27, 701, 702].map(column_name), ["A", "Z", "AA", "AB", "ZZ", "AAA"]);
+        assert_eq!(serial_date("0.25", false).as_deref(), Some("06:00:00"));
+        assert_eq!(serial_date("0", true).as_deref(), Some("00:00:00"));
+        assert_eq!(serial_date("1", true).as_deref(), Some("1904-01-02"));
+        assert_eq!(serial_date("words", false), None);
+    }
+
+    /// An OpenDocument cell may stand for many: empty ones move the next
+    /// cell along, and a million padding columns add nothing.
+    #[test]
+    fn an_opendocument_sheet_keeps_its_gaps() {
+        let content = r#"<office:document-content><office:body><office:spreadsheet>
+            <table:table table:name="One">
+            <table:table-row><table:table-cell><text:p>a</text:p></table:table-cell>
+              <table:table-cell table:number-columns-repeated="2"/>
+              <table:table-cell><text:p>d <text:span>bold</text:span> end</text:p></table:table-cell>
+              <table:table-cell table:number-columns-repeated="16380"/></table:table-row>
+            <table:table-row><table:table-cell table:number-columns-repeated="2"><text:p>7</text:p></table:table-cell></table:table-row>
+            <table:table-row table:number-rows-repeated="1048000"><table:table-cell table:number-columns-repeated="16384"/></table:table-row>
+            </table:table>
+            <table:table table:name="Two"><table:table-row><table:table-cell><text:p>other</text:p></table:table-cell></table:table-row></table:table>
+            </office:spreadsheet></office:body></office:document-content>"#;
+        let p = crate::scratch::file("a.ods", zip::tests::stored_zip("content.xml", content.as_bytes()));
+        let doc = read(&p, Some("ods")).unwrap();
+        let (columns, rows) = table(&doc);
+        assert_eq!(columns, ["A", "B", "C", "D"]);
+        assert_eq!(rows, [["a", "", "", "d bold end"], ["7", "7", "", ""]]);
+        assert!(doc.notes.iter().any(|n| n.contains("the first of 2 sheets")));
+    }
+
+    /// Slide 10 comes after slide 2, and a document says who wrote it.
+    #[test]
+    fn slides_come_in_their_number_and_properties_by_name() {
+        let slide = |t: &str| format!("<p:sld><a:p><a:t>{t}</a:t></a:p></p:sld>");
+        let (one, two, ten) = (slide("one"), slide("two"), slide("ten"));
+        let core = "<cp:coreProperties><dc:title>Plan &amp; more</dc:title><dc:creator>Ada</dc:creator><dc:subject></dc:subject></cp:coreProperties>";
+        let zip = zip::tests::stored_members(&[
+            ("ppt/slides/slide10.xml", ten.as_bytes()),
+            ("ppt/slides/_rels/slide1.xml.rels", b"<Relationships/>"),
+            ("ppt/slides/slide2.xml", two.as_bytes()),
+            ("ppt/slides/slide1.xml", one.as_bytes()),
+            ("docProps/core.xml", core.as_bytes()),
+        ]);
+        let p = crate::scratch::file("a.pptx", zip);
+        let doc = read(&p, Some("pptx")).unwrap();
+        let Body::Pages { pages } = &doc.body else { panic!("not pages") };
+        assert_eq!(pages.iter().map(|p| p.text.as_str()).collect::<Vec<_>>(), ["one", "two", "ten"]);
+        let meta = |k: &str| doc.meta.iter().find(|m| m.k == k).map(|m| m.v.as_str());
+        assert_eq!((meta("title"), meta("author"), meta("subject")), (Some("Plan & more"), Some("Ada"), None));
+    }
 
     /// A compound file holding one stream (at least the mini-stream cutoff,
     /// so its chain is a plain FAT chain). Enough OLE2 for the reader.

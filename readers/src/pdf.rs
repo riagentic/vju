@@ -27,12 +27,13 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         .meta("pages", pages.to_string());
     // Poppler (when present) draws the pages and reads their text; the
     // window shows real pages, not an approximation. Tests read their
-    // text without depending on a machine's tools. An encrypted file is
+    // text without depending on a machine's tools; a browser tab and a
+    // phone have no tools to run. An encrypted file is
     // tried too: many PDFs carry only an owner password, so they open
     // with no password and draw fine.
-    #[cfg(not(test))]
+    #[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
     let rendered = rendered(path, pages);
-    #[cfg(test)]
+    #[cfg(any(test, target_arch = "wasm32", target_os = "android"))]
     let rendered: Option<Vec<(Option<String>, String)>> = None;
     if let Some(rendered) = rendered {
         let total = rendered.len();
@@ -105,18 +106,18 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         .body(Body::Pages { pages: pages_out }))
 }
 
-#[cfg(not(test))]
+#[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
 /// The most pages one PDF draws (the rest are still counted).
 const RENDER_CAP: usize = 8;
 
 /// Keep the drawn pages under 256 MB: the oldest file's go first, never
 /// the ones just drawn.
-#[cfg(not(test))]
+#[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
 const PDF_CACHE_MAX: u64 = 256 * 1024 * 1024;
 
 /// The cached pages of one file: regular PNG files only, by page number —
 /// a planted symlink in the cache folder is never a page the window serves.
-#[cfg(not(test))]
+#[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
 fn cached_pages(dir: &Path) -> Vec<std::path::PathBuf> {
     let mut images: Vec<std::path::PathBuf> = std::fs::read_dir(dir)
         .map(|d| {
@@ -134,7 +135,7 @@ fn cached_pages(dir: &Path) -> Vec<std::path::PathBuf> {
 /// The first pages as PNG files and their text, by Poppler's tools when it
 /// is installed (`pdftoppm`, `pdftotext`). Pages are cached by the file's
 /// path, size and time, so opening it again draws nothing.
-#[cfg(not(test))]
+#[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
 fn rendered(path: &Path, pages: usize) -> Option<Vec<(Option<String>, String)>> {
     use std::hash::{Hash, Hasher};
     use std::time::{Duration, Instant};
@@ -208,13 +209,13 @@ fn rendered(path: &Path, pages: usize) -> Option<Vec<(Option<String>, String)>> 
 }
 
 /// The page number in `page-12.png` (or `page-012.png`).
-#[cfg(not(test))]
+#[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
 fn page_number(p: &std::path::Path) -> Option<usize> {
     p.file_stem()?.to_string_lossy().rsplit('-').next()?.parse().ok()
 }
 
 /// A PDF's text, one string a page (Poppler's layout mode).
-#[cfg(not(test))]
+#[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
 fn pdftotext(path: &Path) -> Option<Vec<String>> {
     use std::time::{Duration, Instant};
     let deadline = Instant::now() + Duration::from_secs(10);

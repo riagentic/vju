@@ -34,8 +34,9 @@ impl<'a> Ole<'a> {
             let b = bytes.get(at..at + 4)?;
             Some(u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
         };
-        let sector = 1usize << u16_at(30)?;
-        let mini_sector = 1usize << u16_at(32)?;
+        // A shift the file names: one past the word's width is no size.
+        let sector = 1usize.checked_shl(u32::from(u16_at(30)?))?;
+        let mini_sector = 1usize.checked_shl(u32::from(u16_at(32)?))?;
         if !(512..=4096).contains(&sector) || !(16..=sector).contains(&mini_sector) {
             return None;
         }

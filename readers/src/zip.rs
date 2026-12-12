@@ -204,45 +204,43 @@ pub(crate) mod tests {
 
     /// A stored ZIP of one file, made here so the test needs no fixture.
     pub(crate) fn stored_zip(name: &str, data: &[u8]) -> Vec<u8> {
+        stored_members(&[(name, data)])
+    }
+
+    /// A stored ZIP of several files, in the order given.
+    pub(crate) fn stored_members(members: &[(&str, &[u8])]) -> Vec<u8> {
         let mut out = Vec::new();
-        let crc = crc32(data);
-        // Local header
-        out.extend_from_slice(b"PK\x03\x04");
-        out.extend_from_slice(&[20, 0]);
-        out.extend_from_slice(&[0, 0]);
-        out.extend_from_slice(&[0, 0]);
-        out.extend_from_slice(&[0, 0, 0, 0]);
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        out.extend_from_slice(&[0, 0]);
-        out.extend_from_slice(name.as_bytes());
-        let local_len = out.len();
-        out.extend_from_slice(data);
-        let cd_at = out.len();
-        // Central directory
-        out.extend_from_slice(b"PK\x01\x02");
-        out.extend_from_slice(&[20, 0, 20, 0]);
-        out.extend_from_slice(&[0, 0]);
-        out.extend_from_slice(&[0, 0]);
-        out.extend_from_slice(&[0, 0, 0, 0]);
-        out.extend_from_slice(&crc.to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(data.len() as u32).to_le_bytes());
-        out.extend_from_slice(&(name.len() as u16).to_le_bytes());
-        out.extend_from_slice(&[0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]);
-        out.extend_from_slice(&0u32.to_le_bytes());
-        out.extend_from_slice(name.as_bytes());
-        let cd_len = out.len() - cd_at;
+        let mut cd = Vec::new();
+        for (name, data) in members {
+            let local_at = out.len() as u32;
+            // What a local header and a directory record share: version,
+            // flags, method (stored), time, date, CRC, sizes, name length.
+            let mut shared = vec![20, 0, 0, 0, 0, 0, 0, 0, 0, 0];
+            shared.extend_from_slice(&crc32(data).to_le_bytes());
+            shared.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            shared.extend_from_slice(&(data.len() as u32).to_le_bytes());
+            shared.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(b"PK\x03\x04");
+            out.extend_from_slice(&shared);
+            out.extend_from_slice(&[0, 0]);
+            out.extend_from_slice(name.as_bytes());
+            out.extend_from_slice(data);
+            cd.extend_from_slice(b"PK\x01\x02");
+            cd.extend_from_slice(&[20, 0]);
+            cd.extend_from_slice(&shared);
+            cd.extend_from_slice(&[0; 12]);
+            cd.extend_from_slice(&local_at.to_le_bytes());
+            cd.extend_from_slice(name.as_bytes());
+        }
+        let cd_at = out.len() as u32;
+        out.extend_from_slice(&cd);
         out.extend_from_slice(b"PK\x05\x06");
         out.extend_from_slice(&[0, 0, 0, 0]);
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&1u16.to_le_bytes());
-        out.extend_from_slice(&(cd_len as u32).to_le_bytes());
-        out.extend_from_slice(&(cd_at as u32).to_le_bytes());
+        out.extend_from_slice(&(members.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(members.len() as u16).to_le_bytes());
+        out.extend_from_slice(&(cd.len() as u32).to_le_bytes());
+        out.extend_from_slice(&cd_at.to_le_bytes());
         out.extend_from_slice(&[0, 0]);
-        let _ = local_len;
         out
     }
 
