@@ -542,12 +542,7 @@ mod tests {
             summary: wall.clone(),
             meta: vec![Meta::new(wall.clone(), wall.clone())],
             notes: vec![wall.clone()],
-            body: Body::Table {
-                columns: vec![wall.clone()],
-                rows: vec![vec![wall.clone()]],
-                total: 1,
-                mono: false,
-            },
+            body: Body::Table { columns: vec![wall.clone()], rows: vec![vec![wall.clone()]], total: 1, mono: false },
             ..Default::default()
         };
         let d = doc.bounded();
@@ -573,10 +568,8 @@ mod tests {
         }
         // Content stands: a 5 KB page of text is no field, and its cap is
         // TEXT_CAP's, not FIELD_CAP's.
-        let doc = Doc {
-            body: Body::Text { text: page.clone(), lang: None, mono: false, lines: 0 },
-            ..Default::default()
-        };
+        let doc =
+            Doc { body: Body::Text { text: page.clone(), lang: None, mono: false, lines: 0 }, ..Default::default() };
         let d = doc.bounded();
         match d.body {
             Body::Text { text, .. } => assert_eq!(text, page, "content is not a field"),
@@ -590,9 +583,7 @@ mod tests {
     fn bounded_reaches_every_body_kind() {
         let wall = "k".repeat(5_000);
         let doc = Doc {
-            body: Body::Tree {
-                nodes: vec![Node::new(0, wall.clone(), wall.clone()), Node::new(1, "small", "value")],
-            },
+            body: Body::Tree { nodes: vec![Node::new(0, wall.clone(), wall.clone()), Node::new(1, "small", "value")] },
             ..Default::default()
         };
         let d = doc.bounded();
@@ -605,12 +596,15 @@ mod tests {
             other => panic!("{other:?}"),
         }
         let doc = Doc {
-            body: Body::Unsupported { why: wall.clone(), preview: Some(Box::new(Body::Table {
-                columns: vec![wall.clone()],
-                rows: vec![vec![wall.clone()]],
-                total: 1,
-                mono: false,
-            })) },
+            body: Body::Unsupported {
+                why: wall.clone(),
+                preview: Some(Box::new(Body::Table {
+                    columns: vec![wall.clone()],
+                    rows: vec![vec![wall.clone()]],
+                    total: 1,
+                    mono: false,
+                })),
+            },
             ..Default::default()
         };
         let d = doc.bounded();

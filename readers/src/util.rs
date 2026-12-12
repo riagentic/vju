@@ -1,9 +1,9 @@
 //! Helpers the readers share: sizes, text decoding, hexdumps, escaping,
 //! and the head of a file a reader will not load whole.
 
-pub use view_doc::source::{cap_text, decode, hexdump, lf};
 use std::path::Path;
 use std::time::{Duration, Instant};
+pub use view_doc::source::{cap_text, decode, hexdump, lf};
 
 /// `n` bytes as a person reads them: `512 B`, `3.4 KB`, `1.2 MB`.
 pub fn size(n: u64) -> String {
@@ -70,9 +70,7 @@ pub fn head(path: &Path, size: u64, cap: usize) -> Result<Vec<u8>, String> {
     use std::io::Read as _;
     let f = std::fs::File::open(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let mut buf = Vec::with_capacity(cap);
-    f.take(cap as u64)
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("cannot read {}: {e}", path.display()))?;
+    f.take(cap as u64).read_to_end(&mut buf).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     trim_tail(&mut buf);
     Ok(buf)
 }
@@ -109,9 +107,7 @@ pub fn expand<R: std::io::Read>(src: R, what: &str) -> Result<Vec<u8>, String> {
 fn expand_to<R: std::io::Read>(src: R, what: &str, cap: u64) -> Result<Vec<u8>, String> {
     use std::io::Read as _;
     let mut out = Vec::new();
-    src.take(cap.saturating_add(1))
-        .read_to_end(&mut out)
-        .map_err(|e| format!("{what}: {e}"))?;
+    src.take(cap.saturating_add(1)).read_to_end(&mut out).map_err(|e| format!("{what}: {e}"))?;
     if out.len() as u64 > cap {
         return Err(too_big(what, cap));
     }
@@ -188,7 +184,9 @@ pub fn prune_dir(dir: &Path, max: u64, keep: Option<&Path>) {
             let (n, t) = if md.is_dir() {
                 let mut sum = 0u64;
                 let mut newest: Option<SystemTime> = None;
-                for i in std::fs::read_dir(&path).ok()?.flatten().filter_map(|i| i.metadata().ok()).filter(|m| m.is_file()) {
+                for i in
+                    std::fs::read_dir(&path).ok()?.flatten().filter_map(|i| i.metadata().ok()).filter(|m| m.is_file())
+                {
                     sum += i.len();
                     let at_i = at(&i);
                     newest = Some(newest.map_or(at_i, |n| n.max(at_i)));
@@ -287,9 +285,7 @@ fn read_whole_lines(path: &Path, cap: usize) -> Result<String, String> {
     use std::io::Read as _;
     let f = std::fs::File::open(path).map_err(|e| format!("cannot read the tool's output: {e}"))?;
     let mut buf = Vec::new();
-    f.take(cap as u64)
-        .read_to_end(&mut buf)
-        .map_err(|e| format!("cannot read the tool's output: {e}"))?;
+    f.take(cap as u64).read_to_end(&mut buf).map_err(|e| format!("cannot read the tool's output: {e}"))?;
     if let Some(at) = buf.iter().rposition(|b| *b == b'\n') {
         buf.truncate(at + 1);
     }
@@ -498,7 +494,8 @@ mod tests {
         cmd.args(["1", "100"]).stdin(std::process::Stdio::null());
         cmd.stdout(std::fs::File::create(&log).unwrap());
         cmd.stderr(std::process::Stdio::null());
-        let text = run_logged(cmd, Instant::now() + Duration::from_secs(5), Duration::from_secs(5), "seq", &log, 11).unwrap();
+        let text =
+            run_logged(cmd, Instant::now() + Duration::from_secs(5), Duration::from_secs(5), "seq", &log, 11).unwrap();
         assert_eq!(text, "1\n2\n3\n4\n5\n");
         assert!(!log.exists(), "the log is removed once read");
         std::fs::remove_dir_all(&dir).ok();

@@ -768,8 +768,11 @@ fn three_ds(doc: Doc, bytes: &[u8]) -> Doc {
                 0x4110 => {
                     let f = |v: &[u8]| f64::from(f32::from_le_bytes([v[0], v[1], v[2], v[3]]));
                     let points = body.get(2..).unwrap_or_default().as_chunks::<12>().0;
-                    scene.current =
-                        points.iter().take(count).map(|v| Vertex { x: f(&v[..4]), y: f(&v[4..8]), z: f(&v[8..]) }).collect();
+                    scene.current = points
+                        .iter()
+                        .take(count)
+                        .map(|v| Vertex { x: f(&v[..4]), y: f(&v[4..8]), z: f(&v[8..]) })
+                        .collect();
                     let mesh = scene.mesh.get_or_insert_with(Mesh::new);
                     mesh.vertices += scene.current.len();
                 }
@@ -777,9 +780,12 @@ fn three_ds(doc: Doc, bytes: &[u8]) -> Doc {
                     let mesh = scene.mesh.get_or_insert_with(Mesh::new);
                     for face in body.get(2..).unwrap_or_default().as_chunks::<8>().0.iter().take(count) {
                         scene.faces += 1;
-                        let corner = |i: usize| scene.current.get(u16::from_le_bytes([face[i], face[i + 1]]) as usize).copied();
+                        let corner =
+                            |i: usize| scene.current.get(u16::from_le_bytes([face[i], face[i + 1]]) as usize).copied();
                         match (corner(0), corner(2), corner(4)) {
-                            (Some(a), Some(b), Some(c)) if mesh.triangles.len() < MESH_CAP => mesh.triangles.push([a, b, c]),
+                            (Some(a), Some(b), Some(c)) if mesh.triangles.len() < MESH_CAP => {
+                                mesh.triangles.push([a, b, c])
+                            }
                             (Some(_), Some(_), Some(_)) => mesh.cut = true,
                             _ => {}
                         }
@@ -801,9 +807,9 @@ fn three_ds(doc: Doc, bytes: &[u8]) -> Doc {
         doc = doc.meta("objects", format!("{} ({names})", scene.objects.len()));
     }
     let Some(mesh) = scene.mesh.filter(|m| !m.triangles.is_empty()) else {
-        return doc.summary("3D Studio model · no mesh").body(Body::unsupported(
-            "the 3DS scene holds no mesh this reader can draw; the file's details are above",
-        ));
+        return doc
+            .summary("3D Studio model · no mesh")
+            .body(Body::unsupported("the 3DS scene holds no mesh this reader can draw; the file's details are above"));
     };
     let Some((svg, width, height)) = mesh_svg(&mesh, "3D Studio model") else {
         return doc.body(Body::unsupported("the model's vertices are not numbers"));
@@ -1113,7 +1119,8 @@ mod tests {
     /// chunk whose length lies is cut to the file, never read past.
     #[test]
     fn a_3ds_scene_draws_its_meshes() {
-        let chunk = |id: u16, body: &[u8]| [&id.to_le_bytes()[..], &(body.len() as u32 + 6).to_le_bytes(), body].concat();
+        let chunk =
+            |id: u16, body: &[u8]| [&id.to_le_bytes()[..], &(body.len() as u32 + 6).to_le_bytes(), body].concat();
         let floats = |v: &[f32]| v.iter().flat_map(|f| f.to_le_bytes()).collect::<Vec<u8>>();
         let vertices = [&3u16.to_le_bytes()[..], &floats(&[0., 0., 0., 1., 0., 0., 0., 1., 0.])].concat();
         let faces = [&1u16.to_le_bytes()[..], &[0, 0, 1, 0, 2, 0, 0, 0]].concat();

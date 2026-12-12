@@ -158,7 +158,9 @@ fn table<'a>(tables: &[Table<'a>], tag: &Tag) -> Cow<'a, [u8]> {
 fn sfnt(bytes: &[u8], at: usize) -> Vec<Table<'_>> {
     let count = be16(bytes, at.saturating_add(4)).unwrap_or(0) as usize;
     let dir = bytes.get(at.saturating_add(12)..).unwrap_or(&[]);
-    dir.as_chunks::<16>().0.iter()
+    dir.as_chunks::<16>()
+        .0
+        .iter()
         .take(count.min(MAX_TABLES))
         .map(|r| Table {
             tag: [r[0], r[1], r[2], r[3]],
@@ -174,7 +176,9 @@ fn sfnt(bytes: &[u8], at: usize) -> Vec<Table<'_>> {
 fn woff(bytes: &[u8]) -> Vec<Table<'_>> {
     let count = be16(bytes, 12).unwrap_or(0) as usize;
     let dir = bytes.get(44..).unwrap_or(&[]);
-    dir.as_chunks::<20>().0.iter()
+    dir.as_chunks::<20>()
+        .0
+        .iter()
         .take(count.min(MAX_TABLES))
         .map(|r| {
             let (comp, orig) = (be32(r, 8).unwrap_or(0) as usize, be32(r, 12).unwrap_or(0) as usize);
@@ -188,7 +192,8 @@ fn woff(bytes: &[u8]) -> Vec<Table<'_>> {
 }
 
 /// The tags a WOFF2 directory names by number instead of spelling out.
-const WOFF2_TAGS: &[u8; 252] = b"cmapheadhheahmtxmaxpnameOS/2postcvt fpgmglyflocaprepCFF VORGEBDTEBLCgasphdmxkernLTSHPCLT\
+const WOFF2_TAGS: &[u8; 252] =
+    b"cmapheadhheahmtxmaxpnameOS/2postcvt fpgmglyflocaprepCFF VORGEBDTEBLCgasphdmxkernLTSHPCLT\
 VDMXvheavmtxBASEGDEFGPOSGSUBEBSCJSTFMATHCBDTCBLCCOLRCPALSVG sbixacntavarbdatblocbslncvarfdscfeatfmtxfvargvarhsty\
 justlcarmortmorxopbdproptrakZapfSilfGlatGlocFeatSill";
 
@@ -205,9 +210,10 @@ fn woff2(bytes: &[u8]) -> Vec<Table<'_>> {
     for _ in 0..count.min(MAX_TABLES) {
         let Some(&flags) = bytes.get(at) else { break };
         let known = usize::from(flags & 63);
-        let Some(tag) = slice(if known == 63 { bytes } else { WOFF2_TAGS }, if known == 63 { at + 1 } else { known * 4 }, 4)
-            .try_into()
-            .ok()
+        let Some(tag) =
+            slice(if known == 63 { bytes } else { WOFF2_TAGS }, if known == 63 { at + 1 } else { known * 4 }, 4)
+                .try_into()
+                .ok()
         else {
             break;
         };
@@ -249,9 +255,8 @@ fn wrapped(bytes: &[u8], tables: &[Table], unread: Option<&str>) -> Face {
 /// then the first font in full — the one the body shows.
 fn collection(bytes: &[u8]) -> Face {
     let count = be32(bytes, 8).unwrap_or(0) as usize;
-    let mut faces = (0..count.min(MAX_FACES))
-        .map_while(|i| be32(bytes, 12 + i * 4))
-        .map(|at| describe(&sfnt(bytes, at as usize)));
+    let mut faces =
+        (0..count.min(MAX_FACES)).map_while(|i| be32(bytes, 12 + i * 4)).map(|at| describe(&sfnt(bytes, at as usize)));
     let mut first = faces.next().unwrap_or_default();
     let line = |f: &Face| line(&[f.families.join(", "), f.style.clone()]);
     let mut meta = vec![("fonts in the collection".to_string(), count.to_string()), ("font 1".into(), line(&first))];
@@ -277,7 +282,9 @@ fn names(t: &[u8]) -> Vec<(u16, String)> {
     let mut out: Vec<(u8, u16, String)> = t
         .get(6..)
         .unwrap_or(&[])
-        .as_chunks::<12>().0.iter()
+        .as_chunks::<12>()
+        .0
+        .iter()
         .take(count.min(MAX_NAMES))
         .filter_map(|r| {
             let (platform, lang, id) = (be16(r, 0)?, be16(r, 4)?, be16(r, 6)?);
@@ -311,7 +318,9 @@ fn names(t: &[u8]) -> Vec<(u16, String)> {
 fn mapped(t: &[u8]) -> Option<u64> {
     let subs: Vec<&[u8]> = t
         .get(4..)?
-        .as_chunks::<8>().0.iter()
+        .as_chunks::<8>()
+        .0
+        .iter()
         .take(usize::from(be16(t, 2)?).min(MAX_TABLES))
         .filter_map(|r| t.get(be32(r, 4)? as usize..))
         .collect();
@@ -516,8 +525,9 @@ mod tests {
 
     /// A `name` table of Windows US English records.
     fn name_table(names: &[(u16, &str)]) -> Vec<u8> {
-        let mut t = [0u16.to_be_bytes(), (names.len() as u16).to_be_bytes(), (6 + 12 * names.len() as u16).to_be_bytes()]
-            .concat();
+        let mut t =
+            [0u16.to_be_bytes(), (names.len() as u16).to_be_bytes(), (6 + 12 * names.len() as u16).to_be_bytes()]
+                .concat();
         let mut strings = Vec::new();
         for (id, s) in names {
             let s = utf16(s);
@@ -607,7 +617,8 @@ mod tests {
             dir.extend([&tag[..], &lens].concat());
             data.extend(stored);
         }
-        let head = [&b"wOFF"[..], &[0, 1, 0, 0, 0, 0, 0, 0, 0, tables.len() as u8, 0, 0, 0, 0, 4, 0], &[0; 24]].concat();
+        let head =
+            [&b"wOFF"[..], &[0, 1, 0, 0, 0, 0, 0, 0, 0, tables.len() as u8, 0, 0, 0, 0, 4, 0], &[0; 24]].concat();
         let f = parse(&[head, dir, data].concat(), false);
         the_test_font(&f);
         assert_eq!((meta(&f, "flavor"), meta(&f, "unpacked size")), ("TrueType", util::size(1024).as_str()));
@@ -645,7 +656,8 @@ mod tests {
             /FullName (C059 Bold Italic) readonly def\n/FamilyName (C059) readonly def\n/Weight (Bold) readonly def\n\
             /ItalicAngle -15 def\n/isFixedPitch false def\nend readonly def\n/FontName /C059-BdIta def\n\
             currentfile eexec\n/FamilyName (hidden)";
-        let pfb = [&[0x80, 1][..], &(text.len() as u32).to_le_bytes(), text.as_bytes(), &[0x80, 2, 9, 9, 9, 9]].concat();
+        let pfb =
+            [&[0x80, 1][..], &(text.len() as u32).to_le_bytes(), text.as_bytes(), &[0x80, 2, 9, 9, 9, 9]].concat();
         for bytes in [pfb.as_slice(), text.as_bytes()] {
             let f = parse(bytes, false);
             assert_eq!((f.families.as_slice(), f.style.as_str()), (&["C059".to_string()][..], "Bold Italic"));

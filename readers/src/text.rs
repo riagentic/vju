@@ -497,7 +497,8 @@ mod tests {
         let meta = |k: &str| doc.meta.iter().find(|m| m.k == k).map(|m| m.v.as_str());
         assert_eq!((meta("from"), meta("subject")), (Some("Ada <ada@example.org>"), Some("Héllo and more")));
         assert_eq!(doc.summary, "Email message · Héllo and more");
-        let mbox = b"From a@x Mon Jan  1 2026\nSubject: one\n\nbody\n\nFrom b@x Mon Jan  1 2026\nSubject: two\n\nbody\n";
+        let mbox =
+            b"From a@x Mon Jan  1 2026\nSubject: one\n\nbody\n\nFrom b@x Mon Jan  1 2026\nSubject: two\n\nbody\n";
         let p = temp("a.mbox", mbox);
         assert_eq!(read(&p, Some("eml")).unwrap().summary, "Email message · 2 messages");
     }

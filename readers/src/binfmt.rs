@@ -100,8 +100,7 @@ pub fn text(b: &[u8]) -> String {
 
 /// UTF-16LE text up to its first NUL.
 fn utf16(b: &[u8]) -> String {
-    let units: Vec<u16> =
-        b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|u| *u != 0).collect();
+    let units: Vec<u16> = b.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).take_while(|u| *u != 0).collect();
     String::from_utf16_lossy(&units).chars().filter(|c| !c.is_control()).collect()
 }
 
@@ -312,8 +311,10 @@ fn msi_name(name: &str) -> String {
 /// The Office family's own containers: an OLE2 compound file's streams, a
 /// ZIP package, an Access database's engine, a OneNote file's kind.
 fn office(id: &str, b: &[u8], tail: &[u8], f: &mut Facts) -> Option<()> {
-    const ONE: [u8; 16] = [0xe4, 0x52, 0x5c, 0x7b, 0x8c, 0xd8, 0xa7, 0x4d, 0xae, 0xb1, 0x53, 0x78, 0xd0, 0x29, 0x96, 0xd3];
-    const TOC: [u8; 16] = [0xa1, 0x2f, 0xff, 0x43, 0xd9, 0xef, 0x76, 0x4c, 0x9e, 0xe2, 0x10, 0xea, 0x57, 0x22, 0x76, 0x5f];
+    const ONE: [u8; 16] =
+        [0xe4, 0x52, 0x5c, 0x7b, 0x8c, 0xd8, 0xa7, 0x4d, 0xae, 0xb1, 0x53, 0x78, 0xd0, 0x29, 0x96, 0xd3];
+    const TOC: [u8; 16] =
+        [0xa1, 0x2f, 0xff, 0x43, 0xd9, 0xef, 0x76, 0x4c, 0x9e, 0xe2, 0x10, 0xea, 0x57, 0x22, 0x76, 0x5f];
     const JET: [&str; 7] = [
         "Jet 3 (Access 97)",
         "Jet 4 (Access 2000–2003)",
@@ -454,7 +455,10 @@ fn disk(b: &[u8], tail: &[u8], f: &mut Facts) -> Option<()> {
         f.kv("version", format!("{}.{}", v >> 16, v & 0xffff));
         if v >> 16 == 1 {
             f.both("virtual size", util::size(le(b, 368, 8)?));
-            f.kv("kind", pick(&[(1, "dynamic"), (2, "fixed"), (3, "undo"), (4, "differencing")], le(b, 76, 4)?, "type"));
+            f.kv(
+                "kind",
+                pick(&[(1, "dynamic"), (2, "fixed"), (3, "undo"), (4, "differencing")], le(b, 76, 4)?, "type"),
+            );
         }
     } else if let Some(k) = footer.or_else(|| b.starts_with(b"conectix").then_some(b)) {
         f.both("format", "VHD");
@@ -543,11 +547,14 @@ fn rom(b: &[u8], size: u64, ext: &str, f: &mut Facts) -> Option<()> {
         }
         f.lead(format!("mapper {mapper}"));
         f.kv("mapper", mapper.to_string());
-        f.kv("mirroring", match h[6] & 9 {
-            0 => "horizontal",
-            1 => "vertical",
-            _ => "four-screen",
-        });
+        f.kv(
+            "mirroring",
+            match h[6] & 9 {
+                0 => "horizontal",
+                1 => "vertical",
+                _ => "four-screen",
+            },
+        );
         f.kv("battery", if h[6] & 2 != 0 { "yes" } else { "no" });
         if h[6] & 4 != 0 {
             f.kv("trainer", "512 bytes");
@@ -560,11 +567,14 @@ fn rom(b: &[u8], size: u64, ext: &str, f: &mut Facts) -> Option<()> {
         f.kv("game code", text(&fixed[0x1b..0x1f]));
     } else if b.get(0x104..0x108) == Some(&[0xce, 0xed, 0x66, 0x66]) {
         let cgb = *b.get(0x143)?;
-        f.both("system", match cgb {
-            0xc0 => "Game Boy Color",
-            0x80 => "Game Boy (Color enhanced)",
-            _ => "Game Boy",
-        });
+        f.both(
+            "system",
+            match cgb {
+                0xc0 => "Game Boy Color",
+                0x80 => "Game Boy (Color enhanced)",
+                _ => "Game Boy",
+            },
+        );
         title(f, &b[0x134..if cgb & 0x80 != 0 { 0x13f } else { 0x144 }]);
         let (cart, rom, ram) = (*b.get(0x147)?, *b.get(0x148)?, *b.get(0x149)?);
         let cart = CARTS.iter().find(|(r, _)| r.contains(&cart)).map_or_else(|| format!("type {cart}"), |c| c.1.into());
@@ -618,11 +628,8 @@ fn blend(b: &[u8], f: &mut Facts) -> Option<()> {
     }
     let h = b.strip_prefix(b"BLENDER")?;
     // Blender 5 widened the header: its size and format, then four digits.
-    let (pointer, order, digits) = if h.first()?.is_ascii_digit() {
-        (b'-', *h.get(5)?, h.get(6..10)?)
-    } else {
-        (h[0], *h.get(1)?, h.get(2..5)?)
-    };
+    let (pointer, order, digits) =
+        if h.first()?.is_ascii_digit() { (b'-', *h.get(5)?, h.get(6..10)?) } else { (h[0], *h.get(1)?, h.get(2..5)?) };
     let v: u32 = std::str::from_utf8(digits).ok()?.parse().ok()?;
     f.both("saved by", format!("Blender {}.{}", v / 100, v % 100));
     f.kv("pointers", if pointer == b'_' { "32-bit" } else { "64-bit" });
@@ -815,7 +822,9 @@ fn mobi(b: &[u8], f: &mut Facts) -> Option<()> {
         return Some(());
     }
     let utf8 = be(b, r + 28, 4)? == 65001;
-    let decode = |raw: &[u8]| if utf8 { text(raw) } else { text(raw.iter().map(|c| char::from(*c)).collect::<String>().as_bytes()) };
+    let decode = |raw: &[u8]| {
+        if utf8 { text(raw) } else { text(raw.iter().map(|c| char::from(*c)).collect::<String>().as_bytes()) }
+    };
     let full = span(b, r.checked_add(usize::try_from(be(b, r + 84, 4)?).ok()?)?, be(b, r + 88, 4)?.min(1024));
     if let Some(full) = full.map(decode).filter(|t| !t.is_empty()) {
         f.lead[0] = full.clone();
@@ -1091,7 +1100,10 @@ fn dcm(b: &[u8], f: &mut Facts) -> Option<()> {
         return None;
     }
     let long = |vr: &[u8]| {
-        matches!(vr, b"OB" | b"OD" | b"OF" | b"OL" | b"OV" | b"OW" | b"SQ" | b"SV" | b"UC" | b"UN" | b"UR" | b"UT" | b"UV")
+        matches!(
+            vr,
+            b"OB" | b"OD" | b"OF" | b"OL" | b"OV" | b"OW" | b"SQ" | b"SV" | b"UC" | b"UN" | b"UR" | b"UT" | b"UV"
+        )
     };
     // `implicit`: the data set has no VRs. `walk`: it can be walked as it
     // lies (not deflated, not big-endian). `depth`: inside a sequence of
@@ -1157,7 +1169,15 @@ mod tests {
     }
 
     fn pyc_sample() -> Vec<u8> {
-        patch(16, &[(0, &3531u16.to_le_bytes()), (2, b"\r\n"), (8, &1_796_376_600u32.to_le_bytes()), (12, &2048u32.to_le_bytes())])
+        patch(
+            16,
+            &[
+                (0, &3531u16.to_le_bytes()),
+                (2, b"\r\n"),
+                (8, &1_796_376_600u32.to_le_bytes()),
+                (12, &2048u32.to_le_bytes()),
+            ],
+        )
     }
 
     #[test]
@@ -1216,7 +1236,8 @@ mod tests {
         zip.extend_from_slice(&patch(22, &[(0, b"PK\x05\x06"), (10, &7u16.to_le_bytes())]));
         let f = of("vsd", &zip);
         assert_eq!((f.lead[0].as_str(), kv(&f, "members")), ("a ZIP package", "7"));
-        let one = [0xe4, 0x52, 0x5c, 0x7b, 0x8c, 0xd8, 0xa7, 0x4d, 0xae, 0xb1, 0x53, 0x78, 0xd0, 0x29, 0x96, 0xd3, 0, 0, 0];
+        let one =
+            [0xe4, 0x52, 0x5c, 0x7b, 0x8c, 0xd8, 0xa7, 0x4d, 0xae, 0xb1, 0x53, 0x78, 0xd0, 0x29, 0x96, 0xd3, 0, 0, 0];
         assert_eq!(of("one", &one).lead, ["notebook section"]);
         // A compound file whose tables lie (a sector shift of 65535) is
         // named and no more: nothing shifts by what the file claims.
@@ -1276,7 +1297,10 @@ mod tests {
         assert_eq!((kv(&f, "trailer version"), kv(&f, "data fork")), ("4", "512 B"));
         assert!(of("dmg", &[0u8; 1024]).meta.is_empty(), "no trailer, no facts");
 
-        let xar = patch(28, &[(0, b"xar!"), (4, &[0, 28, 0, 1]), (8, &100u64.to_be_bytes()), (16, &4096u64.to_be_bytes()), (27, &[1])]);
+        let xar = patch(
+            28,
+            &[(0, b"xar!"), (4, &[0, 28, 0, 1]), (8, &100u64.to_be_bytes()), (16, &4096u64.to_be_bytes()), (27, &[1])],
+        );
         let f = of("pkg", &xar);
         assert_eq!(f.lead, ["xar archive version 1"]);
         assert_eq!((kv(&f, "table of contents"), kv(&f, "checksum")), ("4.0 KB (100 B packed)", "SHA-1"));
@@ -1288,7 +1312,8 @@ mod tests {
         assert_eq!(f.lead, ["squashfs 4.0", "xz", "12 inodes"]);
         assert_eq!(kv(&f, "block size"), "128.0 KB");
 
-        let mut wim = patch(208, &[(0, b"MSWIM\0\0\0"), (12, &0x10d00u32.to_le_bytes()), (16, &0x4_0002u32.to_le_bytes())]);
+        let mut wim =
+            patch(208, &[(0, b"MSWIM\0\0\0"), (12, &0x10d00u32.to_le_bytes()), (16, &0x4_0002u32.to_le_bytes())]);
         wim[40] = 1;
         wim[42] = 1;
         wim[44] = 2;
@@ -1328,7 +1353,15 @@ mod tests {
         let f = of("vhd", &x);
         assert_eq!((f.lead[0].as_str(), kv(&f, "creator")), ("VHDX", "QEMU v9"));
 
-        let mut d = patch(400, &[(0, b"<<< Oracle VM VirtualBox Disk Image >>>\n"), (64, &[0x7f, 0x10, 0xda, 0xbe]), (70, &[1]), (76, &[1])]);
+        let mut d = patch(
+            400,
+            &[
+                (0, b"<<< Oracle VM VirtualBox Disk Image >>>\n"),
+                (64, &[0x7f, 0x10, 0xda, 0xbe]),
+                (70, &[1]),
+                (76, &[1]),
+            ],
+        );
         d[368..376].copy_from_slice(&(8u64 << 20).to_le_bytes());
         let f = of("vhd", &d);
         assert_eq!(f.lead, ["VDI", "8.0 MB"]);
@@ -1360,7 +1393,8 @@ mod tests {
         assert_eq!(f.lead, ["Game Boy", "TETRIS", "MBC3"]);
         assert_eq!((kv(&f, "rom size"), kv(&f, "ram size")), ("128.0 KB", "32.0 KB"));
 
-        let gba = patch(0xc0, &[(4, &[0x24, 0xff, 0xae, 0x51]), (0xa0, b"GAME TITLE"), (0xac, b"ABCE01"), (0xb2, &[0x96])]);
+        let gba =
+            patch(0xc0, &[(4, &[0x24, 0xff, 0xae, 0x51]), (0xa0, b"GAME TITLE"), (0xac, b"ABCE01"), (0xb2, &[0x96])]);
         let f = of("rom", &gba);
         assert_eq!(f.lead, ["Game Boy Advance", "GAME TITLE"]);
         assert_eq!((kv(&f, "game code"), kv(&f, "maker code")), ("ABCE", "01"));
@@ -1376,7 +1410,8 @@ mod tests {
         assert_eq!(f.lead, ["Nintendo DS", "DS GAME"]);
         assert_eq!(kv(&f, "capacity"), "16.0 MB");
 
-        let snes = patch(0x8000, &[(0x7fc0, b"SUPER GAME"), (0x7fd5, &[0x30, 0, 9]), (0x7fdc, &[0x34, 0x12, 0xcb, 0xed])]);
+        let snes =
+            patch(0x8000, &[(0x7fc0, b"SUPER GAME"), (0x7fd5, &[0x30, 0, 9]), (0x7fdc, &[0x34, 0x12, 0xcb, 0xed])]);
         let f = of("rom", &snes);
         assert_eq!(f.lead, ["SNES", "SUPER GAME"]);
         assert_eq!((kv(&f, "mapping"), kv(&f, "rom size")), ("LoROM, fast", "512.0 KB"));
@@ -1413,7 +1448,10 @@ mod tests {
         let mut fbx = b"Kaydara FBX Binary  \0\x1a\0".to_vec();
         fbx.extend_from_slice(&7400u32.to_le_bytes());
         assert_eq!(of("fbx", &fbx).lead, ["FBX 7.4"]);
-        assert_eq!(of("fbx", b"; FBX 7.3.0 project file\nFBXHeaderExtension: {\n FBXVersion: 7300\n").lead, ["ASCII", "FBX 7.3"]);
+        assert_eq!(
+            of("fbx", b"; FBX 7.3.0 project file\nFBXHeaderExtension: {\n FBXVersion: 7300\n").lead,
+            ["ASCII", "FBX 7.3"]
+        );
 
         let mut skp = Vec::new();
         for s in ["SketchUp Model", "{8.0.4811}"] {
@@ -1440,7 +1478,10 @@ mod tests {
         let f = of("djvu", &djvu_sample());
         assert_eq!(f.lead, ["2 pages"]);
         assert_eq!((kv(&f, "page size"), kv(&f, "resolution")), ("2550 × 3300 px", "300 dpi"));
-        assert_eq!(f.sections.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(), ["DIRM", "FORM (DJVU)", "FORM (DJVU)"]);
+        assert_eq!(
+            f.sections.iter().map(|s| s.name.as_str()).collect::<Vec<_>>(),
+            ["DIRM", "FORM (DJVU)", "FORM (DJVU)"]
+        );
         // Cut before its second page: the directory's count is all it says.
         assert_eq!(of("djvu", &djvu_sample()[..70]).lead, ["2 component files"]);
         let one = b"AT&TFORM\0\0\0\x16DJVUINFO\0\0\0\x0a\0\x64\0\xc8\x18\0\x96\0\x16\x01";
@@ -1517,7 +1558,8 @@ mod tests {
     }
 
     fn pcap_sample() -> Vec<u8> {
-        let mut b = patch(24, &[(0, &[0xd4, 0xc3, 0xb2, 0xa1]), (4, &[2, 0, 4, 0]), (16, &[0xff, 0xff, 0, 0]), (20, &[1])]);
+        let mut b =
+            patch(24, &[(0, &[0xd4, 0xc3, 0xb2, 0xa1]), (4, &[2, 0, 4, 0]), (16, &[0xff, 0xff, 0, 0]), (20, &[1])]);
         for secs in [1_796_376_600u32, 1_796_376_660] {
             b.extend_from_slice(&secs.to_le_bytes());
             b.extend_from_slice(&[0, 0, 0, 0, 4, 0, 0, 0, 4, 0, 0, 0, 1, 2, 3, 4]);
@@ -1546,7 +1588,10 @@ mod tests {
         let f = of("pcap", &pcap_sample());
         assert_eq!(f.lead, ["2 packets", "Ethernet"]);
         assert_eq!((kv(&f, "format"), kv(&f, "timestamps")), ("pcap 2.4", "microseconds"));
-        assert_eq!((kv(&f, "first packet"), kv(&f, "last packet")), ("2026-12-04 09:30:00 UTC", "2026-12-04 09:31:00 UTC"));
+        assert_eq!(
+            (kv(&f, "first packet"), kv(&f, "last packet")),
+            ("2026-12-04 09:30:00 UTC", "2026-12-04 09:31:00 UTC")
+        );
         // A longer file than the bytes read: the count is a floor, and says so.
         let b = pcap_sample();
         let f = facts("pcap", Bytes { head: &b, tail: &[], size: 1 << 30 }, "pcap");
@@ -1587,7 +1632,9 @@ mod tests {
 
     #[test]
     fn a_dicom_says_its_image_and_never_its_patient() {
-        for (uid, name) in [("1.2.840.10008.1.2.1", "Explicit VR Little Endian"), ("1.2.840.10008.1.2", "Implicit VR Little Endian")] {
+        for (uid, name) in
+            [("1.2.840.10008.1.2.1", "Explicit VR Little Endian"), ("1.2.840.10008.1.2", "Implicit VR Little Endian")]
+        {
             let f = of("dcm", &dcm_sample(uid));
             assert_eq!(f.lead, ["CT", "256 × 512 px"], "{uid}");
             assert_eq!(kv(&f, "transfer syntax"), format!("{name} ({uid})"));

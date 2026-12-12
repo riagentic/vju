@@ -101,3 +101,19 @@ path = "../readers/src/bin/vcard.rs"
 [[bin]]
 name = "view-read-pdf"
 path = "../readers/src/bin/pdf.rs"
+
+[[bin]]
+name = "view-read-geo"
+path = "../readers/src/bin/geo.rs"
+
+[[bin]]
+name = "view-read-sci"
+path = "../readers/src/bin/sci.rs"
+
+[[bin]]
+name = "view-read-game"
+path = "../readers/src/bin/game.rs"
+
+[[bin]]
+name = "view-read-mail"
+path = "../readers/src/bin/mail.rs"

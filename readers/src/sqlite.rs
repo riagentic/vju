@@ -66,7 +66,8 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         .meta("encoding", encoding)
         .meta("change counter", be32(24).to_string())
         .meta("user version", be32(60).to_string());
-    if let Some(app) = std::str::from_utf8(&head[68..72]).ok().filter(|a| a.bytes().all(|b| b.is_ascii_alphanumeric())) {
+    if let Some(app) = std::str::from_utf8(&head[68..72]).ok().filter(|a| a.bytes().all(|b| b.is_ascii_alphanumeric()))
+    {
         doc = doc.meta("application id", app);
     }
     // The library version that last wrote it: X.Y.Z as X*1e6 + Y*1e3 + Z.
@@ -80,7 +81,14 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     if write_version == 2 {
         doc = doc.note("a WAL database: changes still in its -wal file are not in this file yet");
     }
-    let mut db = Db { file, page_size, usable, pages: size.div_ceil(page_size as u64) as usize, budget: PAGE_BUDGET, utf16: be32(56) };
+    let mut db = Db {
+        file,
+        page_size,
+        usable,
+        pages: size.div_ceil(page_size as u64) as usize,
+        budget: PAGE_BUDGET,
+        utf16: be32(56),
+    };
     // The schema is a table like any other, rooted at page 1.
     let mut objects: Vec<Object> = Vec::new();
     db.walk(1, &mut |_, values| {
@@ -123,15 +131,25 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
             rows.len() < SAMPLE
         });
         partial |= !walked.whole;
-        let count = if walked.whole { util::counted(walked.rows, "row", "rows") } else { format!("more than {} rows", walked.rows) };
-        nodes.push(Node::new(0, format!("table {}", o.name), format!("{count} · {}", util::counted(columns.len(), "column", "columns"))));
+        let count = if walked.whole {
+            util::counted(walked.rows, "row", "rows")
+        } else {
+            format!("more than {} rows", walked.rows)
+        };
+        nodes.push(Node::new(
+            0,
+            format!("table {}", o.name),
+            format!("{count} · {}", util::counted(columns.len(), "column", "columns")),
+        ));
         nodes.extend(columns.iter().map(|(name, kind)| Node::new(1, name.clone(), kind.clone())));
         nodes.extend(rows.into_iter().enumerate().map(|(i, row)| Node::new(1, format!("row {}", i + 1), row)));
     }
     nodes.truncate(NODE_CAP);
     let count = |kind: &str| objects.iter().filter(|o| o.kind == kind).count();
     let mut parts = vec![util::counted(count("table"), "table", "tables")];
-    for (kind, one, many) in [("view", "view", "views"), ("index", "index", "indexes"), ("trigger", "trigger", "triggers")] {
+    for (kind, one, many) in
+        [("view", "view", "views"), ("index", "index", "indexes"), ("trigger", "trigger", "triggers")]
+    {
         doc = doc.meta(many, count(kind).to_string());
         if count(kind) > 0 {
             parts.push(util::counted(count(kind), one, many));
@@ -251,7 +269,11 @@ impl Db {
             found.rows += if leaf || index { cells } else { 0 };
             if !leaf || wanted {
                 // A leaf read whole, or an interior page: its cells are needed.
-                let page = if page.len() < self.page_size && !leaf { self.page(n, self.page_size).unwrap_or(page) } else { page };
+                let page = if page.len() < self.page_size && !leaf {
+                    self.page(n, self.page_size).unwrap_or(page)
+                } else {
+                    page
+                };
                 let pointers = at + if leaf { 8 } else { 12 };
                 let mut kids = Vec::new();
                 for i in 0..cells.min(self.page_size / 2) {
@@ -347,13 +369,19 @@ impl Db {
                 9 => Value::Int(1),
                 1..=6 if raw.len() == len => {
                     // Big-endian, signed: the first byte carries the sign.
-                    Value::Int(raw.iter().fold(if raw[0] & 0x80 != 0 { -1i64 } else { 0 }, |a, b| a << 8 | i64::from(*b)))
+                    Value::Int(
+                        raw.iter().fold(if raw[0] & 0x80 != 0 { -1i64 } else { 0 }, |a, b| a << 8 | i64::from(*b)),
+                    )
                 }
                 7 if raw.len() == 8 => Value::Real(f64::from_be_bytes(raw.try_into().unwrap_or_default())),
                 n if n >= 12 && n % 2 == 0 => Value::Blob(len),
                 n if n >= 13 => Value::Text(match self.utf16 {
-                    2 => String::from_utf16_lossy(&raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>()),
-                    3 => String::from_utf16_lossy(&raw.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect::<Vec<_>>()),
+                    2 => String::from_utf16_lossy(
+                        &raw.as_chunks::<2>().0.iter().map(|c| u16::from_le_bytes(*c)).collect::<Vec<_>>(),
+                    ),
+                    3 => String::from_utf16_lossy(
+                        &raw.as_chunks::<2>().0.iter().map(|c| u16::from_be_bytes(*c)).collect::<Vec<_>>(),
+                    ),
                     _ => String::from_utf8_lossy(raw).into_owned(),
                 }),
                 _ => Value::Null,
@@ -459,10 +487,13 @@ mod tests {
 
     /// A record: a header of serial types (each a varint), then the values.
     fn record(values: &[(u64, &[u8])]) -> Vec<u8> {
-        let kinds: Vec<u8> = values
-            .iter()
-            .flat_map(|(kind, _)| if *kind < 128 { vec![*kind as u8] } else { vec![0x80 | (kind >> 7) as u8, (kind & 0x7f) as u8] })
-            .collect();
+        let kinds: Vec<u8> =
+            values
+                .iter()
+                .flat_map(|(kind, _)| {
+                    if *kind < 128 { vec![*kind as u8] } else { vec![0x80 | (kind >> 7) as u8, (kind & 0x7f) as u8] }
+                })
+                .collect();
         let mut out = vec![kinds.len() as u8 + 1];
         out.extend(kinds);
         out.extend(values.iter().flat_map(|(_, raw)| raw.iter().copied()));
@@ -498,7 +529,10 @@ mod tests {
         one[16..18].copy_from_slice(&512u16.to_be_bytes());
         one[18..20].copy_from_slice(&[1, 1]);
         one[56..60].copy_from_slice(&1u32.to_be_bytes());
-        let two = leaf(0, &[record(&[(0, &[]), text("Ada"), (1, &[36])]), record(&[(0, &[]), text("Bob"), (2, &[0xff, 0xfe])])]);
+        let two = leaf(
+            0,
+            &[record(&[(0, &[]), text("Ada"), (1, &[36])]), record(&[(0, &[]), text("Bob"), (2, &[0xff, 0xfe])])],
+        );
         [one, two].concat()
     }
 
@@ -508,7 +542,8 @@ mod tests {
         let doc = read(&p, Some("sqlite")).unwrap();
         assert_eq!(doc.summary, "SQLite database · 1 table");
         let Body::Tree { nodes } = &doc.body else { panic!("not a tree") };
-        let flat: Vec<(usize, &str, &str)> = nodes.iter().map(|n| (n.depth, n.label.as_str(), n.value.as_str())).collect();
+        let flat: Vec<(usize, &str, &str)> =
+            nodes.iter().map(|n| (n.depth, n.label.as_str(), n.value.as_str())).collect();
         assert_eq!(
             flat,
             [

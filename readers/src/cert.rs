@@ -42,9 +42,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let fmt = registry::by_id(&id).unwrap_or_else(|| registry::by_id("pem").unwrap());
     let bytes = crate::read_file(path)?;
     let mut doc = fmt.doc(path).meta("size", util::size(bytes.len() as u64));
-    let now = std::time::SystemTime::now()
-        .duration_since(std::time::UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64);
+    let now = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64);
     let text = String::from_utf8_lossy(&bytes);
     let mut found = pem_blocks(&text, now);
     if found.is_empty() {
@@ -88,7 +86,11 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let summary = if found.len() == 1 && !first.title.is_empty() {
         // A label that already says the kind (`SSH public key`) says it once.
         let said = fmt.label().to_lowercase().contains(&first.kind.to_lowercase());
-        if said { format!("{} · {}", fmt.label(), first.title) } else { format!("{} · {} · {}", fmt.label(), first.kind, first.title) }
+        if said {
+            format!("{} · {}", fmt.label(), first.title)
+        } else {
+            format!("{} · {} · {}", fmt.label(), first.kind, first.title)
+        }
     } else {
         format!("{} · {counted}", fmt.label())
     };
@@ -143,9 +145,13 @@ fn pem_blocks(text: &str, now: i64) -> Vec<Found> {
             continue;
         };
         out.push(match label {
-            _ if label.starts_with("PGP ") => pgp(&raw).unwrap_or_else(|| Found::new("PGP block", label.to_lowercase())),
+            _ if label.starts_with("PGP ") => {
+                pgp(&raw).unwrap_or_else(|| Found::new("PGP block", label.to_lowercase()))
+            }
             "OPENSSH PRIVATE KEY" => openssh_private(&raw),
-            _ if locked => Found::new("private key", "encrypted").field("protection", "a passphrase (legacy PEM encryption)"),
+            _ if locked => {
+                Found::new("private key", "encrypted").field("protection", "a passphrase (legacy PEM encryption)")
+            }
             _ => der(&raw, now).unwrap_or_else(|| Found::new("PEM block", label.to_lowercase())),
         });
     }
@@ -325,9 +331,8 @@ fn key_kind(algorithm: Tlv<'_>, modulus_in: Option<&[u8]>, modulus_at: usize) ->
     let Some(alg) = parts.first().filter(|a| a.tag == 0x06) else { return "unknown".into() };
     match named(alg.body).as_str() {
         "RSA" | "RSA-PSS" => {
-            let modulus = modulus_in
-                .and_then(tlv)
-                .and_then(|(seq, _)| children(seq.body).get(modulus_at).map(|m| bits(m.body)));
+            let modulus =
+                modulus_in.and_then(tlv).and_then(|(seq, _)| children(seq.body).get(modulus_at).map(|m| bits(m.body)));
             modulus.map_or("RSA".into(), |n| format!("RSA {n}-bit"))
         }
         "EC" => match parts.get(1).filter(|p| p.tag == 0x06) {
@@ -361,9 +366,12 @@ fn extensions(list: Tlv<'_>, mut f: Found) -> Found {
                     .iter()
                     .filter_map(|n| match n.tag {
                         0x81 | 0x82 | 0x86 => Some(String::from_utf8_lossy(n.body).into_owned()),
-                        0x87 if n.body.len() == 4 => Some(n.body.iter().map(u8::to_string).collect::<Vec<_>>().join(".")),
+                        0x87 if n.body.len() == 4 => {
+                            Some(n.body.iter().map(u8::to_string).collect::<Vec<_>>().join("."))
+                        }
                         0x87 if n.body.len() == 16 => {
-                            let groups = n.body.as_chunks::<2>().0.iter().map(|c| format!("{:x}", u16::from_be_bytes(*c)));
+                            let groups =
+                                n.body.as_chunks::<2>().0.iter().map(|c| format!("{:x}", u16::from_be_bytes(*c)));
                             Some(groups.collect::<Vec<_>>().join(":"))
                         }
                         _ => None,
@@ -492,11 +500,13 @@ fn der(b: &[u8], now: i64) -> Option<Found> {
             Some(found)
         }
         // PKCS#12: what it holds is locked by its password.
-        ([0x02, 0x30, ..], _) if parts[0].body == [3] && children(parts[1].body).first().is_some_and(|t| t.tag == 0x06) => {
-            Some(Found::new("PKCS#12 bundle", "locked").field(
-                "contents",
-                "certificates and private keys, encrypted under its password",
-            ))
+        ([0x02, 0x30, ..], _)
+            if parts[0].body == [3] && children(parts[1].body).first().is_some_and(|t| t.tag == 0x06) =>
+        {
+            Some(
+                Found::new("PKCS#12 bundle", "locked")
+                    .field("contents", "certificates and private keys, encrypted under its password"),
+            )
         }
         // PKCS#8 private key: version, algorithm, the key in an OCTET STRING.
         ([0x02, 0x30, 0x04, ..], _) => {
@@ -588,10 +598,15 @@ fn openssh_private(raw: &[u8]) -> Found {
         .strip_prefix(b"openssh-key-v1\0")
         .and_then(|b| b.get(fields.iter().take(3).map(|f| f.len() + 4).sum::<usize>() + 4..))
         .and_then(|b| ssh_fields(b).first().copied());
-    let mut found = Found::new("private key", public.map_or("OpenSSH".into(), ssh_kind)).field("form", "OpenSSH").field(
-        "protection",
-        if cipher == "none" { "none: the key is not encrypted".to_string() } else { format!("a passphrase ({cipher})") },
-    );
+    let mut found =
+        Found::new("private key", public.map_or("OpenSSH".into(), ssh_kind)).field("form", "OpenSSH").field(
+            "protection",
+            if cipher == "none" {
+                "none: the key is not encrypted".to_string()
+            } else {
+                format!("a passphrase ({cipher})")
+            },
+        );
     if let Some(public) = public {
         found = found.field("fingerprint", ssh_fingerprint(public));
     }
@@ -770,7 +785,8 @@ mod tests {
 
     /// An EC P-256 key's SubjectPublicKeyInfo.
     fn ec_key() -> Vec<u8> {
-        let alg = seq(&[el(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 2, 1]), el(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7])]);
+        let alg =
+            seq(&[el(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 2, 1]), el(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 3, 1, 7])]);
         seq(&[alg, el(0x03, &[0, 4, 1, 2, 3])])
     }
 
@@ -778,7 +794,10 @@ mod tests {
     /// the DNS name `example.org`.
     fn certificate(issuer: &str, subject: &str, to: &str) -> Vec<u8> {
         let alg = seq(&[el(0x06, &[0x2a, 0x86, 0x48, 0xce, 0x3d, 4, 3, 2])]);
-        let san = seq(&[el(0x06, &[0x55, 0x1d, 0x11]), el(0x04, &seq(&[el(0x82, b"example.org"), el(0x87, &[10, 0, 0, 1])]))]);
+        let san = seq(&[
+            el(0x06, &[0x55, 0x1d, 0x11]),
+            el(0x04, &seq(&[el(0x82, b"example.org"), el(0x87, &[10, 0, 0, 1])])),
+        ]);
         let ca = seq(&[el(0x06, &[0x55, 0x1d, 0x13]), el(0x01, &[0xff]), el(0x04, &seq(&[el(0x01, &[0xff])]))]);
         let tbs = seq(&[
             el(0xa0, &el(0x02, &[2])),
@@ -855,7 +874,8 @@ mod tests {
         assert_eq!((f.kind, f.title.as_str()), ("private key", "RSA 16-bit"));
         assert!(f.fields.iter().all(|(_, v)| !v.contains("ff")), "{:?}", f.fields);
         // A public key; a SEC1 EC key with its curve; a locked PKCS#12.
-        let f = der(&seq(&[rsa, el(0x03, &[&[0u8][..], &seq(&[el(0x02, &[0x7f, 0xff]), el(0x02, &[3])])].concat())]), NOW);
+        let f =
+            der(&seq(&[rsa, el(0x03, &[&[0u8][..], &seq(&[el(0x02, &[0x7f, 0xff]), el(0x02, &[3])])].concat())]), NOW);
         assert_eq!(f.unwrap().title, "RSA 15-bit");
         let curve = el(0xa0, &el(0x06, &[0x2b, 0x81, 0x04, 0, 0x22]));
         assert_eq!(der(&seq(&[el(0x02, &[1]), el(0x04, &[9; 4]), curve]), NOW).unwrap().title, "EC P-384");
@@ -872,7 +892,10 @@ mod tests {
         let line = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA me@host";
         let keys = ssh_keys(&format!("# a comment\n{line}\nno key here\n"));
         assert_eq!(keys.len(), 1);
-        assert_eq!((keys[0].kind, keys[0].title.as_str(), get(&keys[0], "comment")), ("SSH public key", "Ed25519", "me@host"));
+        assert_eq!(
+            (keys[0].kind, keys[0].title.as_str(), get(&keys[0], "comment")),
+            ("SSH public key", "Ed25519", "me@host")
+        );
         assert!(get(&keys[0], "fingerprint").starts_with("SHA256:"));
         // A PGP public key packet (v4 RSA 2048, made at second 1) and a user.
         let mut packets = vec![0xc6, 8, 4, 0, 0, 0, 1, 1, 8, 0];

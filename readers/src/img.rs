@@ -65,10 +65,9 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                 .summary(format!("{} · {w} × {h} · decoded", fmt.label()))
                 .note("decoded to PNG for the window")
                 .body(Body::Image { src: aio_local(&png), width: w, height: h, frames: 1 }),
-            Err(e) => doc.note(format!("cannot read its pixels: {e}")).body(Body::unsupported(format!(
-                "{}: no preview is available ({e})",
-                fmt.label()
-            ))),
+            Err(e) => doc
+                .note(format!("cannot read its pixels: {e}"))
+                .body(Body::unsupported(format!("{}: no preview is available ({e})", fmt.label()))),
         });
     }
     // An Apple icon holds the same picture at several sizes: the largest
@@ -124,7 +123,12 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                         doc = doc.meta("frames", frames.to_string());
                         summary = format!("{summary} · {frames} frames");
                     }
-                    return Ok(doc.summary(summary).body(Body::Image { src: aio_local(path), width: w, height: h, frames }));
+                    return Ok(doc.summary(summary).body(Body::Image {
+                        src: aio_local(path),
+                        width: w,
+                        height: h,
+                        frames,
+                    }));
                 }
                 if (w as u64) * (h as u64) > PIXEL_CAP {
                     return Ok(doc.body(Body::unsupported(past_cap(w, h, fmt.label()))));
@@ -219,7 +223,8 @@ fn dds_image(path: &Path) -> Result<image::DynamicImage, String> {
     if b.len() < 128 || &b[..4] != b"DDS " {
         return Err("not a DDS file".into());
     }
-    let at = |at: usize| -> u32 { b.get(at..at + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]])).unwrap_or(0) };
+    let at =
+        |at: usize| -> u32 { b.get(at..at + 4).map(|s| u32::from_le_bytes([s[0], s[1], s[2], s[3]])).unwrap_or(0) };
     let fourcc = &b[84..88];
     if matches!(fourcc, b"DXT1" | b"DXT3" | b"DXT5" | b"DX10") {
         let file = std::fs::File::open(path).map_err(|e| e.to_string())?;
@@ -294,7 +299,8 @@ fn decode_png(path: &Path, id: &str) -> Result<Vec<u8>, String> {
 fn psd_image(b: &[u8]) -> Result<image::DynamicImage, String> {
     let cut = || "the file is cut".to_string();
     let be16 = |at: usize| b.get(at..at + 2).map(|s| u16::from_be_bytes([s[0], s[1]]) as usize).ok_or_else(cut);
-    let be32 = |at: usize| b.get(at..at + 4).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as usize).ok_or_else(cut);
+    let be32 =
+        |at: usize| b.get(at..at + 4).map(|s| u32::from_be_bytes([s[0], s[1], s[2], s[3]]) as usize).ok_or_else(cut);
     if b.get(..4) != Some(b"8BPS") {
         return Err("not a Photoshop file".into());
     }
@@ -447,7 +453,10 @@ fn exif(head: &[u8]) -> (Vec<(&'static str, String)>, bool) {
         at += 2 + len.max(2);
     };
     let little = tiff.starts_with(b"II");
-    let u16_at = |at: usize| tiff.get(at..at + 2).map(|s| if little { u16::from_le_bytes([s[0], s[1]]) } else { u16::from_be_bytes([s[0], s[1]]) });
+    let u16_at = |at: usize| {
+        tiff.get(at..at + 2)
+            .map(|s| if little { u16::from_le_bytes([s[0], s[1]]) } else { u16::from_be_bytes([s[0], s[1]]) })
+    };
     let u32_at = |at: usize| {
         let s: [u8; 4] = tiff.get(at..at + 4)?.try_into().ok()?;
         Some(if little { u32::from_le_bytes(s) } else { u32::from_be_bytes(s) })
@@ -490,9 +499,11 @@ fn exif(head: &[u8]) -> (Vec<(&'static str, String)>, bool) {
         match tag {
             0x9003 => facts.extend(text(value, count).map(|v| ("taken", v))),
             0xa434 => facts.extend(text(value, count).map(|v| ("lens", v))),
-            0x829a => facts.extend(ratio(value).filter(|s| *s > 0.0).map(|s| {
-                ("exposure", if s < 1.0 { format!("1/{:.0} s", 1.0 / s) } else { format!("{s} s") })
-            })),
+            0x829a => facts.extend(
+                ratio(value)
+                    .filter(|s| *s > 0.0)
+                    .map(|s| ("exposure", if s < 1.0 { format!("1/{:.0} s", 1.0 / s) } else { format!("{s} s") })),
+            ),
             0x829d => facts.extend(ratio(value).map(|f| ("aperture", format!("f/{f:.1}")))),
             0x8827 => facts.extend(u16_at(value).map(|iso| ("ISO", iso.to_string()))),
             0x920a => facts.extend(ratio(value).map(|mm| ("focal length", format!("{mm:.0} mm")))),
@@ -613,9 +624,7 @@ fn gif_frames<R: BufRead>(r: &mut R) -> u32 {
                 }
                 // The local colour table, then the LZW minimum code size,
                 // then the pixels' sub-blocks to their 0.
-                skip_bytes(r, table(desc[8])).is_err()
-                    || skip_bytes(r, 1).is_err()
-                    || skip_blocks(r).is_err()
+                skip_bytes(r, table(desc[8])).is_err() || skip_bytes(r, 1).is_err() || skip_blocks(r).is_err()
             }
             0x21 => skip_bytes(r, 1).is_err() || skip_blocks(r).is_err(), // the label, then its sub-blocks
             _ => break,
@@ -640,7 +649,8 @@ fn svg_size(text: &str) -> Option<(u32, u32)> {
         let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
         rest[1..].split(quote).next()
     };
-    let px = |v: &str| v.trim().trim_end_matches("px").parse::<f64>().ok().filter(|n| *n >= 1.0).map(|n| n.round() as u32);
+    let px =
+        |v: &str| v.trim().trim_end_matches("px").parse::<f64>().ok().filter(|n| *n >= 1.0).map(|n| n.round() as u32);
     if let (Some(w), Some(h)) = (attr("width=").and_then(px), attr("height=").and_then(px)) {
         return Some((w, h));
     }
@@ -844,7 +854,10 @@ mod tests {
         let px = |img: &image::DynamicImage, x, y| img.to_rgba8().get_pixel(x, y).0;
         let raw = psd(3, 3, 0, &[255, 0, 0, 0, 0, 255, 0, 0, 0, 0, 255, 0]);
         let img = psd_image(&raw).unwrap();
-        assert_eq!((px(&img, 0, 0), px(&img, 1, 0), px(&img, 0, 1)), ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255]));
+        assert_eq!(
+            (px(&img, 0, 0), px(&img, 1, 0), px(&img, 0, 1)),
+            ([255, 0, 0, 255], [0, 255, 0, 255], [0, 0, 255, 255])
+        );
         // The same, packed: each row's length, then the rows — two bytes
         // as they are (`1, a, b`) or one byte twice (`0xff, a`).
         let mut packed = [3u16, 2, 3, 2, 2, 3].iter().flat_map(|n| n.to_be_bytes()).collect::<Vec<u8>>();

@@ -28,7 +28,8 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
             lead = &["type", "machine"];
             // An AppImage is an ELF whose padding says which payload follows.
             if let Some(kind) = head.get(8..11).filter(|m| id == "appimage" && m.starts_with(b"AI")) {
-                let payload = pick(&[(1, "type 1 (ISO 9660 payload)"), (2, "type 2 (squashfs payload)")], kind[2].into(), "type");
+                let payload =
+                    pick(&[(1, "type 1 (ISO 9660 payload)"), (2, "type 2 (squashfs payload)")], kind[2].into(), "type");
                 f.meta.insert(0, ("appimage".into(), payload));
                 lead = &["appimage", "machine"];
             }
@@ -143,14 +144,18 @@ fn elf(f: Bytes, out: &mut Vec<(String, String)>, sections: &mut Vec<Section>) {
             _ => {}
         }
     }
-    put(out, "type", match kind {
-        1 => "relocatable object",
-        2 => "executable",
-        3 if interp.is_some() => "position-independent executable",
-        3 => "shared object",
-        4 => "core dump",
-        _ => "ELF",
-    });
+    put(
+        out,
+        "type",
+        match kind {
+            1 => "relocatable object",
+            2 => "executable",
+            3 if interp.is_some() => "position-independent executable",
+            3 => "shared object",
+            4 => "core dump",
+            _ => "ELF",
+        },
+    );
     put(out, "machine", named(&ELF_MACHINES, machine).unwrap_or("unknown"));
     let class = match b[4] {
         1 => "32-bit",
@@ -169,7 +174,8 @@ fn elf(f: Bytes, out: &mut Vec<(String, String)>, sections: &mut Vec<Section>) {
     // offset a corrupt header could lie about is checked, so a cut or
     // flipped file shows fewer sections, never panics.
     let size = if wide { 64 } else { 40 };
-    let header = |i: u64| f.at(shoff.saturating_add(i.saturating_mul(shentsize)), size).filter(|_| shentsize >= size as u64);
+    let header =
+        |i: u64| f.at(shoff.saturating_add(i.saturating_mul(shentsize)), size).filter(|_| shentsize >= size as u64);
     let span = |r: &[u8]| if wide { (row(r, 24, 8), row(r, 32, 8)) } else { (row(r, 16, 4), row(r, 20, 4)) };
     let names = header(shstrndx).filter(|_| shstrndx < shnum).and_then(|r| {
         let (off, len) = span(r);
@@ -247,18 +253,23 @@ fn pe(b: &[u8], out: &mut Vec<(String, String)>, sections: &mut Vec<Section>) ->
     // The stub's own pointer first; else a look through the headers'
     // first kilobytes, never the whole file.
     let Some(pe) = stub.filter(|at| signed(at, b"PE\0\0")).or_else(|| find(&b[..b.len().min(4096)], b"PE\0\0")) else {
-        put(out, "type", match stub {
-            _ if !b.starts_with(b"MZ") => "DOS program or raw code (no MZ header)",
-            Some(at) if signed(&at, b"NE") => "16-bit Windows executable (NE)",
-            Some(at) if signed(&at, b"LE") || signed(&at, b"LX") => "OS/2 or VxD executable (LE/LX)",
-            _ => "DOS executable (no PE header)",
-        });
+        put(
+            out,
+            "type",
+            match stub {
+                _ if !b.starts_with(b"MZ") => "DOS program or raw code (no MZ header)",
+                Some(at) if signed(&at, b"NE") => "16-bit Windows executable (NE)",
+                Some(at) if signed(&at, b"LE") || signed(&at, b"LX") => "OS/2 or VxD executable (LE/LX)",
+                _ => "DOS executable (no PE header)",
+            },
+        );
         return true;
     };
     let coff = pe + 4;
     let Some(h) = b.get(coff..coff.saturating_add(20)) else { return true };
     let field = |at: usize, len: usize| le(h, at, len).unwrap_or(0);
-    let (machine, count, stamp, opt_size, chars) = (field(0, 2), field(2, 2), field(4, 4), field(16, 2) as usize, field(18, 2));
+    let (machine, count, stamp, opt_size, chars) =
+        (field(0, 2), field(2, 2), field(4, 4), field(16, 2) as usize, field(18, 2));
     // The optional header, as much of it as the file holds.
     let opt = &b[coff + 20..(coff + 20 + opt_size).min(b.len())];
     let (magic, subsystem) = (le(opt, 0, 2), le(opt, 68, 2));
@@ -266,15 +277,23 @@ fn pe(b: &[u8], out: &mut Vec<(String, String)>, sections: &mut Vec<Section>) ->
     // .NET: the 15th data directory (the CLR header) is present and set.
     let (dirs, clr) = if plus { (108, 224) } else { (92, 208) };
     let dotnet = le(opt, dirs, 4).is_some_and(|n| n > 14) && le(opt, clr, 4).is_some_and(|rva| rva != 0);
-    put(out, "type", match subsystem {
-        _ if chars & 0x2000 != 0 => "DLL library",
-        Some(1) => "Windows driver or native executable",
-        Some(10..=13) => "EFI executable",
-        _ => "Windows executable",
-    });
+    put(
+        out,
+        "type",
+        match subsystem {
+            _ if chars & 0x2000 != 0 => "DLL library",
+            Some(1) => "Windows driver or native executable",
+            Some(10..=13) => "EFI executable",
+            _ => "Windows executable",
+        },
+    );
     put(out, "machine", named(&PE_MACHINES, machine).unwrap_or("unknown"));
     if let Some(magic) = magic {
-        put(out, "format", pick(&[(0x10b, "PE32"), (0x20b, "PE32+ (64-bit)"), (0x107, "ROM image")], magic, "optional header"));
+        put(
+            out,
+            "format",
+            pick(&[(0x10b, "PE32"), (0x20b, "PE32+ (64-bit)"), (0x107, "ROM image")], magic, "optional header"),
+        );
     }
     if let Some(s) = subsystem {
         put(out, "subsystem", pick(&SUBSYSTEMS, s, "subsystem"));
@@ -348,7 +367,8 @@ fn macho(b: &[u8], f: &mut Facts) -> Option<()> {
     let n = |at: usize, len: usize| num(b, at, len, big);
     f.both("type", pick(&MACHO_KINDS, n(12, 4)?, "file type"));
     f.both("machine", pick(&CPUS, n(4, 4)?, "cpu"));
-    let class = format!("{}, {}", if wide { "64-bit" } else { "32-bit" }, if big { "big-endian" } else { "little-endian" });
+    let class =
+        format!("{}, {}", if wide { "64-bit" } else { "32-bit" }, if big { "big-endian" } else { "little-endian" });
     f.kv("class", class);
     let commands = n(16, 4)?;
     f.kv("load commands", commands.to_string());

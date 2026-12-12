@@ -48,10 +48,7 @@ fn too_big(doc: Doc, id: &str, path: &Path, size: u64) -> Result<Doc, String> {
     let mut doc = doc
         .summary(format!("{} · its text", fmt.label()))
         .meta("size", util::size(size))
-        .note(format!(
-            "the file is larger than {} MB: its text is shown, not parsed",
-            DATA_CAP / (1024 * 1024)
-        ))
+        .note(format!("the file is larger than {} MB: its text is shown, not parsed", DATA_CAP / (1024 * 1024)))
         .body(Body::Text { text: shown, lang: Some(id.to_string()), mono: true, lines });
     if cut {
         doc = doc.note("only the first 2 MB are shown");
@@ -711,12 +708,18 @@ mod tests {
     fn json5_and_hjson_parse_as_people_write_them() {
         let v = relaxed::parse("{a: 1, b: 'x', /* c */ d: [1, 2,], e: 0x10, f: -.5, // end\n}").unwrap();
         assert_eq!(v, serde_json::json!({"a": 1, "b": "x", "d": [1, 2], "e": 16, "f": -0.5}));
-        let v = relaxed::parse("{\n  # a comment\n  a: 1\n  b: some text, with a comma\n  c: \'\'\'\n  two\n  lines\n  \'\'\'\n}").unwrap();
+        let v = relaxed::parse(
+            "{\n  # a comment\n  a: 1\n  b: some text, with a comma\n  c: \'\'\'\n  two\n  lines\n  \'\'\'\n}",
+        )
+        .unwrap();
         assert_eq!(v["a"], 1);
         assert_eq!(v["b"], "some text, with a comma");
         assert_eq!(v["c"], "  two\n  lines\n  ");
         // A root without braces; escapes; strict JSON is relaxed JSON too.
-        assert_eq!(relaxed::parse("name: view\nlist: [a, b]\n").unwrap(), serde_json::json!({"name": "view", "list": ["a", "b"]}));
+        assert_eq!(
+            relaxed::parse("name: view\nlist: [a, b]\n").unwrap(),
+            serde_json::json!({"name": "view", "list": ["a", "b"]})
+        );
         assert_eq!(relaxed::parse(r#"{"s": "a\u00e9\n"}"#).unwrap()["s"], "a\u{e9}\n");
         // A broken one says where; a wall of brackets never spends the stack.
         assert!(relaxed::parse("{a: [1, 2").unwrap_err().contains("line 1"));
@@ -759,10 +762,18 @@ mod tests {
     #[test]
     fn xml_comments_and_cdata_end_at_their_own_closers() {
         let (nodes, _) = xml_tree("<a><!-- x > y --><b><![CDATA[1 < 2 > 0]]></b><c>&lt;tag&gt; &amp; more</c></a>");
-        let flat: Vec<(usize, &str, &str)> = nodes.iter().map(|n| (n.depth, n.label.as_str(), n.value.as_str())).collect();
+        let flat: Vec<(usize, &str, &str)> =
+            nodes.iter().map(|n| (n.depth, n.label.as_str(), n.value.as_str())).collect();
         assert_eq!(
             flat,
-            [(0, "a", ""), (1, "#comment", "x > y"), (1, "b", ""), (2, "#text", "1 < 2 > 0"), (1, "c", ""), (2, "#text", "<tag> & more")]
+            [
+                (0, "a", ""),
+                (1, "#comment", "x > y"),
+                (1, "b", ""),
+                (2, "#text", "1 < 2 > 0"),
+                (1, "c", ""),
+                (2, "#text", "<tag> & more")
+            ]
         );
     }
 

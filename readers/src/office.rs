@@ -22,7 +22,8 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     }
     let listing = zip::zip_entries(&bytes)?;
     let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
-    let core = read_member(&bytes, &names, &["docProps/core.xml", "meta.xml"]).map(|x| properties(&x)).unwrap_or_default();
+    let core =
+        read_member(&bytes, &names, &["docProps/core.xml", "meta.xml"]).map(|x| properties(&x)).unwrap_or_default();
     let mut body: Option<Body> = None;
     let mut summary = fmt.label().to_string();
     let mut pages_cut = false;
@@ -68,18 +69,16 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         }
         "pptx" | "pptm" | "odp" | "otp" => {
             let mut pages = Vec::new();
-            let mut slides: Vec<&str> = names
-                .iter()
-                .copied()
-                .filter(|n| n.starts_with("ppt/slides/slide") && n.ends_with(".xml"))
-                .collect();
+            let mut slides: Vec<&str> =
+                names.iter().copied().filter(|n| n.starts_with("ppt/slides/slide") && n.ends_with(".xml")).collect();
             if slides.is_empty() {
                 // ODF's deck text is in `content.xml` (one page per slide is
                 // not kept there: the whole text is one page).
                 slides = names.iter().copied().filter(|n| *n == "content.xml").collect();
             }
             // By slide number: `slide10` comes after `slide2`.
-            slides.sort_by_key(|n| n.trim_end_matches(".xml").rsplit("slide").next().and_then(|d| d.parse::<u32>().ok()));
+            slides
+                .sort_by_key(|n| n.trim_end_matches(".xml").rsplit("slide").next().and_then(|d| d.parse::<u32>().ok()));
             for (i, name) in slides.iter().enumerate() {
                 if let Some(xml) = read_member(&bytes, &names, &[name]) {
                     let t = xml_texts(&xml);
@@ -162,9 +161,10 @@ fn properties(xml: &str) -> Vec<(&'static str, String)> {
 
 /// An attribute's value in a tag's own text (`r="B2"`), unescaped.
 fn attr(tag: &str, name: &str) -> Option<String> {
-    let at = tag.match_indices(name).find(|(i, _)| {
-        tag[..*i].ends_with(char::is_whitespace) && tag[i + name.len()..].starts_with('=')
-    })?.0;
+    let at = tag
+        .match_indices(name)
+        .find(|(i, _)| tag[..*i].ends_with(char::is_whitespace) && tag[i + name.len()..].starts_with('='))?
+        .0;
     let rest = &tag[at + name.len() + 1..];
     let quote = rest.chars().next().filter(|c| matches!(c, '"' | '\''))?;
     Some(unescape(rest[1..].split(quote).next()?))
@@ -294,7 +294,8 @@ const SHEET_WIDTH: usize = 1024;
 /// A column's index from a cell reference: `A1` is 0, `AB12` is 27.
 fn column_of(reference: &str) -> Option<usize> {
     let letters = reference.bytes().take_while(u8::is_ascii_alphabetic);
-    let n = letters.fold(0usize, |n, c| n.saturating_mul(26).saturating_add((c.to_ascii_uppercase() - b'A') as usize + 1));
+    let n =
+        letters.fold(0usize, |n, c| n.saturating_mul(26).saturating_add((c.to_ascii_uppercase() - b'A') as usize + 1));
     n.checked_sub(1)
 }
 
@@ -413,7 +414,9 @@ fn read_sheet(bytes: &[u8], names: &[&str], id: &str) -> Option<Sheet> {
                 ("row", true) => rows.push(std::mem::take(&mut row)),
                 ("c", false) => {
                     let column = attr(tag, "r").and_then(|r| column_of(&r)).unwrap_or(row.len());
-                    let date = attr(tag, "s").and_then(|s| s.parse::<usize>().ok()).is_some_and(|s| dates.get(s) == Some(&true));
+                    let date = attr(tag, "s")
+                        .and_then(|s| s.parse::<usize>().ok())
+                        .is_some_and(|s| dates.get(s) == Some(&true));
                     cell.clear();
                     // `<c …/>` is an empty cell: nothing closes it.
                     open_cell = (!tag.ends_with('/')).then(|| (column, attr(tag, "t").unwrap_or_default(), date));
@@ -422,7 +425,10 @@ fn read_sheet(bytes: &[u8], names: &[&str], id: &str) -> Option<Sheet> {
                     if let Some((column, kind, date)) = open_cell.take() {
                         let raw = std::mem::take(&mut cell);
                         let value = match kind.as_str() {
-                            "s" => shared.get(raw.trim().parse::<usize>().unwrap_or(usize::MAX)).cloned().unwrap_or_default(),
+                            "s" => shared
+                                .get(raw.trim().parse::<usize>().unwrap_or(usize::MAX))
+                                .cloned()
+                                .unwrap_or_default(),
                             "b" => if raw.trim() == "1" { "TRUE" } else { "FALSE" }.to_string(),
                             "" | "n" if date => serial_date(&raw, from_1904).unwrap_or(raw),
                             _ => raw,
@@ -1288,10 +1294,7 @@ mod tests {
     /// cap's head, and the note says so.
     #[test]
     fn a_huge_docx_text_is_capped_and_says_so() {
-        let xml = format!(
-            "<w:document><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:document>",
-            "x".repeat(3 * 1024 * 1024)
-        );
+        let xml = format!("<w:document><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:document>", "x".repeat(3 * 1024 * 1024));
         let p = crate::scratch::file("huge.docx", zip::tests::stored_zip("word/document.xml", xml.as_bytes()));
         let doc = read(&p, Some("docx")).unwrap();
         let Body::Text { text, .. } = doc.body else { panic!("{:?}", doc.body) };

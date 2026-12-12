@@ -55,6 +55,10 @@ pub fn read_path(path: &str) -> Result<Doc, String> {
             registry::Family::Ical => crate::ical::read(p, Some(fmt.id))?,
             registry::Family::Vcard => crate::vcard::read(p, Some(fmt.id))?,
             registry::Family::Pdf => crate::pdf::read(p, Some(fmt.id))?,
+            registry::Family::Geo => crate::geo::read(p, Some(fmt.id))?,
+            registry::Family::Sci => crate::sci::read(p, Some(fmt.id))?,
+            registry::Family::Game => crate::game::read(p, Some(fmt.id))?,
+            registry::Family::Mail => crate::mail::read(p, Some(fmt.id))?,
         })
     };
     // Nothing dead-ends: a reader's refusal still opens the file, its text
@@ -69,10 +73,7 @@ pub fn read_path(path: &str) -> Result<Doc, String> {
                 .map_err(|e| format!("cannot read {}: {e}", p.display()))?;
             let mut doc = fmt.for_file(path.to_string(), name_of(p), md.len());
             doc.notes.push(format!("its reader could not show it: {why}"));
-            doc.body = Body::Unsupported {
-                why,
-                preview: Some(Box::new(view_doc::source::source(&head, md.len()))),
-            };
+            doc.body = Body::Unsupported { why, preview: Some(Box::new(view_doc::source::source(&head, md.len()))) };
             doc
         }
     };
@@ -306,14 +307,15 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("view-audit-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        for f in registry::FORMATS {
+        for f in registry::formats() {
             for ext in f.exts {
                 let p = dir.join(format!("a.{ext}"));
                 std::fs::write(&p, b"hello\n").unwrap();
                 let doc =
                     read_path(&p.to_string_lossy()).unwrap_or_else(|e| panic!(".{ext} ({}) did not open: {e}", f.id));
                 // Words under a binary's name open as the words they are.
-                let want = if crate::detect::detect_bytes(b"hello\n", Some(ext)).format.id == "txt" { "txt" } else { f.id };
+                let want =
+                    if crate::detect::detect_bytes(b"hello\n", Some(ext)).format.id == "txt" { "txt" } else { f.id };
                 assert_eq!(doc.format, want, ".{ext} opened as {}", doc.format);
             }
         }

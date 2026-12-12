@@ -85,9 +85,9 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let facts = facts(name, &info);
     if id == "midi" {
         // ffmpeg reads no MIDI either: there is nothing recorded to convert.
-        return Ok(doc.summary(facts).body(Body::unsupported(
-            "MIDI is a score, not recorded sound: the window has no synthesizer for it",
-        )));
+        return Ok(doc
+            .summary(facts)
+            .body(Body::unsupported("MIDI is a score, not recorded sound: the window has no synthesizer for it")));
     }
     // A container the engine opens may still hold a codec it does not
     // decode (an iPhone's HEVC in an MP4, AC-3 in a Matroska): that file
@@ -525,7 +525,8 @@ mod tests {
 
     #[test]
     fn a_summary_says_only_what_the_header_gave() {
-        let film = Info { width: 64, height: 48, ms: 1000, video: Some(true), vcodec: "H.264".into(), ..Info::default() };
+        let film =
+            Info { width: 64, height: 48, ms: 1000, video: Some(true), vcodec: "H.264".into(), ..Info::default() };
         assert_eq!(facts("MP4 video", &film), "MP4 video · 64 × 48 · 0:01 · H.264");
         let sound = Info { ms: 3_725_000, acodec: "FLAC".into(), rate: 44100, channels: 2, ..Info::default() };
         assert_eq!(facts("FLAC audio", &sound), "FLAC audio · 1:02:05 · 44.1 kHz stereo");

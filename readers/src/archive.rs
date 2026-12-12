@@ -816,7 +816,10 @@ mod tests {
         let p = temp("hello.rpm", &rpm);
         let doc = read(&p, Some("rpm")).unwrap();
         let meta = |k: &str| doc.meta.iter().find(|m| m.k == k).map(|m| m.v.as_str());
-        assert_eq!((meta("package"), meta("version"), meta("architecture")), (Some("hello"), Some("2.10-3"), Some("noarch")));
+        assert_eq!(
+            (meta("package"), meta("version"), meta("architecture")),
+            (Some("hello"), Some("2.10-3"), Some("noarch"))
+        );
         let Body::Archive { entries, .. } = &doc.body else { panic!("not an archive") };
         assert_eq!(entries[0].name, "./usr/bin/hello");
         // A lying index (a count past the file) is no RPM to read, and no panic.

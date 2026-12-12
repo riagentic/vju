@@ -67,7 +67,21 @@ impl Guess {
     }
 }
 
+/// A pack's hit as the core's own: the id's format, its MIME, why.
+fn known((id, why): crate::sig::Hit) -> Option<(&'static str, &'static str, &'static str)> {
+    registry::by_id(id).map(|f| (f.id, f.mime, why))
+}
+
+/// By signature: the core's own, then a pack's closer look at what the
+/// core named, or a pack's signature when the core knew none.
 fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
+    match core_magic(m) {
+        Some(core) => crate::sig::refine(core.0, m).and_then(known).or(Some(core)),
+        None => crate::sig::magic(m).and_then(known),
+    }
+}
+
+fn core_magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
     // (format id, mime, why)
     const SIGS: &[(&[u8], &str, &str, &str)] = &[
         (b"\x89PNG\r\n\x1a\n", "png", "image/png", "PNG signature"),
@@ -171,7 +185,12 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         (b"ply\r\n", "ply", "model/ply", "PLY header"),
         (b"icns", "icns", "image/icns", "Apple icon header"),
         (b"3D Geometry File Format", "3dm", "model/vnd.3dm", "Rhino header"),
-        (b"\xff\xfe\xff\x0eS\x00k\x00e\x00t\x00c\x00h\x00U\x00p\x00", "skp", "application/x-sketchup", "SketchUp header"),
+        (
+            b"\xff\xfe\xff\x0eS\x00k\x00e\x00t\x00c\x00h\x00U\x00p\x00",
+            "skp",
+            "application/x-sketchup",
+            "SketchUp header",
+        ),
         (b"FWS", "swf", "application/x-shockwave-flash", "Flash header"),
         (b"CWS", "swf", "application/x-shockwave-flash", "compressed Flash header"),
         (b"ZWS", "swf", "application/x-shockwave-flash", "compressed Flash header"),
@@ -272,11 +291,7 @@ fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
         best = Some(("tga", "image/x-tga", "TGA header"));
     }
     // An AppImage is an ELF whose header carries its own magic at 8.
-    if best.map(|(id, ..)| id) == Some("elf")
-        && m.len() >= 11
-        && &m[8..10] == b"AI"
-        && matches!(m[10], 1 | 2)
-    {
+    if best.map(|(id, ..)| id) == Some("elf") && m.len() >= 11 && &m[8..10] == b"AI" && matches!(m[10], 1 | 2) {
         best = Some(("appimage", "application/x-appimage", "AppImage header"));
     }
     // A Debian package is an ar archive whose first member is
@@ -369,7 +384,8 @@ fn zip_kind(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
     while let Some(found) = head.get(at..).and_then(|rest| rest.windows(4).position(|w| w == b"PK\x03\x04")) {
         at += found;
         let Some(h) = head.get(at..at + 30) else { break };
-        let (name_len, extra_len) = (u16::from_le_bytes([h[26], h[27]]) as usize, u16::from_le_bytes([h[28], h[29]]) as usize);
+        let (name_len, extra_len) =
+            (u16::from_le_bytes([h[26], h[27]]) as usize, u16::from_le_bytes([h[28], h[29]]) as usize);
         let Some(name) = head.get(at + 30..at + 30 + name_len) else { break };
         if name == b"mimetype" {
             let data = at + 30 + name_len + extra_len;
@@ -419,7 +435,8 @@ fn zip_kind(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
     } else if any(&|n| n.ends_with(".fdseq")) {
         "xps"
     } else {
-        return None;
+        let names: Vec<&str> = names.iter().map(|n| n.as_ref()).collect();
+        return crate::sig::zip(&names, mimetype).and_then(known);
     };
     let format = registry::by_id(id)?;
     Some((format.id, format.mime, "its members say so"))
@@ -458,6 +475,17 @@ fn ole_kind(head: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
 fn textual(head: &[u8]) -> Option<(&'static str, &'static str, &'static str, bool)> {
     let t = String::from_utf8_lossy(&head[..head.len().min(64 * 1024)]);
     let s = t.trim_start();
+    match core_textual(s) {
+        // A pack may know a kind of what the core named (a GPX in XML).
+        Some(core) => crate::sig::refine(core.0, head)
+            .and_then(known)
+            .map(|(id, mime, why)| (id, mime, why, false))
+            .or(Some(core)),
+        None => crate::sig::text(s).and_then(|(hit, weak)| known(hit).map(|(id, mime, why)| (id, mime, why, weak))),
+    }
+}
+
+fn core_textual(s: &str) -> Option<(&'static str, &'static str, &'static str, bool)> {
     let lower = s.get(..512).unwrap_or(s).to_ascii_lowercase();
     // Ordered: the more specific first.
     let pairs: &[(&str, &str, &str, bool)] = &[
@@ -599,13 +627,17 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
     if let Some((id, mime, why)) = magic(head) {
         // Every OLE2 file opens the same way; when its streams did not say
         // which (an old `Book` instead of `Workbook`), its name still does.
-        if id == "doc" && why.starts_with("OLE2") && let Some(n) = named.filter(|n| ole_named(n)) {
+        if id == "doc"
+            && why.starts_with("OLE2")
+            && let Some(n) = named.filter(|n| ole_named(n))
+        {
             return Guess {
                 format: n,
                 mime: n.mime,
                 sure: Sure::Guess,
                 why: "an OLE2 document, by its name".into(),
-                ext, named
+                ext,
+                named,
             };
         }
         if let Some(format) = registry::by_id(id) {
@@ -618,20 +650,22 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
                     mime: n.mime,
                     sure: Sure::Guess,
                     why: "a gzipped SVG, by its name".into(),
-                    ext, named
+                    ext,
+                    named,
                 };
             }
-            // A ZIP whose members did not name its kind (an Excel binary
-            // workbook, an Apple package, a wheel): its name does.
-            // A Chrome extension is a ZIP behind its own header, and a
-            // Firefox one a plain ZIP: both are the name's kind.
-            if id == "zip" && let Some(n) = named.filter(|n| zip_named(n)) {
+            // A container whose content names no kind of it (a ZIP whose
+            // members did not say: an Excel binary workbook, an Apple
+            // package, a wheel; a Chrome extension, a ZIP behind its own
+            // header): a name that names a format of that container decides.
+            if let Some(n) = named.filter(|n| n.parent == id) {
                 return Guess {
                     format: n,
                     mime: n.mime,
                     sure: Sure::Guess,
-                    why: "an archive, by its name".into(),
-                    ext, named
+                    why: format!("{}, by its name", format.label()),
+                    ext,
+                    named,
                 };
             }
             // A text file that starts with a BOM or a shebang, named as
@@ -656,9 +690,8 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
             // A named text format outranks a weak lead (markdown's `---` is
             // no YAML), not a real signature (`<svg>`, a JSON body).
             if weak
-                && let Some(n) = named.filter(|n| {
-                    matches!(n.family, Family::Text | Family::Data | Family::Table) && n.id != "txt"
-                })
+                && let Some(n) =
+                    named.filter(|n| matches!(n.family, Family::Text | Family::Data | Family::Table) && n.id != "txt")
             {
                 return Guess { format: n, mime: n.mime, sure: Sure::Guess, why: "its name".into(), ext, named };
             }
@@ -672,15 +705,41 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
             if id == "json"
                 && let Some(n) = named.filter(|n| matches!(n.id, "ipynb" | "geojson" | "jsonl" | "hjson" | "json5"))
             {
-                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: "its name, a JSON document".into(), ext, named };
+                return Guess {
+                    format: n,
+                    mime: n.mime,
+                    sure: Sure::Likely,
+                    why: "its name, a JSON document".into(),
+                    ext,
+                    named,
+                };
             }
             let format = registry::by_id(id).expect("a textual detection names a known format");
+            // The same for a text container (XML, JSON, YAML): the name
+            // says which kind of it this is.
+            if let Some(n) = named.filter(|n| n.parent == id) {
+                return Guess {
+                    format: n,
+                    mime: n.mime,
+                    sure: Sure::Likely,
+                    why: format!("its name, {}", format.label()),
+                    ext,
+                    named,
+                };
+            }
             // An SVG usually opens with the XML declaration: a file named
             // `.svg` whose content is XML is that SVG, not a plain XML.
             if id == "xml"
                 && let Some(n) = named.filter(|n| n.id == "svg" && ext_names(n, name))
             {
-                return Guess { format: n, mime: n.mime, sure: Sure::Likely, why: "its XML is an SVG".into(), ext, named };
+                return Guess {
+                    format: n,
+                    mime: n.mime,
+                    sure: Sure::Likely,
+                    why: "its XML is an SVG".into(),
+                    ext,
+                    named,
+                };
             }
             // An ISO media container with no brand of its own: the name
             // says whether it is a video, a sound or a book.
@@ -704,7 +763,8 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
             mime: "text/plain",
             sure: Sure::Likely,
             why: if named.is_some() { "text, whatever its name says" } else { "text, no known name" }.into(),
-            ext, named
+            ext,
+            named,
         };
     }
     // 3. Binary, and its name is all there is.
@@ -716,7 +776,8 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
         mime: "application/octet-stream",
         sure: Sure::Guess,
         why: "unknown bytes".into(),
-        ext, named
+        ext,
+        named,
     }
 }
 
@@ -724,6 +785,9 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
 /// the drawings and models written as text, a PEM or an ASCII font, a
 /// Netpbm picture, a torrent (bencoded words up to its hashes).
 fn text_may_be(f: &Format) -> bool {
+    if f.text {
+        return true;
+    }
     match f.family {
         Family::Text | Family::Data | Family::Table | Family::Sub | Family::Diff | Family::Ical | Family::Vcard => true,
         Family::Cert | Family::Cad | Family::Torrent => true,
@@ -737,36 +801,6 @@ fn text_may_be(f: &Format) -> bool {
 fn ext_names(format: &registry::Format, name: &str) -> bool {
     let ext = name.rsplit_once('.').map(|(_, e)| e).unwrap_or("");
     format.exts.contains(&ext)
-}
-
-/// A format a ZIP's name may name when its members named no other: an
-/// Office document, a package, or an Excel binary workbook.
-fn zip_named(f: &Format) -> bool {
-    matches!(
-        f.id,
-        "docx"
-            | "xlsx"
-            | "pptx"
-            | "odt"
-            | "ods"
-            | "odp"
-            | "epub"
-            | "pages"
-            | "numbers"
-            | "keynote"
-            | "jar"
-            | "apk"
-            | "crx"
-            | "whl"
-            | "nupkg"
-            | "vsix"
-            | "ipa"
-            | "xps"
-            | "3mf"
-            | "dwf"
-            | "xlsb"
-            | "vsd"
-    )
 }
 
 /// A format an OLE2 container's name may name when its streams named no
@@ -1015,7 +1049,7 @@ mod tests {
     /// the text they are, and the name's lie is said.
     #[test]
     fn every_extension_names_its_format() {
-        for f in registry::FORMATS {
+        for f in registry::formats() {
             for ext in f.exts {
                 let g = detect_bytes(b"hello\n", Some(ext));
                 let want = if text_may_be(f) { f.id } else { "txt" };

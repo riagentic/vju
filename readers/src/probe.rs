@@ -152,12 +152,8 @@ fn le(b: &[u8], at: u64, n: u64) -> Option<u64> {
 }
 
 fn utf16(b: &[u8], big: bool) -> String {
-    let units: Vec<u16> = b
-        .as_chunks::<2>()
-        .0
-        .iter()
-        .map(|&c| if big { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) })
-        .collect();
+    let units: Vec<u16> =
+        b.as_chunks::<2>().0.iter().map(|&c| if big { u16::from_be_bytes(c) } else { u16::from_le_bytes(c) }).collect();
     String::from_utf16_lossy(&units)
 }
 
@@ -319,11 +315,13 @@ fn mpeg_audio(b: &[u8], bytes: u64) -> Info {
         };
         // The frame count sits after the side information (Xing, Info) or
         // 32 bytes in (VBRI).
-        let x = at + 4 + match (v1, mono) {
-            (true, false) => 32,
-            (false, true) => 9,
-            _ => 17,
-        };
+        let x = at
+            + 4
+            + match (v1, mono) {
+                (true, false) => 32,
+                (false, true) => 9,
+                _ => 17,
+            };
         let xing = cut(b, x, 4);
         let frames = if matches!(xing, Some(b"Xing" | b"Info")) && be(b, x + 4, 4).is_some_and(|f| f & 1 != 0) {
             be(b, x + 8, 4).filter(|n| *n > 0)
@@ -908,7 +906,9 @@ fn udta(b: &[u8], info: &mut Info) {
             let value = part(child(item, b"data").unwrap_or(&[]), 8, u64::MAX);
             match key(kind) {
                 Some(k) => info.tag(k, String::from_utf8_lossy(value)),
-                None if kind == b"trkn" => info.tag("track", be(value, 2, 2).filter(|n| *n > 0).map(|n| n.to_string()).unwrap_or_default()),
+                None if kind == b"trkn" => {
+                    info.tag("track", be(value, 2, 2).filter(|n| *n > 0).map(|n| n.to_string()).unwrap_or_default())
+                }
                 None => {}
             }
         }
@@ -1058,7 +1058,8 @@ fn varlen(b: &[u8], at: u64) -> Option<(u64, u64)> {
 /// tick; the length is the ticks played at those tempos.
 fn midi(b: &[u8]) -> Info {
     let mut info = Info::default();
-    let (Some(b"MThd"), Some(format), Some(count), Some(division)) = (cut(b, 0, 4), be(b, 8, 2), be(b, 10, 2), be(b, 12, 2))
+    let (Some(b"MThd"), Some(format), Some(count), Some(division)) =
+        (cut(b, 0, 4), be(b, 8, 2), be(b, 10, 2), be(b, 12, 2))
     else {
         return info;
     };
@@ -1120,11 +1121,14 @@ fn midi(b: &[u8]) -> Info {
     let kind = ["0 (one track)", "1 (tracks played together)", "2 (separate patterns)"];
     info.tags.push(("format", kind.get(format as usize).map_or(format.to_string(), |k| k.to_string())));
     info.tags.push(("tracks", count.to_string()));
-    info.tags.push(("division", if division & 0x8000 != 0 {
-        format!("{} frames a second × {} ticks", 256 - (division >> 8), division & 0xff)
-    } else {
-        format!("{division} ticks a quarter note")
-    }));
+    info.tags.push((
+        "division",
+        if division & 0x8000 != 0 {
+            format!("{} frames a second × {} ticks", 256 - (division >> 8), division & 0xff)
+        } else {
+            format!("{division} ticks a quarter note")
+        },
+    ));
     if let Some(&(_, us)) = tempos.first().filter(|t| t.1 > 0) {
         info.tags.push(("tempo", format!("{} BPM", (6e9 / us as f64).round() / 100.0)));
     }
@@ -1281,7 +1285,11 @@ mod tests {
 
     #[test]
     fn a_matroska_reports_its_tracks_length_and_tags() {
-        let video = cat(&[&el(&[0x83], &[1]), &el(&[0x86], b"V_VP9"), &el(&[0xE0], &cat(&[&el(&[0xB0], &[64]), &el(&[0xBA], &[48])]))]);
+        let video = cat(&[
+            &el(&[0x83], &[1]),
+            &el(&[0x86], b"V_VP9"),
+            &el(&[0xE0], &cat(&[&el(&[0xB0], &[64]), &el(&[0xBA], &[48])])),
+        ]);
         let audio = cat(&[
             &el(&[0x83], &[2]),
             &el(&[0x86], b"A_OPUS"),
@@ -1289,7 +1297,13 @@ mod tests {
         ]);
         let info_el = cat(&[&el(&[0x2A, 0xD7, 0xB1], &[0x0F, 0x42, 0x40]), &el(&[0x44, 0x89], &1000f32.to_be_bytes())]);
         let tag = |targets: &[u8], name: &[u8], text: &[u8]| {
-            el(&[0x73, 0x73], &cat(&[&el(&[0x63, 0xC0], targets), &el(&[0x67, 0xC8], &cat(&[&el(&[0x45, 0xA3], name), &el(&[0x44, 0x87], text)]))]))
+            el(
+                &[0x73, 0x73],
+                &cat(&[
+                    &el(&[0x63, 0xC0], targets),
+                    &el(&[0x67, 0xC8], &cat(&[&el(&[0x45, 0xA3], name), &el(&[0x44, 0x87], text)])),
+                ]),
+            )
         };
         let tags_el = cat(&[&tag(&el(&[0x63, 0xC5], &[1]), b"TITLE", b"a track's own"), &tag(&[], b"ARTIST", b"Ada")]);
         let segment = |tracks: &[u8]| {
@@ -1300,7 +1314,11 @@ mod tests {
                 &el(&[0x1F, 0x43, 0xB6, 0x75], &el(&[0x15, 0x49, 0xA9, 0x66], &el(&[0x44, 0x89], &9f32.to_be_bytes()))),
             ]);
             // The segment's size is "unknown": it runs to the end of the file.
-            cat(&[&el(&[0x1A, 0x45, 0xDF, 0xA3], b""), &[0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff], &body])
+            cat(&[
+                &el(&[0x1A, 0x45, 0xDF, 0xA3], b""),
+                &[0x18, 0x53, 0x80, 0x67, 0x01, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff, 0xff],
+                &body,
+            ])
         };
         let info = matroska(&segment(&cat(&[&el(&[0xAE], &audio), &el(&[0xAE], &video)])));
         assert_eq!((info.width, info.height, info.ms, info.video), (64, 48, 1000, Some(true)));
@@ -1327,7 +1345,9 @@ mod tests {
         avih[16..20].copy_from_slice(&25u32.to_le_bytes());
         avih[32] = 64;
         avih[36] = 48;
-        let strl = |kind: &[u8], strf: &[u8]| chunk(b"LIST", &cat(&[b"strl", &chunk(b"strh", kind, false), &chunk(b"strf", strf, false)]), false);
+        let strl = |kind: &[u8], strf: &[u8]| {
+            chunk(b"LIST", &cat(&[b"strl", &chunk(b"strh", kind, false), &chunk(b"strf", strf, false)]), false)
+        };
         let hdrl = cat(&[
             b"hdrl",
             &chunk(b"avih", &avih, false),
@@ -1343,13 +1363,17 @@ mod tests {
     fn movie(tkhd_tail: &[u8]) -> Vec<u8> {
         let mvhd = cat(&[&[0; 12], &600u32.to_be_bytes(), &1200u32.to_be_bytes()]);
         let media = |handler: &[u8], entry: &[u8]| {
-            let stsd = bx(b"stsd", &cat(&[&[0; 8], &bx(entry, &[0; 28])[..24], &[0, 2, 0, 16, 0, 0, 0, 0, 0xAC, 0x44, 0, 0]]));
+            let stsd =
+                bx(b"stsd", &cat(&[&[0; 8], &bx(entry, &[0; 28])[..24], &[0, 2, 0, 16, 0, 0, 0, 0, 0xAC, 0x44, 0, 0]]));
             bx(b"mdia", &cat(&[&bx(b"hdlr", &cat(&[&[0; 8], handler])), &bx(b"minf", &bx(b"stbl", &stsd))]))
         };
         let film = bx(b"trak", &cat(&[&bx(b"tkhd", &cat(&[&[0; 40], tkhd_tail])), &media(b"vide", b"avc1")]));
         let sound = bx(b"trak", &media(b"soun", b"mp4a"));
         let item = |kind: &[u8], value: &[u8]| bx(kind, &bx(b"data", &cat(&[&[0, 0, 0, 1, 0, 0, 0, 0], value])));
-        let ilst = bx(b"ilst", &cat(&[&item(b"\xa9nam", b"Sample"), &item(b"\xa9ART", b"Ada"), &item(b"trkn", &[0, 0, 0, 3, 0, 9])]));
+        let ilst = bx(
+            b"ilst",
+            &cat(&[&item(b"\xa9nam", b"Sample"), &item(b"\xa9ART", b"Ada"), &item(b"trkn", &[0, 0, 0, 3, 0, 9])]),
+        );
         let udta = bx(b"udta", &bx(b"meta", &cat(&[&[0; 4], &bx(b"hdlr", &[0; 8]), &ilst])));
         cat(&[&bx(b"mvhd", &mvhd), &sound, &film, &udta])
     }
@@ -1374,7 +1398,8 @@ mod tests {
 
     #[test]
     fn a_moov_at_the_end_of_the_file_is_found_by_seeking() {
-        let b = cat(&[&bx(b"ftyp", b"isom"), &bx(b"mdat", &[7; 5000]), &bx(b"moov", &movie(&matrix(0x10000, 0, 64, 48)))]);
+        let b =
+            cat(&[&bx(b"ftyp", b"isom"), &bx(b"mdat", &[7; 5000]), &bx(b"moov", &movie(&matrix(0x10000, 0, 64, 48)))]);
         let f = crate::scratch::file("late.mp4", &b);
         let info = probe(&f, "mp4").unwrap();
         assert_eq!((info.width, info.height, info.ms), (64, 48, 2000));
@@ -1404,7 +1429,9 @@ mod tests {
 
     #[test]
     fn an_asf_reads_its_header_objects() {
-        let object = |guid: u32, body: &[u8]| cat(&[&guid.to_le_bytes(), &[0; 12], &(body.len() as u64 + 24).to_le_bytes(), body]);
+        let object = |guid: u32, body: &[u8]| {
+            cat(&[&guid.to_le_bytes(), &[0; 12], &(body.len() as u64 + 24).to_le_bytes(), body])
+        };
         let mut file = [0u8; 80];
         file[40..48].copy_from_slice(&40_000_000u64.to_le_bytes());
         file[56..64].copy_from_slice(&3000u64.to_le_bytes());
@@ -1443,7 +1470,11 @@ mod tests {
         ]);
         // A note on, its release by running status, a program change.
         let notes = b"\0\x90\x3c\x40\x87\x40\x3c\0\0\xc0\x05\0\xff\x03\x04Bass\0\xff\x2f\0";
-        let b = cat(&[b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0", &chunk(b"MTrk", &conductor, true), &chunk(b"MTrk", notes, true)]);
+        let b = cat(&[
+            b"MThd\0\0\0\x06\0\x01\0\x02\x01\xe0",
+            &chunk(b"MTrk", &conductor, true),
+            &chunk(b"MTrk", notes, true),
+        ]);
         let info = midi(&b);
         assert_eq!(info.ms, 750);
         assert_eq!(
@@ -1468,7 +1499,20 @@ mod tests {
     fn hostile_bytes_never_panic() {
         // Every parser, over every prefix of bytes that open like its format
         // and then lie about every length.
-        for magic in [&b"RIFF\xff\xff\xff\xffWAVEfmt "[..], b"RIFF\xff\xff\xff\xffAVI LIST", b"fLaC\0", b"OggS\0", b"FORM\0\0\0\0AIFFCOMM", b"#!AMR\n", b"FLV\x01\x05\0\0\0\x09\0\0\0\0\x12", b"\x30\x26\xb2\x75", b"MThd\0\0\0\x06\0\x01\xff\xff\0\x01MTrk", b"ID3\x04\0\x40", b"\x1a\x45\xdf\xa3\x80\x18\x53\x80\x67\xff", b"\0\0\0\x01moov"] {
+        for magic in [
+            &b"RIFF\xff\xff\xff\xffWAVEfmt "[..],
+            b"RIFF\xff\xff\xff\xffAVI LIST",
+            b"fLaC\0",
+            b"OggS\0",
+            b"FORM\0\0\0\0AIFFCOMM",
+            b"#!AMR\n",
+            b"FLV\x01\x05\0\0\0\x09\0\0\0\0\x12",
+            b"\x30\x26\xb2\x75",
+            b"MThd\0\0\0\x06\0\x01\xff\xff\0\x01MTrk",
+            b"ID3\x04\0\x40",
+            b"\x1a\x45\xdf\xa3\x80\x18\x53\x80\x67\xff",
+            b"\0\0\0\x01moov",
+        ] {
             let b = cat(&[magic, &[0xff; 96]]);
             for n in 0..=b.len() {
                 let b = &b[..n];
