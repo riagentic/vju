@@ -1,10 +1,10 @@
 # Formats
 
-view opens **808 formats** (1414 extensions, 124 file names) in 20 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+view opens **829 formats** (1458 extensions, 124 file names) in 20 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
 
-## Text, code and prose (293)
+## Text, code and prose (290)
 
 As text, its lines numbered and its syntax coloured by the format's own grammar. Markdown, HTML and man pages are rendered (their source one key away); RTF is read as its plain text; a PostScript or EPS first page is drawn by Ghostscript when it is installed; an email names its sender, subject and date.
 
@@ -17,8 +17,6 @@ As text, its lines numbered and its syntax coloured by the format's own grammar.
 | Org mode | `.org` |
 | TeX / LaTeX | `.tex` `.latex` `.ltx` `.sty` `.dtx` |
 | PostScript / EPS | `.ps` `.eps` `.ai` |
-| STEP model | `.step` `.stp` |
-| IGES model | `.iges` `.igs` |
 | HTML | `.html` `.htm` `.xhtml` `.shtml` |
 | CSS | `.css` `.pcss` |
 | Sass / SCSS | `.scss` `.sass` |
@@ -106,7 +104,6 @@ As text, its lines numbered and its syntax coloured by the format's own grammar.
 | PureScript | `.purs` |
 | Lean | `.lean` |
 | Thrift | `.thrift` |
-| G-code | `.gcode` `.gco` `.ngc` |
 | OpenSCAD | `.scad` |
 | AutoHotkey | `.ahk` |
 | AppleScript | `.applescript` |
@@ -310,10 +307,10 @@ As a tree, keys in the file's own order, every number as written. JSON5, JSONC a
 
 | format | extensions |
 |---|---|
-| JSON | `.json` `.gltf` `.webmanifest` `.jsonld` `.map` `.topojson` `.tfstate` `.avsc` `.code-workspace` |
+| JSON | `.json` `.webmanifest` `.jsonld` `.map` `.topojson` `.tfstate` `.avsc` `.code-workspace` |
 | JSON lines | `.jsonl` `.ndjson` |
 | GeoJSON | `.geojson` |
-| XML | `.xml` `.xsd` `.xsl` `.xslt` `.kml` `.gpx` `.xaml` `.csproj` `.vbproj` `.fsproj` `.vcxproj` `.props` `.targets` `.nuspec` `.dae` `.x3d` `.wsdl` `.drawio` `.ui` `.qrc` `.pom` `.iml` `.storyboard` `.xib` `.glade` `.rdf` `.owl` `.urdf` `.ncx` `.opf` `.xmp` `.mpd` `.wxs` |
+| XML | `.xml` `.xsd` `.xsl` `.xslt` `.kml` `.gpx` `.xaml` `.csproj` `.vbproj` `.fsproj` `.vcxproj` `.props` `.targets` `.nuspec` `.wsdl` `.drawio` `.ui` `.qrc` `.pom` `.iml` `.storyboard` `.xib` `.glade` `.rdf` `.owl` `.urdf` `.ncx` `.opf` `.xmp` `.mpd` `.wxs` |
 | TOML | `.toml` |
 | YAML | `.yaml` `.yml` |
 | INI / config | `.ini` `.cfg` `.conf` `.cnf` `.desktop` `.service` `.timer` `.socket` `.inf` `.url` `.ovpn` |
@@ -461,18 +458,47 @@ As the picture. PNG, JPEG, GIF, WebP, BMP, SVG and AVIF are drawn by the window 
 | Kodak Photo CD image | `.pcd` |
 | PlayStation TIM texture | `.tim` |
 
-## Drawings and 3D models (6)
+## Drawings and 3D models (35)
 
-DXF is drawn from its 2D entities; STL, OBJ, PLY and 3DS meshes as a wireframe. DWG is named by its version.
+As a picture of what the file describes. Meshes and scenes (STL, OBJ, PLY, OFF, 3DS, glTF, 3MF, AMF, COLLADA, X3D, VRML, FBX, MagicaVoxel) are shaded from a fixed viewpoint in their own colours, with counts, size and units; point clouds and motion-capture skeletons the same way. Line work is drawn flat: DXF with its blocks, hatches and dimensions, HP-GL plots, G-code toolpaths, Gerber and drill files, KiCad boards, GDSII layouts, embroidery stitches. DWG, Blender, FreeCAD, SketchUp and SolidWorks files show the preview picture they carry; STEP, IFC and IGES say what they hold. Nothing turns or zooms in depth: it is one picture.
 
 | format | extensions |
 |---|---|
+| STEP model | `.step` `.stp` |
+| IGES model | `.iges` `.igs` |
+| G-code | `.gcode` `.gco` `.ngc` `.gc` `.tap` `.cnc`, and `.nc` by its content |
 | DXF drawing | `.dxf` |
 | DWG drawing | `.dwg` |
 | STL model | `.stl` |
 | Wavefront model | `.obj` |
 | 3D Studio model | `.3ds` |
 | PLY model | `.ply` |
+| 3MF model | `.3mf` |
+| Blender scene | `.blend` |
+| FBX model | `.fbx` |
+| glTF binary model | `.glb` |
+| SketchUp model | `.skp` |
+| HP-GL plot | `.hpgl` `.hpg` `.plt` `.hgl` |
+| IFC building model | `.ifc` |
+| OFF mesh | `.off` `.coff` `.noff` |
+| Wavefront material library | `.mtl` |
+| glTF model | `.gltf` |
+| COLLADA scene | `.dae` |
+| X3D scene | `.x3d` |
+| VRML world | `.wrl` `.vrml` `.x3dv` |
+| AMF model | `.amf` by its content |
+| Point Cloud Library cloud | `.pcd` by its content |
+| BVH motion capture | `.bvh` |
+| MagicaVoxel model | `.vox` |
+| FreeCAD document | `.fcstd` |
+| SolidWorks document | `.sldprt` `.sldasm` `.slddrw` |
+| Tajima embroidery | `.dst` |
+| Brother embroidery | `.pes` `.pec` |
+| Gerber layer | `.ger` `.gtl` `.gbl` `.gto` `.gbo` `.gts` `.gtp` `.gbp` `.gko` `.gm1` `.pho`, and `.gbr` `.gbs` by its content |
+| KiCad board | `.kicad_pcb` |
+| KiCad footprint | `.kicad_mod` |
+| GDSII layout | `.gds` `.gds2` `.gdsii` `.sf` |
+| Excellon drill file | `.drl` `.xln` `.drd` |
 
 ## Sound and video (154)
 
@@ -635,7 +661,7 @@ In a player, with duration, size, codecs, frame rate, tracks, chapters and tags 
 | Premiere Pro project | `.prproj` |
 | OpenShot project | `.osp` |
 
-## Archives and packages (72)
+## Archives and packages (71)
 
 As a list of members with sizes and methods, and the member that explains a package (a manifest, a control file). ZIP, TAR, cpio, ar, deb, RPM, ISO 9660 and the gzip, xz, lzma, bzip2, zstd, LZ4 and compress streams are read here; 7z, RAR, CAB, ARJ and LHA through the 7-Zip tool when it is installed.
 
@@ -666,7 +692,6 @@ As a list of members with sizes and methods, and the member that explains a pack
 | NuGet package | `.nupkg` |
 | VS Code extension | `.vsix` |
 | iOS app | `.ipa` |
-| 3MF model | `.3mf` |
 | DWF drawing | `.dwf` |
 | ARJ archive | `.arj`, and `.exe` by its content |
 | LHA archive | `.lzh` `.lha` |
@@ -831,7 +856,7 @@ As timed cues: each with its start, its end and its text, markup dropped and a s
 | GPAC timed text | `.ttxt` |
 | MPlayer subtitles | `.sub` by its content |
 
-## Executables and binary containers (36)
+## Executables and binary containers (32)
 
 The header's own facts (machine, version, sizes, counts), sections or streams where the format has them, else a hexdump of its first bytes.
 
@@ -849,10 +874,6 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | AppImage | `.appimage` |
 | ROM image | `.nes` `.gba` `.gbc` `.gb` `.sfc` `.smc` `.n64` `.z64` `.nds` |
 | Binary data | `.bin` `.dat` `.img` `.raw` `.dump` `.mem` `.hex` |
-| Blender scene | `.blend` |
-| FBX model | `.fbx` |
-| glTF binary model | `.glb` |
-| SketchUp model | `.skp` |
 | Rhino model | `.3dm` |
 | 3ds Max scene | `.max` |
 | Microsoft Reader book | `.lit` |

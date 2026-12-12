@@ -127,8 +127,13 @@ impl Family {
             ),
             Family::Cad => (
                 "Drawings and 3D models",
-                "DXF is drawn from its 2D entities; STL, OBJ, PLY and 3DS meshes as a wireframe. DWG is named \
-                 by its version.",
+                "As a picture of what the file describes. Meshes and scenes (STL, OBJ, PLY, OFF, 3DS, glTF, \
+                 3MF, AMF, COLLADA, X3D, VRML, FBX, MagicaVoxel) are shaded from a fixed viewpoint in their \
+                 own colours, with counts, size and units; point clouds and motion-capture skeletons the same \
+                 way. Line work is drawn flat: DXF with its blocks, hatches and dimensions, HP-GL plots, \
+                 G-code toolpaths, Gerber and drill files, KiCad boards, GDSII layouts, embroidery stitches. \
+                 DWG, Blender, FreeCAD, SketchUp and SolidWorks files show the preview picture they carry; \
+                 STEP, IFC and IGES say what they hold. Nothing turns or zooms in depth: it is one picture.",
             ),
             Family::Media => (
                 "Sound and video",
@@ -407,8 +412,8 @@ const CORE: &[Format] = &[
     f("org", Family::Text, "text/org", "Org mode", &["org"]),
     f("tex", Family::Text, "text/x-tex", "TeX / LaTeX", &["tex", "latex", "ltx", "sty", "dtx"]),
     f("ps", Family::Text, "application/postscript", "PostScript / EPS", &["ps", "eps", "ai"]),
-    f("step", Family::Text, "application/step", "STEP model", &["step", "stp"]),
-    f("iges", Family::Text, "model/iges", "IGES model", &["iges", "igs"]),
+    f("step", Family::Cad, "application/step", "STEP model", &["step", "stp"]),
+    f("iges", Family::Cad, "model/iges", "IGES model", &["iges", "igs"]),
     f("eml", Family::Mail, "message/rfc822", "Email message", &["eml"]).text(),
     f("cue", Family::Media, "application/x-cue", "CUE sheet", &["cue"]).text(),
     f("m3u", Family::Media, "audio/x-mpegurl", "Playlist", &["m3u", "m3u8"]).text(),
@@ -511,7 +516,7 @@ const CORE: &[Format] = &[
     f("purescript", Family::Text, "text/x-purescript", "PureScript", &["purs"]),
     f("lean", Family::Text, "text/x-lean", "Lean", &["lean"]),
     f("thrift", Family::Text, "text/x-thrift", "Thrift", &["thrift"]),
-    f("gcode", Family::Text, "text/x-gcode", "G-code", &["gcode", "gco", "ngc"]),
+    f("gcode", Family::Cad, "text/x-gcode", "G-code", &["gcode", "gco", "ngc", "gc", "tap", "cnc"]).sharing(&["nc"]),
     f("openscad", Family::Text, "text/x-openscad", "OpenSCAD", &["scad"]),
     f("gettext", Family::Table, "text/x-gettext-translation", "gettext translation", &["po", "pot"]),
     f("autohotkey", Family::Text, "text/x-autohotkey", "AutoHotkey", &["ahk"]),
@@ -523,7 +528,7 @@ const CORE: &[Format] = &[
         Family::Data,
         "application/json",
         "JSON",
-        &["json", "gltf", "webmanifest", "jsonld", "map", "topojson", "tfstate", "avsc", "code-workspace"],
+        &["json", "webmanifest", "jsonld", "map", "topojson", "tfstate", "avsc", "code-workspace"],
     ),
     f("jsonl", Family::Data, "application/x-ndjson", "JSON lines", &["jsonl", "ndjson"]),
     f("geojson", Family::Data, "application/geo+json", "GeoJSON", &["geojson"]),
@@ -547,8 +552,6 @@ const CORE: &[Format] = &[
             "props",
             "targets",
             "nuspec",
-            "dae",
-            "x3d",
             "wsdl",
             "drawio",
             "ui",
@@ -679,7 +682,7 @@ const CORE: &[Format] = &[
     f("nupkg", Family::Archive, "application/zip", "NuGet package", &["nupkg"]).kind_of("zip"),
     f("vsix", Family::Archive, "application/zip", "VS Code extension", &["vsix"]).kind_of("zip"),
     f("ipa", Family::Archive, "application/zip", "iOS app", &["ipa"]).kind_of("zip"),
-    f("3mf", Family::Archive, "model/3mf", "3MF model", &["3mf"]).kind_of("zip"),
+    f("3mf", Family::Cad, "model/3mf", "3MF model", &["3mf"]).kind_of("zip"),
     f("dwf", Family::Archive, "model/vnd.dwf", "DWF drawing", &["dwf"]).kind_of("zip"),
     f("arj", Family::Archive, "application/x-arj", "ARJ archive", &["arj"]).sharing(&["exe"]),
     f("lzh", Family::Archive, "application/x-lzh-compressed", "LHA archive", &["lzh", "lha"]),
@@ -795,10 +798,10 @@ const CORE: &[Format] = &[
         "Binary data",
         &["bin", "dat", "img", "raw", "dump", "mem", "hex"],
     ),
-    f("blend", Family::Bin, "application/x-blender", "Blender scene", &["blend"]),
-    f("fbx", Family::Bin, "application/x-fbx", "FBX model", &["fbx"]),
-    f("glb", Family::Bin, "model/gltf-binary", "glTF binary model", &["glb"]),
-    f("skp", Family::Bin, "application/x-sketchup", "SketchUp model", &["skp"]),
+    f("blend", Family::Cad, "application/x-blender", "Blender scene", &["blend"]),
+    f("fbx", Family::Cad, "application/x-fbx", "FBX model", &["fbx"]),
+    f("glb", Family::Cad, "model/gltf-binary", "glTF binary model", &["glb"]),
+    f("skp", Family::Cad, "application/x-sketchup", "SketchUp model", &["skp"]),
     f("3dm", Family::Bin, "model/vnd.3dm", "Rhino model", &["3dm"]),
     f("max", Family::Bin, "application/x-3ds-max", "3ds Max scene", &["max"]),
     f("lit", Family::Bin, "application/x-ms-reader", "Microsoft Reader book", &["lit"]),

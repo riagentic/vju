@@ -202,7 +202,8 @@ fn lead(text: &str) -> Option<(Hit, bool)> {
     if first.starts_with("#+") && low.contains(':') {
         return weak("org");
     }
-    if first.starts_with("(module") {
+    // KiCad's old footprints open with `(module` too, and say their layer.
+    if first.starts_with("(module") && !first.contains("(layer ") {
         return weak("wat");
     }
     None

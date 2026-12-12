@@ -628,11 +628,7 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
     let ext = ext.map(str::to_string);
     // A whole name that is a format (`Makefile`, `CMakeLists.txt`) says
     // more than its extension.
-    let named = registry::of_name(name)
-        // `COPYING.GPL` is the licence, not a GIMP palette.
-        .filter(|n| {
-            n.id != "gpl" || !head[..head.len().min(512)].to_ascii_uppercase().windows(7).any(|w| w == b"LICENSE")
-        });
+    let named = registry::of_name(name).filter(|n| !refuted(n.id, head));
     // 1. Magic bytes decide: a PNG named .txt is a PNG.
     if let Some((id, mime, why)) = magic(head) {
         // Every OLE2 file opens the same way; when its streams did not say
@@ -793,6 +789,19 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
     }
 }
 
+/// Whether the bytes deny what an extension two kinds of file share says:
+/// `COPYING.GPL` is the licence, not a GIMP palette; a SystemTap script is
+/// no STEP model; a compiler's `.obj` is no Wavefront one.
+fn refuted(id: &str, head: &[u8]) -> bool {
+    let says = |what: &[u8]| head[..head.len().min(2048)].to_ascii_uppercase().windows(what.len()).any(|w| w == what);
+    match id {
+        "gpl" => says(b"LICENSE"),
+        "step" => head.len() > 64 && !says(b"ISO-10303") && !says(b"HEADER;"),
+        "obj" => !is_text(head),
+        _ => false,
+    }
+}
+
 /// Whether a file of this format can be plain text: the text families,
 /// the drawings and models written as text, a PEM or an ASCII font, a
 /// Netpbm picture, a torrent (bencoded words up to its hashes), a kind of
@@ -923,6 +932,15 @@ mod tests {
     fn markdown_front_matter_is_markdown_not_yaml() {
         let p = temp("post.md", b"---\ntitle: A post\n---\n\n# A post\n");
         assert_eq!(detect(&p).unwrap().format.id, "markdown");
+    }
+
+    #[test]
+    fn bytes_deny_an_extension_that_means_two_things() {
+        let script = "/* a tapset */\nprobe kernel.function(\"vfs_read\") { printf(\"%s\", execname()) }\n";
+        assert_eq!(detect_name(script.as_bytes(), "io.stp").format.id, "txt");
+        assert_eq!(detect_name(b"ISO-10303-21;\nHEADER;\n", "part.stp").format.id, "step");
+        assert_ne!(detect_name(b"\x64\x86\x05\x00\x00\x00\x00\x00\xff\xfe\x00", "aes.obj").format.id, "obj");
+        assert_eq!(detect_name(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", "a.obj").format.id, "obj");
     }
 
     #[test]
