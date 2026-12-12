@@ -329,7 +329,7 @@ fn file_name(path: &str) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string());
-    crate::links::shorten(&name, 120)
+    view_doc::clip(&name, 120)
 }
 
 /// The content: one view per kind, nothing parsed here.

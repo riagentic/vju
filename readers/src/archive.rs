@@ -2,9 +2,10 @@
 //! peek inside the one that explains the file (a package's manifest).
 
 use crate::registry;
-use crate::schema::{Body, Doc, Entry, Peek};
+use crate::schema::{Body, Doc, Entry, Listing, MEMBER_CAP, Peek};
 use crate::util;
 use crate::zip;
+use std::borrow::Cow;
 use std::path::Path;
 
 /// Read an archive: ZIP and TAR by their directories; the single-stream
@@ -23,11 +24,14 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         "tar" | "gzip" | "bzip2" | "xz" | "zstd" | "deb" | "cpio" | "ar" => zip::slurp(path)?,
         _ => Vec::new(),
     };
-    let entries = match id.as_str() {
+    // Every enumeration keeps at most [`MEMBER_CAP`] members and knows
+    // the archive's true count and sums, so a listing wall costs memory
+    // like a small listing, never like the file's.
+    let found: Listing = match id.as_str() {
         "zip" | "jar" | "whl" | "nupkg" | "vsix" | "ipa" | "epub" | "apk" | "docx" | "xlsx" | "pptx" | "odt"
         | "ods" | "odp" | "pages" | "numbers" | "keynote" | "crx" | "xpi" | "xps" | "3mf" | "dwf" => {
             match zip::zip_entries(&bytes) {
-                Ok(e) => e,
+                Ok(found) => found,
                 Err(e) => {
                     return Ok(doc.note(e).body(Body::unsupported("the ZIP directory could not be read")));
                 }
@@ -43,12 +47,18 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                 _ => (unzstd(&bytes)?, "zstd"),
             };
             let files = zip::tar_entries(&inner).unwrap_or_default();
-            if inner.len() > 512 && !files.is_empty() {
+            if inner.len() > 512 && !files.entries.is_empty() {
                 doc = doc.note(format!("the {method} holds a TAR archive"));
                 files
             } else {
                 let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                vec![Entry { name, size: inner.len() as u64, packed: size, method: method.into(), note: String::new() }]
+                Listing::of(vec![Entry {
+                    name,
+                    size: inner.len() as u64,
+                    packed: size,
+                    method: method.into(),
+                    note: String::new(),
+                }])
             }
         }
         "deb" => {
@@ -70,67 +80,81 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                 }
             });
             match files {
-                Some(files) if !files.is_empty() => {
+                Some(files) if !files.entries.is_empty() => {
                     doc = doc.note("the package's data files (its ar wrapper is not listed)");
                     files
                 }
                 _ => members,
             }
         }
-        "iso" => iso_entries(path)?,
+        "iso" => Listing::of(iso_entries(path)?),
         "gzip" => {
             // A .tar.gz holds a TAR; anything else holds one stream.
             let inner = zip::gunzip(&bytes).map_err(|e| e.to_string())?;
-            if inner.len() > 512 && zip::tar_entries(&inner).is_ok_and(|e| !e.is_empty()) {
+            let tar = if inner.len() > 512 { zip::tar_entries(&inner).unwrap_or_default() } else { Listing::default() };
+            if !tar.entries.is_empty() {
                 doc = doc.note("the gzip holds a TAR archive");
-                zip::tar_entries(&inner)?
+                tar
             } else {
                 let name = path.file_stem().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-                vec![crate::schema::Entry {
+                Listing::of(vec![Entry {
                     name,
                     size: inner.len() as u64,
                     packed: size,
                     method: "deflate".into(),
                     note: String::new(),
-                }]
+                }])
             }
         }
         _ => {
             // bzip2, xz, zstd, 7z, RAR, ISO, RPM, LZ4…: a header-only summary.
             // 7-Zip (when installed) can still list 7z, RAR and CAB names.
-            if let Some(entries) = seven_entries(path) {
-                doc = doc.note("listed by 7-Zip");
-                entries
-            } else {
-                return Ok(doc
-                    .summary(format!("{} · {} · a compressed archive", fmt.label(), util::size(size)))
-                    .note("its contents need a decoder this reader does not carry; the compression is named by the header")
-                    .body(Body::unsupported(format!(
-                        "{}: compressed; this reader reads ZIP, TAR, gzip, xz, bzip2, zstd and cpio contents",
-                        fmt.label()
-                    ))));
+            match seven_entries(path) {
+                Some(found) => {
+                    doc = doc.note("listed by 7-Zip");
+                    found
+                }
+                None => {
+                    return Ok(doc
+                        .summary(format!("{} · {} · a compressed archive", fmt.label(), util::size(size)))
+                        .note("its contents need a decoder this reader does not carry; the compression is named by the header")
+                        .body(Body::unsupported(format!(
+                            "{}: compressed; this reader reads ZIP, TAR, gzip, xz, bzip2, zstd and cpio contents",
+                            fmt.label()
+                        ))));
+                }
             }
         }
     };
-    let total: u64 = entries.iter().map(|e| e.size).sum();
-    let packed: u64 = entries.iter().map(|e| e.packed).sum();
-    let ratio = if packed > 0 { format!("{:.0}%", total as f64 / packed as f64 * 100.0) } else { "—".into() };
-    doc = doc
-        .meta("members", entries.len().to_string())
-        .meta("unpacked", util::size(total))
-        .meta("packed", util::size(packed))
-        .meta("ratio", ratio);
+    let ratio = if found.packed > 0 {
+        format!("{:.0}%", found.size as f64 / found.packed as f64 * 100.0)
+    } else {
+        "—".into()
+    };
     // The member that explains the archive, read as text: a package's
-    // manifest, a JAR's, an APK's, or a lone README.
-    let peek = peek(&bytes, &entries, &id).map(|(name, text)| Peek { name, text });
+    // manifest, a JAR's, an APK's, or a lone README — looked for among
+    // the kept members.
+    let peek = peek(&bytes, &found.entries, &id).map(|(name, text)| Peek { name, text });
+    // The listing stops at the member cap: an archive with a million
+    // members is a listing wall like any other. The totals, the count
+    // and the peek are the archive's true ones; only the listing is
+    // cut, and the note says there was more.
+    if found.members > crate::schema::MEMBER_CAP {
+        doc = doc.note(format!("more than {} members: only the first are shown", crate::schema::MEMBER_CAP));
+    }
+    doc = doc
+        .meta("members", found.members.to_string())
+        .meta("unpacked", util::size(found.size))
+        .meta("packed", util::size(found.packed))
+        .meta("ratio", ratio);
     Ok(doc
         .summary(format!(
             "{} · {} · {}",
             fmt.label(),
-            util::counted(entries.len(), "member", "members"),
-            util::size(total)
+            util::counted(found.members, "member", "members"),
+            util::size(found.size)
         ))
-        .body(Body::Archive { entries, peek }))
+        .body(Body::Archive { entries: found.entries, peek }))
 }
 
 /// The text of the most telling small member, if the format is a ZIP.
@@ -166,7 +190,7 @@ fn peek(bytes: &[u8], entries: &[crate::schema::Entry], id: &str) -> Option<(Str
 
 /// An archive a ZIP reader cannot open (7z, RAR, CAB…): its members from
 /// the 7-Zip tool, when it is installed. Listing only; nothing is extracted.
-fn seven_entries(path: &Path) -> Option<Vec<Entry>> {
+fn seven_entries(path: &Path) -> Option<Listing> {
     use std::time::{Duration, Instant};
     let deadline = Instant::now() + Duration::from_secs(10);
     let budget = Duration::from_secs(10);
@@ -179,12 +203,14 @@ fn seven_entries(path: &Path) -> Option<Vec<Entry>> {
         return None;
     }
     let text = util::run_logged(cmd, deadline, budget, "7z", &log, util::TOOL_CAP).ok()?;
-    let entries = seven_list(&text);
-    (!entries.is_empty()).then_some(entries)
+    let listing = seven_list(&text);
+    (!listing.entries.is_empty()).then_some(listing)
 }
 
-/// `7z l -slt`'s entry blocks as archive members.
-fn seven_list(text: &str) -> Vec<Entry> {
+/// `7z l -slt`'s entry blocks as an archive listing: the first blocks are
+/// kept to the member cap; the rest are counted and summed (the tool's
+/// own output cap bounds the walk).
+fn seven_list(text: &str) -> Listing {
     #[derive(Default)]
     struct Fields {
         path: String,
@@ -193,25 +219,30 @@ fn seven_list(text: &str) -> Vec<Entry> {
         method: String,
         folder: bool,
     }
-    fn flush(out: &mut Vec<Entry>, f: &mut Fields) {
+    fn flush(listing: &mut Listing, f: &mut Fields) {
         if !f.path.is_empty() {
-            out.push(Entry {
-                name: std::mem::take(&mut f.path),
-                size: if f.folder { 0 } else { f.size },
-                packed: f.packed,
-                method: if f.folder {
-                    "folder".to_string()
-                } else if f.method.is_empty() {
-                    "stored".to_string()
-                } else {
-                    std::mem::take(&mut f.method)
-                },
-                note: String::new(),
-            });
+            listing.members += 1;
+            listing.size += if f.folder { 0 } else { f.size };
+            listing.packed += f.packed;
+            if listing.entries.len() < MEMBER_CAP {
+                listing.entries.push(Entry {
+                    name: std::mem::take(&mut f.path),
+                    size: if f.folder { 0 } else { f.size },
+                    packed: f.packed,
+                    method: if f.folder {
+                        "folder".to_string()
+                    } else if f.method.is_empty() {
+                        "stored".to_string()
+                    } else {
+                        std::mem::take(&mut f.method)
+                    },
+                    note: String::new(),
+                });
+            }
         }
         *f = Fields::default();
     }
-    let mut out = Vec::new();
+    let mut listing = Listing::default();
     let mut f = Fields::default();
     let mut started = false;
     for line in text.lines() {
@@ -223,7 +254,7 @@ fn seven_list(text: &str) -> Vec<Entry> {
             continue;
         }
         if line.trim().is_empty() {
-            flush(&mut out, &mut f);
+            flush(&mut listing, &mut f);
             continue;
         }
         let Some((key, value)) = line.split_once(" = ") else { continue };
@@ -236,8 +267,8 @@ fn seven_list(text: &str) -> Vec<Entry> {
             _ => {}
         }
     }
-    flush(&mut out, &mut f);
-    out
+    flush(&mut listing, &mut f);
+    listing
 }
 
 /// An xz stream's bytes (one file or a TAR), bounded by
@@ -264,12 +295,21 @@ fn unzstd(b: &[u8]) -> Result<Vec<u8>, String> {
     util::expand(decoder, "zstd")
 }
 
-/// A cpio archive's members: the `newc`/`crc` and `odc` text headers.
-fn cpio_entries(b: &[u8]) -> Result<Vec<Entry>, String> {
-    let mut out = Vec::new();
+/// A cpio archive's members: the `newc`/`crc` and `odc` text headers. The
+/// first are kept to the member cap; the walk past it counts and sums the
+/// rest, its names borrowed and never kept.
+fn cpio_entries(b: &[u8]) -> Result<Listing, String> {
+    let mut listing = Listing::default();
     let mut at = 0usize;
-    while at + 6 <= b.len() && out.len() < 20_000 {
+    while at + 6 <= b.len() {
         let magic = &b[at..at + 6];
+        // A name trimmed of its trailing NULs, without keeping it: the
+        // slice ends at the last byte that is not one.
+        let name_of = |range: std::ops::Range<usize>| -> Cow<'_, str> {
+            let raw = b.get(range).unwrap_or_default();
+            let end = raw.iter().rposition(|c| *c != 0).map_or(0, |i| i + 1);
+            String::from_utf8_lossy(&raw[..end])
+        };
         let (name, size, hdr, pad, dir) = if magic == b"070701" || magic == b"070702" {
             let field = |i: usize| -> Option<usize> {
                 let s = b.get(at + 6 + i * 8..at + 6 + i * 8 + 8)?;
@@ -279,9 +319,7 @@ fn cpio_entries(b: &[u8]) -> Result<Vec<Entry>, String> {
             let size = field(6).ok_or("a cpio header is cut")?;
             let namesize = field(11).ok_or("a cpio header is cut")?;
             let name_at = at + 110;
-            let name = String::from_utf8_lossy(b.get(name_at..name_at + namesize).unwrap_or_default())
-                .trim_end_matches('\0')
-                .to_string();
+            let name = name_of(name_at..name_at + namesize);
             let data = name_at + namesize;
             let hdr = (data + 3) & !3;
             (name, size, hdr, 4, mode & 0o170000 == 0o040000)
@@ -292,9 +330,7 @@ fn cpio_entries(b: &[u8]) -> Result<Vec<Entry>, String> {
             let mode = field(at + 18, 6).ok_or("a cpio header is cut")?;
             let namesize = field(at + 59, 6).ok_or("a cpio header is cut")?;
             let size = field(at + 65, 11).ok_or("a cpio header is cut")?;
-            let name = String::from_utf8_lossy(b.get(at + 76..at + 76 + namesize).unwrap_or_default())
-                .trim_end_matches('\0')
-                .to_string();
+            let name = name_of(at + 76..at + 76 + namesize);
             (name, size, at + 76 + namesize, 2, mode & 0o170000 == 0o040000)
         } else {
             return Err("not a cpio archive: the header is missing".into());
@@ -303,27 +339,35 @@ fn cpio_entries(b: &[u8]) -> Result<Vec<Entry>, String> {
             break;
         }
         if !name.is_empty() {
-            out.push(Entry {
-                name,
-                size: if dir { 0 } else { size as u64 },
-                packed: size as u64,
-                method: "cpio".into(),
-                note: if dir { "folder".into() } else { String::new() },
-            });
+            let file = if dir { 0 } else { size as u64 };
+            listing.members += 1;
+            listing.size += file;
+            listing.packed += size as u64;
+            if listing.entries.len() < MEMBER_CAP {
+                listing.entries.push(Entry {
+                    name: name.into_owned(),
+                    size: file,
+                    packed: size as u64,
+                    method: "cpio".into(),
+                    note: if dir { "folder".into() } else { String::new() },
+                });
+            }
         }
         at = hdr + size;
         at = (at + pad - 1) & !(pad - 1);
     }
-    Ok(out)
+    Ok(listing)
 }
 
 /// An `ar` archive's members (`!<arch>`), and the `data.tar.*` many `.deb`
-/// files hold.
-fn ar_entries(b: &[u8]) -> (Vec<Entry>, Option<(String, Vec<u8>)>) {
-    let mut out = Vec::new();
+/// files hold. The first members are kept to the cap; the walk past it
+/// still counts, sums and finds the data member — its names are borrowed,
+/// never kept.
+fn ar_entries(b: &[u8]) -> (Listing, Option<(String, Vec<u8>)>) {
+    let mut listing = Listing::default();
     let mut data = None;
     if !b.starts_with(b"!<arch>\n") {
-        return (out, data);
+        return (listing, data);
     }
     let mut at = 8usize;
     while at + 60 <= b.len() {
@@ -331,35 +375,42 @@ fn ar_entries(b: &[u8]) -> (Vec<Entry>, Option<(String, Vec<u8>)>) {
         if &h[58..60] != b"`\n" {
             break;
         }
-        let raw = String::from_utf8_lossy(&h[0..16]).trim().to_string();
+        let head = String::from_utf8_lossy(&h[0..16]);
+        let raw = head.trim();
         let Some(raw_size) = std::str::from_utf8(&h[48..58]).ok().and_then(|s| s.trim().parse::<usize>().ok()) else {
             break;
         };
         let body = &b[at + 60..(at + 60 + raw_size).min(b.len())];
         // GNU names end with `/` (or `/` for the symbol table); BSD's
         // `#1/<n>` puts the name at the body's start.
-        let (name, size) = match raw.trim_end_matches('/').strip_prefix("#1/") {
+        let trimmed = raw.trim_end_matches('/');
+        let (name, size) = match trimmed.strip_prefix("#1/") {
             Some(n) => {
                 let n = n.parse::<usize>().unwrap_or(0);
-                (String::from_utf8_lossy(&body[..n.min(body.len())]).to_string(), raw_size.saturating_sub(n))
+                (String::from_utf8_lossy(&body[..n.min(body.len())]), raw_size.saturating_sub(n))
             }
-            None => (raw.trim_end_matches('/').to_string(), raw_size),
+            None => (Cow::Borrowed(trimmed), raw_size),
         };
-        if !name.is_empty() && name != "//" {
-            out.push(Entry {
-                name: name.clone(),
-                size: size as u64,
-                packed: size as u64,
-                method: "stored".into(),
-                note: String::new(),
-            });
-        }
         if name.starts_with("data.tar") {
-            data = Some((name, body.to_vec()));
+            data = Some((name.to_string(), body.to_vec()));
+        }
+        if !name.is_empty() && name != "//" {
+            listing.members += 1;
+            listing.size += size as u64;
+            listing.packed += size as u64;
+            if listing.entries.len() < MEMBER_CAP {
+                listing.entries.push(Entry {
+                    name: name.into_owned(),
+                    size: size as u64,
+                    packed: size as u64,
+                    method: "stored".into(),
+                    note: String::new(),
+                });
+            }
         }
         at += 60 + raw_size + (raw_size & 1);
     }
-    (out, data)
+    (listing, data)
 }
 
 const ISO_SECTOR: usize = 2048;
@@ -402,7 +453,7 @@ fn walk_iso(
     depth: usize,
     out: &mut Vec<Entry>,
 ) -> Result<(), String> {
-    if depth > 4 || out.len() >= 20_000 {
+    if depth > 4 || out.len() >= MEMBER_CAP {
         return Ok(());
     }
     let data = read_at(path, u64::from(extent) * ISO_SECTOR as u64, (size as usize).min(1 << 20))?;
@@ -486,6 +537,73 @@ mod tests {
         assert_eq!(doc.meta.iter().find(|m| m.k == "members").unwrap().v, "1");
     }
 
+    /// A listing stops at the row cap the schema promises: the true
+    /// member count is said, only the first are listed, and the note
+    /// says there was more.
+    #[test]
+    fn a_huge_listing_stops_at_the_row_cap() {
+        let n = crate::schema::ROW_CAP + 1;
+        let mut t = vec![0u8; n * 512];
+        for i in 0..n {
+            let name = format!("f{i}");
+            t[i * 512..i * 512 + name.len()].copy_from_slice(name.as_bytes());
+        }
+        let p = temp("many.tar", &t);
+        let doc = read(&p, Some("tar")).unwrap();
+        let Body::Archive { entries, .. } = doc.body else { panic!("not an archive") };
+        assert_eq!(entries.len(), crate::schema::ROW_CAP, "only the first are listed");
+        assert_eq!(doc.meta.iter().find(|m| m.k == "members").unwrap().v, n.to_string(), "the true count");
+        assert!(doc.notes.iter().any(|m| m.contains("only the first are shown")), "{:?}", doc.notes);
+    }
+
+    /// A ZIP past the member cap: the walk never kept more than the cap,
+    /// the listing stops there, and the count and the note are true.
+    #[test]
+    fn a_huge_zip_listing_stops_at_the_member_cap() {
+        let n = crate::schema::MEMBER_CAP + 5;
+        let zip = zip::tests::stored_zips(n);
+        let p = temp("huge.zip", &zip);
+        let doc = read(&p, Some("zip")).unwrap();
+        let Body::Archive { entries, .. } = doc.body else { panic!("not an archive") };
+        assert_eq!(entries.len(), crate::schema::MEMBER_CAP, "only the first are listed");
+        assert_eq!(doc.meta.iter().find(|m| m.k == "members").unwrap().v, n.to_string(), "the true count");
+        assert!(doc.notes.iter().any(|m| m.contains("only the first are shown")), "{:?}", doc.notes);
+    }
+
+    /// An `ar` past the member cap: kept to the cap, counted truly.
+    #[test]
+    fn an_ar_past_the_member_cap_stops_keeping() {
+        let n = crate::schema::MEMBER_CAP + 3;
+        let mut b = b"!<arch>\n".to_vec();
+        for i in 0..n {
+            let name = format!("m{i}/");
+            b.extend_from_slice(format!("{:<16}{:<12}{:<6}{:<6}{:<8}{:<10}`\n", name, 0, 0, 0, "100644", 0).as_bytes());
+        }
+        let p = temp("many.a", &b);
+        let doc = read(&p, Some("ar")).unwrap();
+        let Body::Archive { entries, .. } = doc.body else { panic!("not an archive") };
+        assert_eq!(entries.len(), crate::schema::MEMBER_CAP, "only the first are listed");
+        assert_eq!(doc.meta.iter().find(|m| m.k == "members").unwrap().v, n.to_string(), "the true count");
+        assert!(doc.notes.iter().any(|m| m.contains("only the first are shown")), "{:?}", doc.notes);
+    }
+
+    /// A cpio past the member cap: the walk counts the rest (its names
+    /// borrowed, never kept) and says the true count.
+    #[test]
+    fn a_huge_cpio_listing_counts_past_the_cap() {
+        let n = crate::schema::MEMBER_CAP + 7;
+        let mut b = Vec::new();
+        for i in 0..n {
+            b.extend_from_slice(&cpio_newc(&format!("c{i}"), b""));
+        }
+        let p = temp("many.cpio", &b);
+        let doc = read(&p, Some("cpio")).unwrap();
+        let Body::Archive { entries, .. } = doc.body else { panic!("not an archive") };
+        assert_eq!(entries.len(), crate::schema::MEMBER_CAP, "only the first are listed");
+        assert_eq!(doc.meta.iter().find(|m| m.k == "members").unwrap().v, n.to_string(), "the true count");
+        assert!(doc.notes.iter().any(|m| m.contains("only the first are shown")), "{:?}", doc.notes);
+    }
+
     #[test]
     fn an_unknown_compression_says_so_rather_than_fail() {
         let p = temp("a.7z", b"7z\xbc\xaf\x27\x1cand then bytes");
@@ -517,10 +635,14 @@ mod tests {
         let text = "7-Zip\n\n--\nPath = t.7z\nType = 7z\n\n----------\n\
                     Path = one.txt\nSize = 6\nPacked Size = 16\nMethod = LZMA2:12\n\n\
                     Path = dir\nSize = 0\nPacked Size = \nFolder = +\n";
-        let entries = seven_list(text);
-        assert_eq!(entries.len(), 2);
-        assert_eq!((entries[0].name.as_str(), entries[0].size, entries[0].method.as_str()), ("one.txt", 6, "LZMA2:12"));
-        assert!(entries[1].name == "dir" && entries[1].method == "folder");
+        let listing = seven_list(text);
+        assert_eq!(listing.entries.len(), 2);
+        assert_eq!(listing.members, 2);
+        assert_eq!(
+            (listing.entries[0].name.as_str(), listing.entries[0].size, listing.entries[0].method.as_str()),
+            ("one.txt", 6, "LZMA2:12")
+        );
+        assert!(listing.entries[1].name == "dir" && listing.entries[1].method == "folder");
     }
 
     fn cpio_newc(name: &str, data: &[u8]) -> Vec<u8> {

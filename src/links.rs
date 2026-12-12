@@ -19,25 +19,6 @@ pub fn dropped(text: &str) -> Option<String> {
     looks.then(|| home(t))
 }
 
-/// A path as the window shows it: whole when it fits `max` chars, else
-/// its head and its tail around an ellipsis. A dragged wall of text is
-/// no file's name — a person sees which end they dragged and the
-/// file system's own reason, never the wall itself.
-pub fn shorten(path: &str, max: usize) -> String {
-    let n = path.chars().count();
-    if n <= max {
-        return path.to_string();
-    }
-    let keep = max.saturating_sub(1); // the ellipsis is one char
-    let head = keep / 2;
-    let tail = keep - head;
-    let chars: Vec<char> = path.chars().collect();
-    let mut out: String = chars[..head].iter().collect();
-    out.push('…');
-    out.extend(chars[n - tail..].iter());
-    out
-}
-
 /// `~/x` is the home folder's `x`: a dragged `~` names the person's home,
 /// not a folder called `~` beside the app — and the test world's own, so a
 /// test never reaches the person's files. With no home to find, the path
@@ -126,22 +107,6 @@ mod tests {
         let cwd = std::path::Path::new("/home/u");
         assert_eq!(absolute(cwd, "a.png"), "/home/u/a.png");
         assert_eq!(absolute(cwd, "/srv/b.png"), "/srv/b.png");
-    }
-
-    /// A path as long as no file can have — a dragged wall of text — is
-    /// shown as its head and its tail around an ellipsis: which end was
-    /// dragged stays visible, the wall itself never fills the window.
-    #[test]
-    fn a_shortened_path_keeps_its_heads_and_its_tail() {
-        assert_eq!(shorten("/a/b.md", 200), "/a/b.md", "a path that fits stands whole");
-        let long = format!("/{}é", "a".repeat(500));
-        let s = shorten(&long, 100);
-        assert_eq!(s.chars().count(), 100, "the shown path is bounded: {s}");
-        assert!(s.starts_with('/'), "{s}");
-        assert!(s.contains('…'), "{s}");
-        assert!(s.ends_with('é'), "the tail is the file's own end: {s}");
-        assert_eq!(shorten(&long, 1), "…", "even a budget of one is an ellipsis, never a panic");
-        assert_eq!(shorten("", 10), "", "nothing to shorten");
     }
 
     /// A dragged `~/x` is the home folder's file, not a folder called `~`

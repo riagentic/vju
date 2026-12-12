@@ -123,6 +123,9 @@ pub fn run(reader: fn(&Path, Option<&str>) -> Result<schema::Doc, String>) -> st
     match reader(&path, format.as_deref()) {
         Ok(mut doc) => {
             doc.meta.extend(fs_meta(&path));
+            // The net: whatever the file made the reader hold, no field
+            // of the document the window draws is a wall.
+            let doc = doc.bounded();
             match serde_json::to_string(&doc) {
                 Ok(json) => println!("{json}"),
                 Err(e) => return refuse(&format!("cannot serialize the document: {e}")),
@@ -134,7 +137,9 @@ pub fn run(reader: fn(&Path, Option<&str>) -> Result<schema::Doc, String>) -> st
 }
 
 fn refuse(why: &str) -> std::process::ExitCode {
-    println!("{}", serde_json::json!({ "error": why }));
+    // A reason is a field too: bounded, however long the file's own words
+    // it carries were.
+    println!("{}", serde_json::json!({ "error": schema::clip(why, schema::FIELD_CAP) }));
     std::process::ExitCode::FAILURE
 }
 

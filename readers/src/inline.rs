@@ -90,7 +90,7 @@ pub fn read_path(path: &str) -> Result<Doc, String> {
     doc.meta.insert(0, crate::schema::Meta::new("detected", format!("{} ({})", fmt.label(), guess.why)));
     doc.meta.insert(1, crate::schema::Meta::new("confidence", guess.sure.as_str()));
     doc.meta.extend(crate::fs_meta(p));
-    Ok(doc)
+    Ok(doc.bounded())
 }
 
 /// Read `name`'s bytes as the family the content names.
@@ -127,7 +127,7 @@ pub fn read_bytes(name: &str, bytes: &[u8]) -> Result<Doc, String> {
     }
     doc.meta.insert(0, crate::schema::Meta::new("detected", format!("{} ({})", fmt.label(), guess.why)));
     doc.meta.insert(1, crate::schema::Meta::new("confidence", guess.sure.as_str()));
-    Ok(doc)
+    Ok(doc.bounded())
 }
 
 /// A file's name, for a document made without its path.
@@ -265,6 +265,33 @@ mod tests {
             }
             other => panic!("{other:?}"),
         }
+    }
+
+    /// A wall inside the file — a giant cell, a giant member name, a
+    /// giant key — reaches the window bounded: every field says its head
+    /// and its tail, and the content around it stands.
+    #[test]
+    fn a_wall_inside_a_file_is_bounded_where_it_is_shown() {
+        let wall = "w".repeat(60_000);
+        // A CSV cell: the largest field a table holds.
+        let p = crate::scratch::file("cell.csv", format!("a,b\n\"{wall}\",2\n").as_bytes());
+        let doc = read_path(&p.to_string_lossy()).unwrap();
+        let Body::Table { rows, .. } = doc.body else { panic!("not a table") };
+        let cell = &rows[0][0];
+        assert!(cell.chars().count() <= view_doc::schema::FIELD_CAP, "a cell is a field: {}", cell.chars().count());
+        assert!(cell.starts_with('w') && cell.ends_with('w') && cell.contains('…'), "{cell}");
+        // A ZIP member name: near the spec's own 64 KB limit.
+        let zip = crate::zip::tests::stored_zip(&format!("{wall}.txt"), b"hi");
+        let p = crate::scratch::file("named.zip", &zip);
+        let doc = read_path(&p.to_string_lossy()).unwrap();
+        let Body::Archive { entries, .. } = doc.body else { panic!("not an archive") };
+        assert!(entries[0].name.chars().count() <= view_doc::schema::FIELD_CAP, "a name is a field");
+        assert!(entries[0].name.ends_with(".txt"), "the tail keeps the name's end: {}", entries[0].name);
+        // A JSON key: a tree's label is a field too.
+        let p = crate::scratch::file("key.json", format!("{{\"{wall}\":1}}").as_bytes());
+        let doc = read_path(&p.to_string_lossy()).unwrap();
+        let Body::Tree { nodes } = doc.body else { panic!("not a tree") };
+        assert!(nodes[0].label.chars().count() <= view_doc::schema::FIELD_CAP, "a key is a field");
     }
 
     #[test]

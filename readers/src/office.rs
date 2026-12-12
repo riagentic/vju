@@ -20,12 +20,13 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         // OLE2 (doc, xls, ppt) or a broken file.
         return Ok(legacy(doc, &id, &bytes));
     }
-    let entries = zip::zip_entries(&bytes)?;
-    let names: Vec<&str> = entries.iter().map(|e| e.name.as_str()).collect();
+    let listing = zip::zip_entries(&bytes)?;
+    let names: Vec<&str> = listing.entries.iter().map(|e| e.name.as_str()).collect();
     let core =
         read_member(&bytes, &names, &["docProps/core.xml", "meta.xml"]).map(|x| xml_texts(&x)).unwrap_or_default();
     let mut body: Option<Body> = None;
     let mut summary = fmt.label().to_string();
+    let mut pages_cut = false;
     match id.as_str() {
         "docx" | "docm" | "odt" | "ott" => {
             let part = if id.starts_with("doc") { "word/document.xml" } else { "content.xml" };
@@ -38,6 +39,10 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                     util::counted(paras.len(), "paragraph", "paragraphs"),
                     util::counted(text.split_whitespace().count(), "word", "words")
                 );
+                let (text, cut) = util::cap_text(&text);
+                if cut {
+                    doc = doc.note("only the first 2 MB are shown");
+                }
                 body = Some(Body::Text { text, lang: Some("markdown".into()), mono: false, lines: paras.len() });
             }
         }
@@ -68,6 +73,8 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                 if let Some(xml) = read_member(&bytes, &names, &[name]) {
                     let t = xml_texts(&xml);
                     if !t.is_empty() {
+                        let (t, cut) = util::cap_text(&t);
+                        pages_cut |= cut;
                         pages.push(Page { index: i + 1, text: t, image: String::new() });
                     }
                 }
@@ -81,10 +88,10 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                 .filter(|n| n.ends_with(".xhtml") || n.ends_with(".html") || n.ends_with(".htm"))
                 .enumerate()
                 .filter_map(|(i, name)| {
-                    read_member(&bytes, &names, &[name]).map(|x| Page {
-                        index: i + 1,
-                        text: html_text(&x),
-                        image: String::new(),
+                    read_member(&bytes, &names, &[name]).map(|x| {
+                        let (text, cut) = util::cap_text(&html_text(&x));
+                        pages_cut |= cut;
+                        Page { index: i + 1, text, image: String::new() }
                     })
                 })
                 .collect();
@@ -92,16 +99,22 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
             body = Some(Body::Pages { pages: chapters });
         }
         "pages" | "numbers" | "keynote" => {
-            summary = format!("{} · {}", fmt.label(), util::counted(entries.len(), "part", "parts"));
+            summary = format!("{} · {}", fmt.label(), util::counted(listing.members, "part", "parts"));
             doc = doc.note("its text lives in an IWA database this reader does not open; its parts are listed");
-            body = Some(Body::Archive { entries: entries.clone(), peek: None });
+            if listing.members > listing.entries.len() {
+                doc = doc.note(format!("more than {} parts: only the first are shown", crate::schema::MEMBER_CAP));
+            }
+            body = Some(Body::Archive { entries: listing.entries, peek: None });
         }
         _ => {}
     }
     if !core.is_empty() {
         doc = doc.meta("properties", core.chars().take(600).collect::<String>());
     }
-    doc = doc.meta("parts", entries.len().to_string());
+    if pages_cut {
+        doc = doc.note("only the first 2 MB of a page are shown");
+    }
+    doc = doc.meta("parts", listing.members.to_string());
     Ok(doc
         .summary(summary)
         .body(body.unwrap_or(Body::unsupported(format!("{}: no readable part was found inside", fmt.label())))))
@@ -420,6 +433,7 @@ fn legacy(doc: Doc, id: &str, bytes: &[u8]) -> Doc {
         id
     };
     let mut note = None;
+    let mut cut = false;
     let body = match actual {
         "doc" => match ole.stream("WordDocument") {
             Some(w) => {
@@ -430,6 +444,8 @@ fn legacy(doc: Doc, id: &str, bytes: &[u8]) -> Doc {
                     Body::unsupported("its text stream is empty or encrypted; the file's details are above")
                 } else {
                     note = Some("its formatting is not kept: its text is");
+                    let (text, c) = util::cap_text(&text);
+                    cut |= c;
                     Body::Text { text, lang: None, mono: false, lines: 0 }
                 }
             }
@@ -462,6 +478,8 @@ fn legacy(doc: Doc, id: &str, bytes: &[u8]) -> Doc {
                     Body::unsupported("its slides hold no text this reader can find")
                 } else {
                     note = Some("its slides' text, in reading order; the design is not kept");
+                    let (text, c) = util::cap_text(&text);
+                    cut |= c;
                     Body::Text { text, lang: None, mono: false, lines: 0 }
                 }
             }
@@ -472,6 +490,9 @@ fn legacy(doc: Doc, id: &str, bytes: &[u8]) -> Doc {
     let mut doc = doc.summary(summary);
     if let Some(note) = note {
         doc = doc.note(note);
+    }
+    if cut {
+        doc = doc.note("only the first 2 MB are shown");
     }
     doc.body(body)
 }
@@ -852,7 +873,9 @@ mod tests {
     }
 
     /// A compound file holding several streams, each at least the
-    /// mini-stream cutoff.
+    /// mini-stream cutoff. The FAT grows with the streams: enough
+    /// sectors to describe the FATs, the directory and every stream —
+    /// up to the header DIFAT's 109 FAT sectors.
     fn ole_streams(streams: &[(&str, &[u8])]) -> Vec<u8> {
         const S: usize = 512;
         let padded: Vec<Vec<u8>> = streams
@@ -864,7 +887,11 @@ mod tests {
             })
             .collect();
         let total: usize = padded.iter().map(|d| d.len() / S).sum();
-        let sectors = 2 + total;
+        // k FAT sectors, each describing 128 sectors: k*128 must reach
+        // past the k FATs, the directory and every stream sector.
+        let k = (total + 1).div_ceil(127);
+        assert!(k <= 109, "the header's DIFAT holds 109 FAT sectors");
+        let sectors = k + 1 + total;
         let mut out = vec![0u8; (sectors + 1) * S];
         // Header.
         out[0..8].copy_from_slice(b"\xd0\xcf\x11\xe0\xa1\xb1\x1a\xe1");
@@ -873,33 +900,40 @@ mod tests {
         out[28..30].copy_from_slice(&0xFFFEu16.to_le_bytes());
         out[30..32].copy_from_slice(&9u16.to_le_bytes());
         out[32..34].copy_from_slice(&6u16.to_le_bytes());
-        out[44..48].copy_from_slice(&1u32.to_le_bytes());
-        out[48..52].copy_from_slice(&1u32.to_le_bytes());
+        out[44..48].copy_from_slice(&(k as u32).to_le_bytes());
+        out[48..52].copy_from_slice(&(k as u32).to_le_bytes()); // first directory sector
         out[56..60].copy_from_slice(&4096u32.to_le_bytes());
-        out[60..64].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
+        out[60..64].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes()); // no mini FAT
         out[64..68].copy_from_slice(&0u32.to_le_bytes());
-        out[68..72].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes());
+        out[68..72].copy_from_slice(&0xFFFF_FFFEu32.to_le_bytes()); // no DIFAT sector
         out[72..76].copy_from_slice(&0u32.to_le_bytes());
         for i in 0..109 {
-            let v = if i == 0 { 0u32 } else { 0xFFFF_FFFF };
+            let v = if i < k { i as u32 } else { 0xFFFF_FFFF };
             out[76 + i * 4..80 + i * 4].copy_from_slice(&v.to_le_bytes());
         }
-        // FAT: sector 0 is the FAT, sector 1 the directory, 2.. the streams.
-        let fat = S;
-        let mut entry = |i: usize, v: u32| out[fat + i * 4..fat + i * 4 + 4].copy_from_slice(&v.to_le_bytes());
-        entry(0, 0xFFFF_FFFD);
-        entry(1, 0xFFFF_FFFE);
-        let mut start = 2usize;
-        for d in &padded {
-            let n = d.len() / S;
-            for i in 0..n {
-                entry(start + i, if i + 1 == n { 0xFFFF_FFFE } else { (start + i + 1) as u32 });
+        // FAT: sectors 0..k-1 are the FATs, sector k the directory,
+        // k+1.. the streams; each stream is its own chain.
+        {
+            let mut entry = |s: usize, v: u32| {
+                let at = (s / 128 + 1) * S + (s % 128) * 4;
+                out[at..at + 4].copy_from_slice(&v.to_le_bytes());
+            };
+            for s in 0..k {
+                entry(s, 0xFFFF_FFFD); // a FAT sector
             }
-            start += n;
+            entry(k, 0xFFFF_FFFE); // the directory: one sector, no chain
+            let mut start = k + 1;
+            for d in &padded {
+                let n = d.len() / S;
+                for i in 0..n {
+                    entry(start + i, if i + 1 == n { 0xFFFF_FFFE } else { (start + i + 1) as u32 });
+                }
+                start += n;
+            }
         }
         // Directory: the root, then the streams, each the next one's right
         // sibling.
-        let dir = 2 * S;
+        let dir = (k + 1) * S;
         fn put(out: &mut [u8], at: usize, name: &str, kind: u8, start: u32, size: u64) {
             let units: Vec<u16> = name.encode_utf16().chain(std::iter::once(0)).collect();
             for (i, u) in units.iter().enumerate() {
@@ -916,7 +950,7 @@ mod tests {
         }
         put(&mut out, dir, "Root Entry", 5, 0xFFFF_FFFE, 0);
         out[dir + 76..dir + 80].copy_from_slice(&1u32.to_le_bytes()); // root's child
-        let mut at = 2usize;
+        let mut at = k + 1;
         for (i, (name, _)) in streams.iter().enumerate() {
             let entry_at = dir + (i + 1) * 128;
             put(&mut out, entry_at, name, 2, at as u32, padded[i].len() as u64);
@@ -925,7 +959,7 @@ mod tests {
             at += padded[i].len() / S;
         }
         // The streams' bytes.
-        let mut at = 3 * S;
+        let mut at = (k + 2) * S;
         for d in &padded {
             out[at..at + d.len()].copy_from_slice(d);
             at += d.len();
@@ -953,6 +987,39 @@ mod tests {
         let doc = read(&p, Some("doc")).unwrap();
         let Body::Text { text, .. } = doc.body else { panic!("{:?}", doc.body) };
         assert!(text.contains("Hello OLE"), "{text}");
+    }
+
+    /// A Word 97 document whose text is past the text cap: the body is
+    /// the cap's head, the word count is the file's true one, and the
+    /// note says the rest is not shown.
+    #[test]
+    fn a_huge_word_97_text_is_capped_and_says_so() {
+        let mut w = vec![0u8; 0x400 + 3 * 1024 * 1024];
+        w[0..2].copy_from_slice(&0xA5ECu16.to_le_bytes());
+        w[2..4].copy_from_slice(&101u16.to_le_bytes()); // Word 6: no piece table
+        w[0x18..0x1C].copy_from_slice(&0x400u32.to_le_bytes());
+        w[0x1C..0x20].copy_from_slice(&(0x400u32 + 3 * 1024 * 1024).to_le_bytes());
+        w[0x400..].fill(b'a');
+        let p = crate::scratch::file("huge.doc", ole("WordDocument", &w));
+        let doc = read(&p, Some("doc")).unwrap();
+        let Body::Text { text, .. } = doc.body else { panic!("{:?}", doc.body) };
+        assert!(text.len() <= crate::schema::TEXT_CAP, "only the head is shown: {}", text.len());
+        assert!(doc.notes.iter().any(|n| n.contains("only the first 2 MB")), "{:?}", doc.notes);
+    }
+
+    /// A docx whose paragraph text is past the text cap: the body is the
+    /// cap's head, and the note says so.
+    #[test]
+    fn a_huge_docx_text_is_capped_and_says_so() {
+        let xml = format!(
+            "<w:document><w:p><w:r><w:t>{}</w:t></w:r></w:p></w:document>",
+            "x".repeat(3 * 1024 * 1024)
+        );
+        let p = crate::scratch::file("huge.docx", zip::tests::stored_zip("word/document.xml", xml.as_bytes()));
+        let doc = read(&p, Some("docx")).unwrap();
+        let Body::Text { text, .. } = doc.body else { panic!("{:?}", doc.body) };
+        assert!(text.len() <= crate::schema::TEXT_CAP, "only the head is shown: {}", text.len());
+        assert!(doc.notes.iter().any(|n| n.contains("only the first 2 MB")), "{:?}", doc.notes);
     }
 
     #[test]

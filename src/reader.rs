@@ -84,7 +84,7 @@ pub fn tool(bin: &str) -> Result<PathBuf, String> {
 pub async fn read(path: String) -> Result<Read, String> {
     // On the blocking pool, so the read does not hold the runtime's thread.
     let probe = path.clone();
-    let shown = crate::links::shorten(&path, 200);
+    let shown = view_doc::clip(&path, 200);
     let said = aio::effect::blocking("view: stat", move |_| std::fs::metadata(&probe))
         .await
         .map_err(|e| format!("cannot open {shown}: {e}"))?;
@@ -209,7 +209,7 @@ async fn own_bytes(path: &str) -> Result<view_doc::Body, String> {
     let p = path.to_string();
     aio::effect::blocking("view: source", move |_| {
         use std::io::Read as _;
-        let shown = crate::links::shorten(&Path::new(&p).display().to_string(), 200);
+        let shown = view_doc::clip(&Path::new(&p).display().to_string(), 200);
         let f = std::fs::File::open(&p).map_err(|e| format!("cannot open {shown}: {e}"))?;
         let total = f.metadata().ok().map(|m| m.len()).unwrap_or(0);
         let mut head = Vec::new();
@@ -239,7 +239,7 @@ pub async fn source(path: String) -> Result<view_doc::Body, String> {
     // The same guard as the content read: `s` on a pipe or a device must
     // say why, not wait for bytes that cannot come.
     let probe = path.clone();
-    let shown = crate::links::shorten(&path, 200);
+    let shown = view_doc::clip(&path, 200);
     let meta = aio::effect::blocking("view: stat", move |_| std::fs::metadata(&probe))
         .await
         .map_err(|e| format!("cannot open {shown}: {e}"))?
@@ -262,19 +262,25 @@ pub async fn source(path: String) -> Result<view_doc::Body, String> {
 }
 
 /// A failed util's message: its `{"error": …}` on stdout, else stderr.
+/// The reason is a field: whatever the util said, it is bounded.
 #[cfg(not(target_os = "android"))]
 fn failure(stdout: &str, stderr: &str) -> String {
-    if let Some(e) = aio::serde_json::from_str::<aio::serde_json::Value>(stdout)
+    let why = if let Some(e) = aio::serde_json::from_str::<aio::serde_json::Value>(stdout)
         .ok()
         .and_then(|v| v.get("error").and_then(|e| e.as_str()).map(str::to_string))
     {
-        return e;
-    }
-    let err = stderr.trim();
-    if !err.is_empty() {
-        return err.lines().last().unwrap_or(err).to_string();
-    }
-    if stdout.is_empty() { "it said nothing".into() } else { stdout.to_string() }
+        e
+    } else {
+        let err = stderr.trim();
+        if !err.is_empty() {
+            err.lines().last().unwrap_or(err).to_string()
+        } else if stdout.is_empty() {
+            "it said nothing".into()
+        } else {
+            stdout.to_string()
+        }
+    };
+    view_doc::clip(&why, view_doc::schema::FIELD_CAP)
 }
 
 #[cfg(test)]

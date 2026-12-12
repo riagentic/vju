@@ -2,7 +2,7 @@
 //! ZIP (and every ZIP-shaped document), TAR (plain and inside gzip), and
 //! the single-stream compressors' metadata.
 
-use crate::schema::Entry;
+use crate::schema::{Entry, Listing, MEMBER_CAP};
 
 /// One member as the central directory describes it.
 pub struct Member {
@@ -14,9 +14,27 @@ pub struct Member {
     pub offset: usize,
 }
 
-/// A ZIP's central directory: every member, as it is stored (local header
-/// sizes may be zero for a streamed entry; the directory's are not).
-pub fn zip_members(bytes: &[u8]) -> Result<Vec<Member>, String> {
+/// A ZIP directory walk's finding: the first members kept (the listing
+/// wall), and the directory's true count and sums. A 2 GB ZIP can hold
+/// tens of millions of directory records; keeping them all is a wall,
+/// counting and summing them is free.
+pub struct Directory {
+    /// The kept members, in directory order, at most the member cap.
+    pub members: Vec<Member>,
+    /// How many records the directory holds, true past the cap.
+    pub count: usize,
+    /// The true sum of the members' sizes.
+    pub size: u64,
+    /// The true sum of the members' packed sizes.
+    pub packed: u64,
+}
+
+/// A ZIP's central directory: the first members as they are stored (local
+/// header sizes may be zero for a streamed entry; the directory's are
+/// not), and the directory's true count and sums. The walk past the
+/// member cap reads each record's fixed fields and moves on, never
+/// keeping its name.
+pub fn zip_members(bytes: &[u8]) -> Result<Directory, String> {
     let tail_at = bytes.len().saturating_sub(66_000);
     let tail = &bytes[tail_at..];
     let eocd = tail
@@ -35,7 +53,7 @@ pub fn zip_members(bytes: &[u8]) -> Result<Vec<Member>, String> {
     if cd >= bytes.len() {
         return Err("the ZIP's central directory is past the file: it is cut".into());
     }
-    let mut out = Vec::with_capacity(count);
+    let mut dir = Directory { members: Vec::with_capacity(count.min(MEMBER_CAP)), count: 0, size: 0, packed: 0 };
     let mut at = cd;
     while at + 46 <= bytes.len() && &bytes[at..at + 4] == b"PK\x01\x02" {
         let method = u16::from_le_bytes([bytes[at + 10], bytes[at + 11]]);
@@ -48,42 +66,58 @@ pub fn zip_members(bytes: &[u8]) -> Result<Vec<Member>, String> {
         if name_at + name_len > bytes.len() {
             return Err("the ZIP's names run past the file: it is cut".into());
         }
-        let name = String::from_utf8_lossy(&bytes[name_at..name_at + name_len]).into_owned();
         let offset =
             u32::from_le_bytes([bytes[at + 42], bytes[at + 43], bytes[at + 44], bytes[at + 45]]) as usize + prefix;
-        out.push(Member { name, size, packed, method, offset });
+        dir.count += 1;
+        dir.size += size;
+        dir.packed += packed;
+        if dir.members.len() < MEMBER_CAP {
+            let name = String::from_utf8_lossy(&bytes[name_at..name_at + name_len]).into_owned();
+            dir.members.push(Member { name, size, packed, method, offset });
+        }
         at = name_at + name_len + extra + comment;
     }
-    Ok(out)
+    Ok(dir)
 }
 
-/// A ZIP's members: their names, sizes and methods.
-pub fn zip_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
-    Ok(zip_members(bytes)?
-        .into_iter()
-        .map(|m| Entry {
-            name: m.name,
-            size: m.size,
-            packed: m.packed,
-            method: match m.method {
-                0 => "stored",
-                8 => "deflate",
-                9 => "deflate64",
-                12 => "bzip2",
-                14 => "lzma",
-                93 => "zstd",
-                _ => "other",
-            }
-            .into(),
-            note: String::new(),
-        })
-        .collect())
+/// A ZIP's members: their names, sizes and methods — the first up to the
+/// member cap, with the directory's true count and sums.
+pub fn zip_entries(bytes: &[u8]) -> Result<Listing, String> {
+    let dir = zip_members(bytes)?;
+    Ok(Listing {
+        entries: dir
+            .members
+            .into_iter()
+            .map(|m| Entry {
+                name: m.name,
+                size: m.size,
+                packed: m.packed,
+                method: match m.method {
+                    0 => "stored",
+                    8 => "deflate",
+                    9 => "deflate64",
+                    12 => "bzip2",
+                    14 => "lzma",
+                    93 => "zstd",
+                    _ => "other",
+                }
+                .into(),
+                note: String::new(),
+            })
+            .collect(),
+        members: dir.count,
+        size: dir.size,
+        packed: dir.packed,
+    })
 }
 
 /// One ZIP member's bytes (stored or deflated), read by the central
-/// directory's sizes (a streamed local header carries none).
+/// directory's sizes (a streamed local header carries none). Only a kept
+/// member is found: one past the member cap is not in the listing, and
+/// its bytes are not worth the walk.
 pub fn zip_read(bytes: &[u8], name: &str) -> Result<Vec<u8>, String> {
     let member = zip_members(bytes)?
+        .members
         .into_iter()
         .find(|m| m.name == name || m.name.trim_end_matches('/') == name)
         .ok_or_else(|| format!("{name}: no such member"))?;
@@ -115,31 +149,37 @@ pub fn gunzip(raw: &[u8]) -> Result<Vec<u8>, String> {
     crate::util::expand(flate2::read::GzDecoder::new(raw), "gzip")
 }
 
-/// A TAR's members (ustar and the older formats).
-pub fn tar_entries(bytes: &[u8]) -> Result<Vec<Entry>, String> {
-    let mut out = Vec::new();
+/// A TAR's members (ustar and the older formats): the first up to the
+/// member cap, and the true count and sums. Past the cap the walk reads
+/// only each header's size field, never its name.
+pub fn tar_entries(bytes: &[u8]) -> Result<Listing, String> {
+    let mut listing = Listing::default();
     let mut at = 0usize;
     while at + 512 <= bytes.len() {
         let h = &bytes[at..at + 512];
         if h.iter().all(|b| *b == 0) {
             break;
         }
-        let name = cstr(&h[0..100]);
-        let prefix = cstr(&h[345..500]);
-        let name = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
         let size = octal(&h[124..136]);
-        let kind = h[156];
-        let packed = size;
-        out.push(Entry {
-            name,
-            size,
-            packed,
-            method: if kind == b'g' { "pax header" } else { "stored" }.into(),
-            note: String::new(),
-        });
+        listing.members += 1;
+        listing.size += size;
+        listing.packed += size;
+        if listing.entries.len() < MEMBER_CAP {
+            let name = cstr(&h[0..100]);
+            let prefix = cstr(&h[345..500]);
+            let name = if prefix.is_empty() { name } else { format!("{prefix}/{name}") };
+            let kind = h[156];
+            listing.entries.push(Entry {
+                name,
+                size,
+                packed: size,
+                method: if kind == b'g' { "pax header" } else { "stored" }.into(),
+                note: String::new(),
+            });
+        }
         at += 512 + (size as usize).div_ceil(512) * 512;
     }
-    Ok(out)
+    Ok(listing)
 }
 
 /// A whole file's bytes, read once (a reader is one process per file):
@@ -206,6 +246,53 @@ pub(crate) mod tests {
         out
     }
 
+    /// A stored ZIP of `n` empty members, made here so the test needs no
+    /// fixture: every local header and directory record is the minimum a
+    /// walk can chew on.
+    pub(crate) fn stored_zips(n: usize) -> Vec<u8> {
+        let mut out = Vec::new();
+        let mut cd = Vec::new();
+        for i in 0..n {
+            let name = format!("f{i}");
+            let local_at = out.len();
+            out.extend_from_slice(b"PK\x03\x04");
+            out.extend_from_slice(&[20, 0]); // version
+            out.extend_from_slice(&[0, 0]); // flags
+            out.extend_from_slice(&[0, 0]); // method: stored
+            out.extend_from_slice(&[0, 0]); // time
+            out.extend_from_slice(&[0, 0]); // date
+            out.extend_from_slice(&0u32.to_le_bytes()); // crc
+            out.extend_from_slice(&0u32.to_le_bytes()); // compressed size
+            out.extend_from_slice(&0u32.to_le_bytes()); // size
+            out.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            out.extend_from_slice(&[0, 0]); // extra length
+            out.extend_from_slice(name.as_bytes());
+            cd.extend_from_slice(b"PK\x01\x02");
+            cd.extend_from_slice(&[20, 0, 20, 0]); // versions
+            cd.extend_from_slice(&[0, 0]); // flags
+            cd.extend_from_slice(&[0, 0]); // method
+            cd.extend_from_slice(&[0, 0]); // time
+            cd.extend_from_slice(&[0, 0]); // date
+            cd.extend_from_slice(&0u32.to_le_bytes()); // crc
+            cd.extend_from_slice(&0u32.to_le_bytes()); // compressed size
+            cd.extend_from_slice(&0u32.to_le_bytes()); // size
+            cd.extend_from_slice(&(name.len() as u16).to_le_bytes());
+            cd.extend_from_slice(&[0; 12]); // comment length, disk, attributes
+            cd.extend_from_slice(&(local_at as u32).to_le_bytes());
+            cd.extend_from_slice(name.as_bytes());
+        }
+        let cd_at = out.len();
+        out.extend_from_slice(&cd);
+        out.extend_from_slice(b"PK\x05\x06");
+        out.extend_from_slice(&[0, 0, 0, 0]); // disk numbers
+        out.extend_from_slice(&(n as u16).to_le_bytes());
+        out.extend_from_slice(&(n as u16).to_le_bytes());
+        out.extend_from_slice(&(cd.len() as u32).to_le_bytes());
+        out.extend_from_slice(&(cd_at as u32).to_le_bytes());
+        out.extend_from_slice(&[0, 0]); // comment length
+        out
+    }
+
     fn crc32(data: &[u8]) -> u32 {
         let mut c = 0xffff_ffffu32;
         for b in data {
@@ -220,10 +307,26 @@ pub(crate) mod tests {
     #[test]
     fn a_stored_zip_lists_and_reads_its_member() {
         let zip = stored_zip("hello.txt", b"hi there");
-        let entries = zip_entries(&zip).unwrap();
-        assert_eq!(entries.len(), 1);
-        assert_eq!((entries[0].name.as_str(), entries[0].size), ("hello.txt", 8));
+        let found = zip_entries(&zip).unwrap();
+        assert_eq!(found.entries.len(), 1);
+        assert_eq!((found.entries[0].name.as_str(), found.entries[0].size), ("hello.txt", 8));
+        assert_eq!(found.members, 1);
         assert_eq!(zip_read(&zip, "hello.txt").unwrap(), b"hi there");
+    }
+
+    /// Past the member cap the walk still counts and sums: a 2 GB ZIP can
+    /// hold tens of millions of directory records, and keeping them all
+    /// would be a wall — knowing them is free.
+    #[test]
+    fn a_huge_zip_directory_is_kept_to_the_member_cap() {
+        let n = crate::schema::MEMBER_CAP + 137;
+        let zip = stored_zips(n);
+        let found = zip_entries(&zip).unwrap();
+        assert_eq!(found.entries.len(), crate::schema::MEMBER_CAP, "only the first are kept");
+        assert_eq!(found.members, n, "the true count");
+        assert_eq!(found.size, 0);
+        assert!(zip_read(&zip, "f0").is_ok(), "a kept member still reads");
+        assert!(zip_read(&zip, &format!("f{}", n - 1)).is_err(), "one past the cap does not read");
     }
 
     #[test]

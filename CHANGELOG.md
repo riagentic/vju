@@ -4,6 +4,65 @@ All notable changes to view are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are
 SemVer tags that match the version the built app reports.
 
+## [0.1.52] - 2026-12-12
+
+The enumeration-wall pass: a huge listing was cut only after it was
+held whole. A 2 GB ZIP can carry tens of millions of directory
+records, and a reader that kept every member spent gigabytes before
+the row cap ever ran. Enumerations keep to the member cap now, and
+walk on past it to count and sum what they do not keep.
+
+### Fixed
+
+- An archive enumeration keeps at most the member cap — the row cap —
+  and walks on to know the true member count and sizes without
+  keeping the members: a ZIP of tens of millions of directory
+  records, a huge tar, ar, cpio or 7-Zip listing costs memory like a
+  20 000-member listing, never like its file.
+- An Office document's part count is the archive's true one, and a
+  deck whose parts run past the cap is told only the first are shown.
+
+### Added
+
+- Tests: a huge ZIP directory is kept to the member cap with the true
+  count beside it, and a member past the cap does not read; huge ar
+  and cpio listings stop keeping and count truly.
+
+## [0.1.51] - 2026-12-12
+
+The content-strings pass: a document's own fields were the last
+strings with no bound. A file could carry a 16 MB CSV cell, a 65 KB
+ZIP member name, a million-member listing or a gigabyte of Office
+text, and the window showed the whole wall. Every field a window
+draws is bounded now, listings stop where the schema always promised
+they would, and the Office and certificate text carries the cap
+every other text carries.
+
+### Fixed
+
+- No single string inside a document is a wall: every name, cell,
+  label, value, meta, note and reason a window draws is at most 400
+  characters — head and tail around an ellipsis when it was longer —
+  while content (text, pages, cues, a picture's source) keeps its
+  own, larger cap. Every reader's answer passes through the net
+  before it is shown, whatever the file made it hold.
+- An archive's listing stops at the row cap the schema always
+  promised: a ZIP, tar, ar or 7z with a million members lists the
+  first 20 000, with the true member count, sizes and manifest peek
+  beside it, and a note says there was more.
+- Office and certificate text carries the text cap like every other
+  text: a docx's paragraphs, a deck's slides, an ebook's chapters, a
+  Word 97 or PowerPoint 97 stream and a certificate file shown as
+  text are bounded to 2 MB, with a note when the rest is cut.
+
+### Added
+
+- Tests: the net bounds every field kind a document holds while
+  content stands whole; a wall inside a file — a giant cell, a giant
+  member name, a giant key — reaches the window bounded; a huge
+  listing stops at the row cap with the true count beside it; huge
+  Office and certificate text is capped and says so.
+
 ## [0.1.48] - 2026-12-12
 
 The hostile-names pass: eleven files whose names carry tabs, C0

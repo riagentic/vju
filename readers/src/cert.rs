@@ -56,8 +56,13 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         } else if let Ok(raw) = std::str::from_utf8(&bytes) {
             // Not PEM, not DER: still a text file worth showing — the bytes
             // already in hand, read once.
-            return Ok(doc.note("no PEM or DER structure was found: shown as text").body(Body::Text {
-                text: raw.to_string(),
+            let (text, cut) = util::cap_text(raw);
+            doc = doc.note("no PEM or DER structure was found: shown as text");
+            if cut {
+                doc = doc.note("only the first 2 MB are shown");
+            }
+            return Ok(doc.body(Body::Text {
+                text,
                 lang: Some("text".into()),
                 mono: true,
                 lines: rest.lines().count(),
@@ -172,5 +177,17 @@ mod tests {
         let Body::Tree { nodes } = doc.body else { panic!("not a tree") };
         assert_eq!(nodes[0].label, "CERTIFICATE");
         assert!(nodes.iter().any(|n| n.label == "subject" || n.label == "name"), "{nodes:?}");
+    }
+
+    /// A file far too big to be a certificate but still text: shown as
+    /// text, bounded to the text cap, and the notes say both.
+    #[test]
+    fn a_huge_plain_text_file_is_shown_bounded() {
+        let p = crate::scratch::file("huge.pem", "x".repeat(3 * 1024 * 1024).as_bytes());
+        let doc = read(&p, Some("pem")).unwrap();
+        let Body::Text { text, .. } = doc.body else { panic!("{:?}", doc.body) };
+        assert!(text.len() <= crate::schema::TEXT_CAP, "only the head is shown: {}", text.len());
+        assert!(doc.notes.iter().any(|n| n.contains("shown as text")), "{:?}", doc.notes);
+        assert!(doc.notes.iter().any(|n| n.contains("only the first 2 MB")), "{:?}", doc.notes);
     }
 }

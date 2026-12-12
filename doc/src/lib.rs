@@ -8,5 +8,5 @@ pub mod source;
 
 pub use registry::{FORMATS, Family};
 pub use schema::{
-    Body, Card, Cue, DiffLine, Doc, Entry, Hunk, Meta, Node, Page, Peek, Section, duration, human_size, utc,
+    Body, Card, Cue, DiffLine, Doc, Entry, Hunk, Meta, Node, Page, Peek, Section, clip, duration, human_size, utc,
 };
