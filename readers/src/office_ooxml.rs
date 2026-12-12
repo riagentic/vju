@@ -623,6 +623,18 @@ impl Word<'_> {
                                 .or_else(|| t.attr("title"))
                                 .unwrap_or_default()
                         }
+                        "chart" if t.name == "c:chart" => {
+                            let rel = t.attr("r:id").and_then(|id| rels.get(&id)).filter(|r| !r.external);
+                            let html = rel.map_or_else(
+                                || crate::office_chart::UNREAD.to_string(),
+                                |r| crate::office_chart::ooxml_html(self.pack, &r.target),
+                            );
+                            // A chart is a block: the paragraph it sits in ends before it.
+                            match paras.last_mut() {
+                                Some(p) => p.inline.push_str(&html),
+                                None => last(&mut frames).html.push_str(&html),
+                            }
+                        }
                         "blip" | "imagedata" => {
                             let id = t.attr("r:embed").or_else(|| t.attr("r:id")).or_else(|| t.attr("r:link"));
                             let tag = match id.and_then(|id| rels.get(&id)) {

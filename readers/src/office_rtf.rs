@@ -363,7 +363,9 @@ impl Rtf {
                 };
                 self.outs.push(Out::default());
             }
-            "pict" => {
+            // A picture inside a skipped group (the stand-in for readers that
+            // cannot show the first one) stays skipped.
+            "pict" if st.dest != Dest::Skip => {
                 st.dest = Dest::Pict;
                 st.end = End::Pict;
                 self.pict.clear();
@@ -741,8 +743,8 @@ mod tests {
 {\listtext\pard\plain \u8226\'95\tab}\pard\ls1\ilvl0 one\par
 {\listtext\pard\plain 1.\tab}\pard\ls2\ilvl0 numbered\par
 \pard\trowd\cellx1000\cellx2000\intbl a\cell b\par more\cell\row\trowd\intbl c\cell\cell\row
-\pard after{\*\unknown secret}{\pict\pngblip\picw1\pich1 89504e47
-0d0a1a0a}\page last\par}"#;
+\pard after{\*\unknown secret}{\*\shppict{\pict\pngblip\picw1\pich1 89504e47
+0d0a1a0a}}{\nonshppict{\pict\wmetafile8 d7cdc69a0000}}\page last\par}"#;
         let doc = open(rtf);
         let h = html(&doc);
         assert!(h.contains("<h1>Report &amp; more</h1>"), "{h}");

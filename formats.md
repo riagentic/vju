@@ -1,6 +1,6 @@
 # Formats
 
-view opens **829 formats** (1458 extensions, 124 file names) in 20 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+view opens **835 formats** (1461 extensions, 124 file names) in 20 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
 
@@ -370,7 +370,7 @@ As a table: real quoting, the delimiter the rows agree on (`,` `;` tab `|`), a h
 | NumPy archive | `.npz` by its content |
 | gettext catalog (compiled) | `.mo` `.gmo` |
 
-## Pictures (81)
+## Pictures (83)
 
 As the picture. PNG, JPEG, GIF, WebP, BMP, SVG and AVIF are drawn by the window itself; the rest are decoded first: TIFF (every page), Photoshop (its composite), GIMP (its layers, flattened), icons (their largest size), DDS, Netpbm, OpenEXR, Radiance HDR, QOI and the rasters of older systems; a sprite or a layered drawing as its flattened picture; a palette as a sheet of its colours. A camera RAW file shows the preview its camera kept inside; HEIC, JPEG XL, JPEG 2000 and JPEG-LS are decoded by an installed tool. A photo also says what its camera wrote (Exif); an animation counts its frames.
 
@@ -396,6 +396,8 @@ As the picture. PNG, JPEG, GIF, WebP, BMP, SVG and AVIF are drawn by the window 
 | OpenEXR image | `.exr` |
 | Radiance HDR | `.hdr` |
 | Apple icon | `.icns` |
+| Windows Metafile | `.wmf` `.wmz` |
+| Enhanced Metafile | `.emf`, and `.emz` by its content |
 | Canon RAW image | `.cr2` |
 | Canon RAW 3 image | `.cr3` |
 | Nikon RAW image | `.nef` |
@@ -661,21 +663,20 @@ In a player, with duration, size, codecs, frame rate, tracks, chapters and tags 
 | Premiere Pro project | `.prproj` |
 | OpenShot project | `.osp` |
 
-## Archives and packages (71)
+## Archives and packages (70)
 
 As a list of members with sizes and methods, and the member that explains a package (a manifest, a control file). ZIP, TAR, cpio, ar, deb, RPM, ISO 9660 and the gzip, xz, lzma, bzip2, zstd, LZ4 and compress streams are read here; 7z, RAR, CAB, ARJ and LHA through the 7-Zip tool when it is installed.
 
 | format | extensions |
 |---|---|
-| ZIP archive | `.zip` `.zipx` `.cbz` `.kmz` `.sb3` `.pk3` `.usdz` `.npz` `.oxt`, and `.exe` by its content |
-| TAR archive | `.tar` `.cbt` `.ova` `.gem` `.pax` `.gtar` `.ustar` |
+| ZIP archive | `.zip` `.zipx` `.kmz` `.sb3` `.pk3` `.usdz` `.npz` `.oxt`, and `.exe` by its content |
+| TAR archive | `.tar` `.ova` `.gem` `.pax` `.gtar` `.ustar` |
 | gzip archive | `.gz` `.tgz` `.unitypackage` `.crate` `.emz` |
 | bzip2 archive | `.bz2` `.tbz2` `.tbz` |
 | XZ archive | `.xz` `.txz` `.lzma` |
 | Zstandard archive | `.zst` `.tzst` |
-| 7-Zip archive | `.7z` `.cb7` |
-| RAR archive | `.rar` `.cbr` |
-| XPS document | `.xps` `.oxps` |
+| 7-Zip archive | `.7z` |
+| RAR archive | `.rar` |
 | Cabinet archive | `.cab` |
 | Debian package | `.deb` `.udeb` |
 | RPM package | `.rpm` |
@@ -739,9 +740,9 @@ As a list of members with sizes and methods, and the member that explains a pack
 | Android backup | `.ab` |
 | Nix archive | `.nar` |
 
-## Office documents and books (41)
+## Office documents and books (46)
 
-Text documents (Word, OpenDocument, RTF, AbiWord, DocBook) as a page with their headings, emphasis, lists, tables, links, notes and pictures; workbooks (Excel, OpenDocument, Gnumeric, SYLK, DIF) with a tab a sheet, numbers as their formats show them, merged cells and formulas; decks slide by slide with titles, bullets, notes and hidden slides; books (EPUB, FictionBook, Mobipocket) in reading order with their contents and cover. Pages, Numbers and Keynote show the preview they carry. Nothing in a document runs or is fetched.
+Text documents (Word, OpenDocument, RTF, AbiWord, DocBook) as a page with their headings, emphasis, lists, tables, links, notes and pictures; workbooks (Excel, OpenDocument, Gnumeric, SYLK, DIF) with a tab a sheet, numbers as their formats show them, merged cells and formulas; decks slide by slide with titles, bullets, notes and hidden slides; books (EPUB, FictionBook, Mobipocket) in reading order with their contents and cover; comic archives and XPS documents page by page. Charts and Windows metafiles inside a document are drawn. Pages, Numbers and Keynote show the preview they carry. Nothing in a document runs or is fetched.
 
 | format | extensions |
 |---|---|
@@ -758,7 +759,12 @@ Text documents (Word, OpenDocument, RTF, AbiWord, DocBook) as a page with their 
 | Pages document | `.pages` |
 | Numbers sheet | `.numbers` |
 | Keynote deck | `.key` |
+| Comic book (ZIP) | `.cbz` |
+| Comic book (TAR) | `.cbt` |
+| Comic book (RAR) | `.cbr` |
+| Comic book (7z) | `.cb7` |
 | Rich Text | `.rtf` |
+| XPS document | `.xps` `.oxps` |
 | Flat OpenDocument text | `.fodt` |
 | StarOffice text | `.sxw` `.stw` |
 | AbiWord document | `.abw` |

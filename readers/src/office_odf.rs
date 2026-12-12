@@ -333,6 +333,19 @@ impl Odf<'_> {
         (out, names)
     }
 
+    /// The chart an embedded object is: a member folder's `content.xml`,
+    /// or the document a flat file nests in the object itself.
+    fn chart(&self, href: &str, nested: Option<&str>) -> Option<crate::office_chart::Chart> {
+        match nested.filter(|xml| xml.contains("<office:")) {
+            Some(xml) => crate::office_chart::odf(xml),
+            // A packed file's object may hold an empty paragraph; its chart is in its folder.
+            None => {
+                let folder = percent_decode(href.trim_start_matches("./"));
+                crate::office_chart::odf(&self.pack?.text(&format!("{}/content.xml", folder.trim_end_matches('/')))?)
+            }
+        }
+    }
+
     /// A picture by its reference in the package.
     fn picture(&mut self, href: &str, alt: &str) -> Option<String> {
         let name = percent_decode(href.trim_start_matches("./"));
@@ -493,6 +506,16 @@ impl Odf<'_> {
                         alt = t.attr("draw:name").unwrap_or_default();
                         pictured = false;
                     }
+                    // An embedded object: a chart is drawn from its own numbers
+                    // (the picture that stands in for it is then not needed);
+                    // anything else is its stand-in picture.
+                    "draw:object" => {
+                        let nested = if t.empty { None } else { Some(ev.raw_until_close(t.name)) };
+                        if let Some(chart) = self.chart(&t.attr("xlink:href").unwrap_or_default(), nested) {
+                            outs.last_mut().expect("checked above").html.push_str(&chart.html());
+                            pictured = true;
+                        }
+                    }
                     // A frame may offer the same picture twice (a vector and
                     // its fallback): the first the window draws stands.
                     "draw:image" if !pictured => {
@@ -582,7 +605,14 @@ impl Odf<'_> {
 
     /// A text document.
     fn text(mut self, doc: Doc, label: &str, content: &str, styles: &str) -> Doc {
-        let body = between(content, "<office:body", "</office:body>").unwrap_or(content);
+        // A flat file nests whole documents (a chart) in its body: the
+        // body ends at the last close, not the first.
+        let body = content
+            .find("<office:body")
+            .map(|from| {
+                &content[from..content.rfind("</office:body>").filter(|to| *to > from).unwrap_or(content.len())]
+            })
+            .unwrap_or(content);
         let mut html = self.flow(body);
         let paragraphs = self.paragraphs;
         let changes: usize =
@@ -727,10 +757,21 @@ impl Odf<'_> {
         let mut row_repeat = 1usize;
         let mut filled = false;
         let mut doc = doc;
+        let mut charts: Vec<Grid> = Vec::new();
         let mut ev = events(content);
         while let Some(e) = ev.next() {
             match e {
                 Ev::Open(t) => match t.name {
+                    // A chart on a sheet: its numbers are a sheet of their own.
+                    "draw:object" => {
+                        let nested = if t.empty { None } else { Some(ev.raw_until_close(t.name)) };
+                        if let Some(chart) = self.chart(&t.attr("xlink:href").unwrap_or_default(), nested)
+                            && charts.len() < 50
+                        {
+                            let on = grids.last().map(|g| g.name.clone()).unwrap_or_default();
+                            charts.push(chart.grid(format!("{on} · {}", chart.label())));
+                        }
+                    }
                     "chart:chart" => {
                         let class = t.attr("chart:class").unwrap_or_default();
                         doc = doc.meta("chart", class.rsplit(':').next().unwrap_or_default().to_string()).note(
@@ -818,6 +859,13 @@ impl Odf<'_> {
                 }
                 _ => {}
             }
+        }
+        if !charts.is_empty() {
+            doc = doc.note(format!(
+                "{}: not drawn here, the numbers of each are a sheet of their own, after the workbook's",
+                util::counted(charts.len(), "chart", "charts")
+            ));
+            grids.extend(charts);
         }
         workbook(doc, label, grids)
     }

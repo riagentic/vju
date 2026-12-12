@@ -149,19 +149,28 @@ pub struct Book {
     pub grids: Vec<Grid>,
     /// Sheets that are no grid of cells (charts, macro sheets), by name.
     pub other: Vec<String>,
+    /// Formulas whose text could not be read for certain (their results show).
     pub formulas: usize,
+    /// Charts drawn on the sheets (their records are not read).
+    pub charts: usize,
     pub date1904: bool,
 }
 
 /// A workbook stream's sheets.
 pub fn read(w: &[u8]) -> Book {
     let (mut grids, mut other, mut formulas, mut date1904) = (Vec::new(), Vec::new(), 0usize, false);
+    let mut charts = 0usize;
     let biff8 = record(w, 0).is_some_and(|(kind, d, _)| kind == 0x0809 && u16le(d, 0) == Some(0x0600));
     // The globals: sheets, formats, strings.
     let mut sheets: Vec<(usize, u8, u8, String)> = Vec::new();
     let mut custom: Vec<(u16, String)> = Vec::new();
     let mut xfs: Vec<u16> = Vec::new();
     let mut sst: Vec<&[u8]> = Vec::new();
+    // What a formula's tokens name: defined names, and the sheets a 3D
+    // reference's index stands for (through the workbook's own links).
+    let mut names: Vec<String> = Vec::new();
+    let mut own_links: Vec<bool> = Vec::new();
+    let mut links: Vec<(usize, i16, i16)> = Vec::new();
     let (mut at, mut in_sst, mut guard) = (0usize, false, 0usize);
     while let Some((kind, d, next)) = record(w, at) {
         guard += 1;
@@ -187,6 +196,23 @@ pub fn read(w: &[u8]) -> Book {
             }
             0x00E0 => xfs.push(u16le(d, 2).unwrap_or(0)),
             0x00FC => sst.push(d),
+            // A built-in name (a print area) is a code, not a word.
+            0x0018 if biff8 => names.push(match u16le(d, 0) {
+                Some(flags) if flags & 0x20 == 0 => {
+                    let len = usize::from(d.get(3).copied().unwrap_or(0));
+                    let wide = d.get(14).is_some_and(|f| f & 1 != 0);
+                    let raw = d.get(15..15 + if wide { len * 2 } else { len }).unwrap_or_default();
+                    if wide { utf16le(raw) } else { cp1252(raw) }
+                }
+                _ => String::new(),
+            }),
+            0x01AE => own_links.push(d.get(2..4) == Some(&[0x01, 0x04])),
+            0x0017 if biff8 => {
+                for link in d.get(2..).unwrap_or_default().as_chunks::<6>().0.iter().take(4096) {
+                    let n = |i: usize| i16::from_le_bytes([link[i], link[i + 1]]);
+                    links.push((n(0) as u16 as usize, n(2), n(4)));
+                }
+            }
             0x003C if in_sst => sst.push(d),
             _ => {}
         }
@@ -194,6 +220,13 @@ pub fn read(w: &[u8]) -> Book {
         at = next;
     }
     let shared = shared_strings(&sst);
+    let sheet_names: Vec<String> = sheets.iter().map(|s| s.3.clone()).collect();
+    let sheet_of = |link: usize| -> Option<String> {
+        let (book, first, last) = *links.get(link)?;
+        let name = |i: i16| sheet_names.get(usize::try_from(i).ok()?);
+        let first_name = name(first).filter(|_| own_links.get(book) == Some(&true))?;
+        Some(if last == first { first_name.clone() } else { format!("{first_name}:{}", name(last)?) })
+    };
     let code_of = |xf: u16| -> String {
         let id = xfs.get(usize::from(xf)).copied().unwrap_or(0);
         custom
@@ -224,6 +257,17 @@ pub fn read(w: &[u8]) -> Book {
         grid.hidden = hidden != 0;
         // A formula whose result is a string: the STRING record after it.
         let mut pending: Option<(usize, usize)> = None;
+        // Formulas that share their tokens: each cell and the cell that
+        // holds them, and the tokens by that cell.
+        let mut sharing: Vec<(usize, usize, (usize, usize))> = Vec::new();
+        let mut shared_tokens: std::collections::HashMap<(usize, usize), &[u8]> = std::collections::HashMap::new();
+        let context = |row: usize, col: usize| crate::office_formula::Context {
+            wide: false,
+            row,
+            col,
+            sheet: &sheet_of,
+            names: &names,
+        };
         let mut at = offset;
         let mut depth = 0usize;
         let mut guard = 0usize;
@@ -235,7 +279,10 @@ pub fn read(w: &[u8]) -> Book {
             }
             let cell = || Some((usize::from(u16le(d, 0)?), usize::from(u16le(d, 2)?), u16le(d, 4)?));
             match kind {
-                0x0809 => depth += 1,
+                0x0809 => {
+                    depth += 1;
+                    charts += usize::from(depth > 1 && u16le(d, 2) == Some(0x0020));
+                }
                 // An embedded chart's substream ends before the sheet does.
                 0x000A => {
                     depth = depth.saturating_sub(1);
@@ -291,7 +338,25 @@ pub fn read(w: &[u8]) -> Book {
                 }
                 0x0006 | 0x0206 | 0x0406 => {
                     let (Some((r, c, xf)), Some(raw)) = (cell(), d.get(6..14)) else { continue };
-                    formulas += 1;
+                    // The formula's own text, when every token of it is known.
+                    let tokens = u16le(d, 20).and_then(|len| d.get(22..22 + usize::from(len))).filter(|_| biff8);
+                    match tokens {
+                        Some([0x01, r0, r1, c0, c1, ..]) => {
+                            sharing.push((
+                                r,
+                                c,
+                                (
+                                    usize::from(u16::from_le_bytes([*r0, *r1])),
+                                    usize::from(u16::from_le_bytes([*c0, *c1])),
+                                ),
+                            ));
+                        }
+                        Some(tokens) => match crate::office_formula::text(tokens, &context(r, c)) {
+                            Some(text) => grid.formula(r, c, format!("={text}")),
+                            None => formulas += 1,
+                        },
+                        None => formulas += 1,
+                    }
                     if raw[6] == 0xFF && raw[7] == 0xFF {
                         match raw[0] {
                             0 => pending = Some((r, c)),
@@ -301,6 +366,12 @@ pub fn read(w: &[u8]) -> Book {
                         }
                     } else {
                         grid.set(r, c, shown(f64::from_le_bytes(raw.try_into().unwrap_or_default()), xf));
+                    }
+                }
+                0x04BC => {
+                    let tokens = u16le(d, 8).and_then(|len| d.get(10..10 + usize::from(len)));
+                    if let (Some(row), Some(col), Some(tokens)) = (u16le(d, 0), d.get(4), tokens) {
+                        shared_tokens.insert((usize::from(row), usize::from(*col)), tokens);
                     }
                 }
                 0x0207 => {
@@ -318,9 +389,17 @@ pub fn read(w: &[u8]) -> Book {
                 _ => {}
             }
         }
+        for (r, c, holder) in sharing {
+            let text =
+                shared_tokens.get(&holder).and_then(|tokens| crate::office_formula::text(tokens, &context(r, c)));
+            match text {
+                Some(text) => grid.formula(r, c, format!("={text}")),
+                None => formulas += 1,
+            }
+        }
         grids.push(grid);
     }
-    Book { grids, other, formulas, date1904 }
+    Book { grids, other, formulas, charts, date1904 }
 }
 
 #[cfg(test)]

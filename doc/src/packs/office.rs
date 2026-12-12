@@ -9,8 +9,17 @@ const fn o(id: &'static str, mime: &'static str, label: &'static str, exts: &'st
 }
 
 pub const FORMATS: &[Format] = &[
+    // ---- pictures documents carry, and files of their own ----
+    f("wmf", Family::Img, "image/wmf", "Windows Metafile", &["wmf", "wmz"]),
+    f("emf", Family::Img, "image/emf", "Enhanced Metafile", &["emf"]).sharing(&["emz"]),
     // ---- documents ----
+    // ---- comics: an archive of pictures ----
+    o("cbz", "application/vnd.comicbook+zip", "Comic book (ZIP)", &["cbz"]).kind_of("zip"),
+    o("cbt", "application/x-cbt", "Comic book (TAR)", &["cbt"]).kind_of("tar"),
+    o("cbr", "application/vnd.comicbook-rar", "Comic book (RAR)", &["cbr"]).kind_of("rar"),
+    o("cb7", "application/x-cb7", "Comic book (7z)", &["cb7"]).kind_of("sevenz"),
     o("rtf", "application/rtf", "Rich Text", &["rtf"]),
+    o("xps", "application/vnd.ms-xpsdocument", "XPS document", &["xps", "oxps"]).kind_of("zip"),
     o("fodt", "application/vnd.oasis.opendocument.text-flat-xml", "Flat OpenDocument text", &["fodt"]).kind_of("xml"),
     o("sxw", "application/vnd.sun.xml.writer", "StarOffice text", &["sxw", "stw"]).kind_of("zip"),
     o("abw", "application/x-abiword", "AbiWord document", &["abw"]).kind_of("xml"),

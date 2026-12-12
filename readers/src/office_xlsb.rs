@@ -124,7 +124,23 @@ fn sheet(b: &[u8], grid: &mut Grid, shared: &[String], formats: &[String], date1
         // Every cell starts with its column and its style.
         let (Some(col), Some(style)) = (u32le(d, 0), u32le(d, 4)) else { continue };
         let col = col as usize;
-        formulas += usize::from(kind >= 0x08);
+        // A formula's tokens follow its value: a flag word, their length.
+        if kind >= 0x08 {
+            let after = match kind {
+                0x08 => wide(d, 8).map(|(_, end)| end),
+                0x09 => Some(16),
+                _ => Some(9),
+            };
+            let tokens = after.and_then(|at| {
+                let len = u32le(d, at + 2)? as usize;
+                d.get(at + 6..(at + 6).checked_add(len)?)
+            });
+            let context = crate::office_formula::Context { wide: true, row, col, sheet: &|_| None, names: &[] };
+            match tokens.and_then(|t| crate::office_formula::text(t, &context)) {
+                Some(text) if row < ROW_CAP => grid.formula(row, col, format!("={text}")),
+                _ => formulas += 1,
+            }
+        }
         if row >= ROW_CAP {
             // Past the cap a row is only counted.
             grid.reach(row, col);
@@ -224,8 +240,8 @@ pub fn read(doc: Doc, _id: &str, bytes: &[u8]) -> Result<Doc, String> {
     }
     if formulas > 0 {
         doc = doc.note(format!(
-            "{}: their results are shown, their text is not read from this format",
-            util::counted(formulas, "formula", "formulas")
+            "{}: only the result is shown, for its text uses something this reader does not know for certain",
+            util::counted(formulas, "formula has no text here", "formulas have no text here")
         ));
     }
     if !other.is_empty() {
@@ -328,7 +344,20 @@ mod tests {
             rec(0x03, &cell(2, 0, &[0x07])),
             rec(0x04, &cell(3, 0, &[1])),
             row(2),
-            rec(0x09, &cell(0, 0, &[&2.5f64.to_le_bytes()[..], &[0; 8]].concat())),
+            rec(
+                0x09,
+                &cell(
+                    0,
+                    0,
+                    &[
+                        &2.5f64.to_le_bytes()[..],
+                        &[0, 0],
+                        &11u32.to_le_bytes(),
+                        &[0x24, 0, 0, 0, 0, 0, 0xC0, 0x1E, 2, 0, 0x05],
+                    ]
+                    .concat(),
+                ),
+            ),
             rec(0x08, &cell(1, 0, &[&w("made")[..], &[0; 8]].concat())),
             rec(
                 0xB0,
@@ -350,7 +379,7 @@ mod tests {
         let p = crate::scratch::file("a.xlsb", &zip);
         let doc = crate::office::read(&p, Some("xlsb")).unwrap();
         assert_eq!(doc.summary, "Excel binary workbook · 2 sheets · 4 rows");
-        assert!(doc.notes.iter().any(|n| n.starts_with("2 formulas: their results are shown")), "{:?}", doc.notes);
+        assert!(doc.notes.iter().any(|n| n.starts_with("1 formula has no text here")), "{:?}", doc.notes);
         let Body::Sheets { sheets } = &doc.body else { panic!("{:?}", doc.body) };
         assert_eq!(
             (sheets[0].name.as_str(), sheets[0].hidden, sheets[0].rows[0][0].as_str()),
@@ -362,6 +391,7 @@ mod tests {
         assert_eq!(s.rows[1], ["12.50%", "2024-01-01", "#DIV/0!", "TRUE"]);
         assert_eq!(s.rows[2], ["2.5", "made", "", ""]);
         assert_eq!(s.merges, [[0, 0, 2, 1]]);
+        assert_eq!(s.formulas.iter().map(|f| (f.row, f.col, f.text.as_str())).collect::<Vec<_>>(), [(2, 0, "=A1*2")]);
         // Cut anywhere, a part reads what is whole.
         for cut in 0..one.len() {
             let _ = sheet(&one[..cut], &mut Grid::new("x"), &[], &[], false);

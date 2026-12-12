@@ -207,24 +207,39 @@ pub fn read(doc: Doc, pack: &Pack) -> Doc {
             .collect();
     }
     let mut grids = Vec::new();
+    let mut chart_grids = Vec::new();
     let mut other = Vec::new();
     for (i, (name, part, hidden, kind)) in listed.into_iter().enumerate().take(1000) {
         // Without relationships the parts are numbered as the sheets are.
         let part = part.unwrap_or_else(|| format!("xl/worksheets/sheet{}.xml", i + 1));
+        let drawn = charts(pack, &part);
         if !matches!(kind.as_str(), "worksheet" | "") {
-            other.push(format!("{name} ({kind})"));
+            // A chart sheet is its chart: the chart's numbers stand for it.
+            if drawn.is_empty() {
+                other.push(format!("{name} ({kind})"));
+            }
+            chart_grids.extend(drawn.into_iter().map(|c| c.grid(format!("{name} · {}", c.label()))));
             continue;
         }
-        let mut grid = Grid::new(name);
+        let mut grid = Grid::new(name.clone());
         grid.hidden = hidden;
         if let Some(xml) = pack.text(&part) {
             sheet(&xml, &mut grid, &shared, &formats, date1904);
         }
         grids.push(grid);
+        chart_grids.extend(drawn.into_iter().map(|c| c.grid(format!("{name} · {}", c.label()))));
     }
+    let chart_count = chart_grids.len();
+    grids.extend(chart_grids);
     let mut doc = doc;
     if date1904 {
         doc = doc.meta("date system", "1904");
+    }
+    if chart_count > 0 {
+        doc = doc.note(format!(
+            "{}: not drawn here, the numbers of each are a sheet of their own, after the workbook's",
+            crate::util::counted(chart_count, "chart", "charts")
+        ));
     }
     if !other.is_empty() {
         doc = doc.note(format!("not a grid of cells, so not shown: {}", other.join(", ")));
@@ -233,6 +248,25 @@ pub fn read(doc: Doc, pack: &Pack) -> Doc {
         doc = doc.note("it carries macros (a VBA project): they are not run and not shown");
     }
     workbook(doc, &label, grids)
+}
+
+/// The charts drawn on a sheet: the sheet part names a drawing part,
+/// and that names each chart's part.
+fn charts(pack: &Pack, part: &str) -> Vec<crate::office_chart::Chart> {
+    let mut out = Vec::new();
+    for drawing in rels(pack, part).into_values().filter(|r| r.kind == "drawing" && !r.external) {
+        let by_id = rels(pack, &drawing.target);
+        let Some(xml) = pack.text(&drawing.target) else { continue };
+        for e in events(&xml) {
+            let Ev::Open(t) = e else { continue };
+            if t.name != "c:chart" || out.len() >= 50 {
+                continue;
+            }
+            let target = t.attr("r:id").and_then(|id| by_id.get(&id)).filter(|r| !r.external);
+            out.extend(target.and_then(|r| pack.text(&r.target)).and_then(|xml| crate::office_chart::ooxml(&xml)));
+        }
+    }
+    out
 }
 
 #[cfg(test)]

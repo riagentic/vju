@@ -70,6 +70,10 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         pic.facts.extend(facts);
         return Ok(show(doc, fmt.label(), Ok(pic), &put));
     }
+    // A metafile is played into an SVG the window draws.
+    if matches!(id.as_str(), "wmf" | "emf") {
+        return crate::metafile::read(doc.summary(fmt.label()), &crate::read_file(path)?);
+    }
     // SVG is text the window draws itself (SVGZ: the same, gzipped).
     if id == "svg" {
         let bytes = crate::read_file(path)?;

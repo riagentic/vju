@@ -157,8 +157,9 @@ impl Family {
                  emphasis, lists, tables, links, notes and pictures; workbooks (Excel, OpenDocument, Gnumeric, \
                  SYLK, DIF) with a tab a sheet, numbers as their formats show them, merged cells and \
                  formulas; decks slide by slide with titles, bullets, notes and hidden slides; books (EPUB, \
-                 FictionBook, Mobipocket) in reading order with their contents and cover. Pages, Numbers and \
-                 Keynote show the preview they carry. Nothing in a document runs or is fetched.",
+                 FictionBook, Mobipocket) in reading order with their contents and cover; comic archives and \
+                 XPS documents page by page. Charts and Windows metafiles inside a document are drawn. \
+                 Pages, Numbers and Keynote show the preview they carry. Nothing in a document runs or is fetched.",
             ),
             Family::Font => (
                 "Fonts",
@@ -653,18 +654,17 @@ const CORE: &[Format] = &[
         Family::Archive,
         "application/zip",
         "ZIP archive",
-        &["zip", "zipx", "cbz", "kmz", "sb3", "pk3", "usdz", "npz", "oxt"],
+        &["zip", "zipx", "kmz", "sb3", "pk3", "usdz", "npz", "oxt"],
     )
     // A self-extracting archive is a program by name, an archive by content.
     .sharing(&["exe"]),
-    f("tar", Family::Archive, "application/x-tar", "TAR archive", &["tar", "cbt", "ova", "gem", "pax", "gtar", "ustar"]),
+    f("tar", Family::Archive, "application/x-tar", "TAR archive", &["tar", "ova", "gem", "pax", "gtar", "ustar"]),
     f("gzip", Family::Archive, "application/gzip", "gzip archive", &["gz", "tgz", "unitypackage", "crate", "emz"]),
     f("bzip2", Family::Archive, "application/x-bzip2", "bzip2 archive", &["bz2", "tbz2", "tbz"]),
     f("xz", Family::Archive, "application/x-xz", "XZ archive", &["xz", "txz", "lzma"]),
     f("zstd", Family::Archive, "application/zstd", "Zstandard archive", &["zst", "tzst"]),
-    f("sevenz", Family::Archive, "application/x-7z-compressed", "7-Zip archive", &["7z", "cb7"]),
-    f("rar", Family::Archive, "application/vnd.rar", "RAR archive", &["rar", "cbr"]),
-    f("xps", Family::Archive, "application/vnd.ms-xpsdocument", "XPS document", &["xps", "oxps"]).kind_of("zip"),
+    f("sevenz", Family::Archive, "application/x-7z-compressed", "7-Zip archive", &["7z"]),
+    f("rar", Family::Archive, "application/vnd.rar", "RAR archive", &["rar"]),
     f("cab", Family::Archive, "application/vnd.ms-cab-compressed", "Cabinet archive", &["cab"]),
     f("deb", Family::Archive, "application/vnd.debian.binary-package", "Debian package", &["deb", "udeb"]),
     f("rpm", Family::Archive, "application/x-rpm", "RPM package", &["rpm"]),

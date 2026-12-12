@@ -9,7 +9,8 @@ use crate::{ebook, ebook_mobi, office_more, office_odf, office_ooxml, office_rtf
 /// By signature, when no core signature matched: the file's first bytes
 /// (up to 1 MB).
 pub fn magic(head: &[u8]) -> Option<Hit> {
-    None.or_else(|| office_ooxml::magic(head))
+    None.or_else(|| crate::metafile::magic(head))
+        .or_else(|| office_ooxml::magic(head))
         .or_else(|| office_odf::magic(head))
         .or_else(|| office_rtf::magic(head))
         .or_else(|| office_xlsb::magic(head))
@@ -23,7 +24,8 @@ pub fn magic(head: &[u8]) -> Option<Hit> {
 /// `doc` for OLE2, `gzip`, `tiff`, `wav` for RIFF, `elf`, `txt`…): the
 /// kind of it this pack knows.
 pub fn refine(id: &str, head: &[u8]) -> Option<Hit> {
-    None.or_else(|| office_ooxml::refine(id, head))
+    None.or_else(|| crate::metafile::refine(id, head))
+        .or_else(|| office_ooxml::refine(id, head))
         .or_else(|| office_odf::refine(id, head))
         .or_else(|| office_rtf::refine(id, head))
         .or_else(|| office_xlsb::refine(id, head))
@@ -40,6 +42,7 @@ pub fn zip(names: &[&str], mimetype: &[u8]) -> Option<Hit> {
         .or_else(|| office_odf::zip(names, mimetype))
         .or_else(|| office_rtf::zip(names, mimetype))
         .or_else(|| office_xlsb::zip(names, mimetype))
+        .or_else(|| crate::office_xps::zip(names, mimetype))
         .or_else(|| office_xml::zip(names, mimetype))
         .or_else(|| office_more::zip(names, mimetype))
         .or_else(|| ebook::zip(names, mimetype))

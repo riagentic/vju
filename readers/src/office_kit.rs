@@ -386,6 +386,20 @@ impl Pics {
     /// `bytes` as a `data:` URL, when it is a picture the window draws and
     /// the budget holds it.
     pub fn url(&mut self, bytes: &[u8]) -> Option<String> {
+        // A metafile is played into an SVG, which the window draws.
+        if crate::metafile::kind(bytes).is_some() {
+            return match crate::metafile::svg(bytes).filter(|d| d.svg.len() <= self.left) {
+                Some(d) => {
+                    self.left -= d.svg.len();
+                    self.shown += 1;
+                    Some(util::data_url("image/svg+xml", d.svg.as_bytes()))
+                }
+                None => {
+                    self.cut += 1;
+                    None
+                }
+            };
+        }
         match image_mime(bytes) {
             Some(mime) if bytes.len() <= self.left => {
                 self.left -= bytes.len();
@@ -466,6 +480,10 @@ ul.plain{list-style:none;padding-left:1.2em}\
 .b{font-weight:700}.i{font-style:italic}.u{text-decoration:underline}.s{text-decoration:line-through}.u.s{text-decoration:underline line-through}\
 .sup{vertical-align:super;font-size:.8em}.sub{vertical-align:sub;font-size:.8em}.mono{font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace;font-size:.9em}\
 .big1{font-size:1.9em;line-height:1.25}.big2{font-size:1.5em;line-height:1.25}.big3{font-size:1.25em;line-height:1.25}\
+.chart{margin:1.2em 0;padding:10px 14px;border:1px solid var(--line);border-radius:8px;background:var(--paper)}\
+.chart figcaption{font-size:11px;letter-spacing:.08em;text-transform:uppercase;color:var(--soft);font-weight:600;margin-bottom:6px}\
+.chart svg{display:block;width:100%;max-width:640px;height:auto;margin:0 auto;border:0;background:none}.chart table{font-size:.85em;margin:.6em 0 0}\
+.paper{margin:0 auto 22px;max-width:60rem}.paper svg{display:block;width:100%;height:auto;border:1px solid var(--line);margin-top:4px}\
 sup a,a.fn{text-decoration:none}";
 
 /// A whole HTML page for the window's frame, from a body this crate

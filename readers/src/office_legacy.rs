@@ -98,7 +98,6 @@ fn legacy(doc: Doc, id: &str, bytes: &[u8]) -> Doc {
                         doc = doc.meta(k, n.to_string());
                     }
                 }
-                doc = doc.note("list numbering and the formatting inside paragraphs (bold, italic…) are not kept");
                 if stats.pictures > 0 {
                     doc = doc.note(format!(
                         "{} not shown",
@@ -117,8 +116,15 @@ fn legacy(doc: Doc, id: &str, bytes: &[u8]) -> Doc {
                 }
                 if book.formulas > 0 {
                     doc = doc.note(format!(
-                        "{}: their results are shown, their text is not read from this format",
-                        util::counted(book.formulas, "formula", "formulas")
+                        "{}: only the result is shown, for its text uses something this reader does not know for certain",
+                        util::counted(book.formulas, "formula has no text here", "formulas have no text here")
+                    ));
+                }
+                if book.charts > 0 {
+                    doc = doc.note(format!(
+                        "{} on its sheets {} not shown: this format's chart records are not read",
+                        util::counted(book.charts, "chart", "charts"),
+                        if book.charts == 1 { "is" } else { "are" }
                     ));
                 }
                 if !book.other.is_empty() {

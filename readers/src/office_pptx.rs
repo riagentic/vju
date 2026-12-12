@@ -22,8 +22,9 @@ enum Item {
     /// A shape's text and its placeholder kind (`title`, `body`, `""`…).
     Text(String, Vec<Para>),
     Picture(String),
+    /// A table or a chart, as HTML.
     Table(String),
-    /// A chart or a diagram: drawn by PowerPoint, named here.
+    /// A diagram: drawn by PowerPoint, named here.
     Other(&'static str),
 }
 
@@ -119,7 +120,13 @@ fn shapes(xml: &str, part_rels: &HashMap<String, Rel>, pack: &Pack, rich: &mut R
                     let merged = t.attr("hMerge").is_some() || t.attr("vMerge").is_some();
                     cell = Some((n("gridSpan"), n("rowSpan"), merged));
                 }
-                "chart" if t.name == "c:chart" => items.push(Item::Other("chart")),
+                "chart" if t.name == "c:chart" => {
+                    let rel = t.attr("r:id").and_then(|id| part_rels.get(&id)).filter(|r| !r.external);
+                    items.push(Item::Table(rel.map_or_else(
+                        || crate::office_chart::UNREAD.to_string(),
+                        |r| crate::office_chart::ooxml_html(pack, &r.target),
+                    )));
+                }
                 "relIds" => items.push(Item::Other("diagram")),
                 _ => {}
             },

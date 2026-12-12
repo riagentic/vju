@@ -29,6 +29,8 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         | "sxd" => office_odf::read(doc, fmt.id, bytes),
         "rtf" => office_rtf::read(doc, fmt.id, bytes),
         "xlsb" => office_xlsb::read(doc, fmt.id, bytes),
+        "xps" => crate::office_xps::read(doc, fmt.id, bytes),
+        "cbz" | "cbt" | "cbr" | "cb7" => crate::comic::read(doc.summary(fmt.label()), fmt.id, bytes, path),
         "epub" | "fb2" | "fbz" | "htmlz" | "txtz" | "tcr" => ebook::read(doc, fmt.id, bytes),
         "mobi" => ebook_mobi::read(doc, fmt.id, bytes),
         "abw" | "zabw" | "gnumeric" | "docbook" | "enex" | "xfdf" => office_xml::read(doc, fmt.id, bytes),
