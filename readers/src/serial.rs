@@ -147,7 +147,7 @@ fn date_f(secs: f64) -> Val {
 
 /// A big-endian magnitude as its decimal digits, exact. Past 4 KB of
 /// magnitude the hex is the number: ten thousand digits are no reading.
-fn decimal(mag: &[u8]) -> String {
+pub(crate) fn decimal(mag: &[u8]) -> String {
     let mag = &mag[mag.iter().position(|b| *b != 0).unwrap_or(mag.len())..];
     if mag.len() > 4096 {
         let hex: String = mag.iter().take(32).map(|b| format!("{b:02x}")).collect();
@@ -192,7 +192,7 @@ fn big(negative: bool, mag_be: &[u8]) -> Val {
 }
 
 /// A two's-complement big-endian integer.
-fn signed(be: &[u8]) -> Val {
+pub(crate) fn signed(be: &[u8]) -> Val {
     if be.first().is_some_and(|b| b & 0x80 != 0) {
         // The magnitude of a negative: invert and add one.
         let mut mag: Vec<u8> = be.iter().map(|b| !b).collect();
@@ -210,7 +210,7 @@ fn signed(be: &[u8]) -> Val {
 }
 
 /// Sixteen bytes as a UUID.
-fn uuid(b: &[u8]) -> String {
+pub(crate) fn uuid(b: &[u8]) -> String {
     let hex: String = b.iter().map(|c| format!("{c:02x}")).collect();
     match hex.len() {
         32 => format!("{}-{}-{}-{}-{}", &hex[..8], &hex[8..12], &hex[12..16], &hex[16..20], &hex[20..]),
@@ -219,7 +219,7 @@ fn uuid(b: &[u8]) -> String {
 }
 
 /// An IEEE 754 half-precision float.
-fn half(h: u16) -> f64 {
+pub(crate) fn half(h: u16) -> f64 {
     let (sign, exp, frac) = (if h >> 15 == 1 { -1.0 } else { 1.0 }, (h >> 10) & 0x1f, f64::from(h & 0x3ff));
     sign * match exp {
         0 => frac * 2f64.powi(-24),

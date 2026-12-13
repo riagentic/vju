@@ -301,7 +301,7 @@ As text, its lines numbered and its syntax coloured by the format's own grammar.
 | Haml template | `.haml` |
 | Slim template | `.slim` |
 
-## Structured data (33)
+## Structured data (34)
 
 As a tree, keys in the file's own order, every number as written. JSON5, JSONC and Hjson parse like JSON; a Jupyter notebook reads as its page (markdown, code, outputs). Binary serializations (MessagePack, CBOR, BSON, UBJSON, property lists, Protocol Buffers, Bencode) are decoded into the same tree; RON, KDL, HOCON, CSON, Java properties and registry files parse into theirs; a feed shows its items as cards. A pickle is walked, never loaded: what it would build and what it would import. GGUF and safetensors show their tensors.
 
@@ -319,6 +319,7 @@ As a tree, keys in the file's own order, every number as written. JSON5, JSONC a
 | JSON5 | `.json5` `.jsonc` |
 | GGUF model | `.gguf` |
 | Safetensors weights | `.safetensors` |
+| HDF5 / NetCDF data | `.h5` `.hdf5` `.he5` `.nc` |
 | MessagePack | `.msgpack` `.mpk` |
 | CBOR | `.cbor` |
 | BSON | `.bson` |
@@ -341,7 +342,7 @@ As a tree, keys in the file's own order, every number as written. JSON5, JSONC a
 | JSON Feed | by its name or content |
 | OPML outline | `.opml` |
 
-## Tables (21)
+## Tables (24)
 
 As a table: real quoting, the delimiter the rows agree on (`,` `;` tab `|`), a header row when there is one. A translation catalog is source beside translation, with what is untranslated counted; a dBase table, an ARFF dataset and a NumPy array show their rows; an HTTP archive its requests; a sitemap its URLs; an access log and a system log their lines.
 
@@ -351,6 +352,9 @@ As a table: real quoting, the delimiter the rows agree on (`,` `;` tab `|`), a h
 | CSV table | `.csv` |
 | TSV table | `.tsv` `.tab` |
 | Delimited table | `.psv` `.ssv` `.dsv` |
+| Parquet table | `.parquet` |
+| Avro data | `.avro` |
+| ORC table | `.orc` |
 | NumPy array | `.npy` |
 | Web server access log | `.log` by its content |
 | System log | `.log` by its content |
@@ -898,7 +902,7 @@ As timed cues: each with its start, its end and its text, markup dropped and a s
 | GPAC timed text | `.ttxt` |
 | MPlayer subtitles | `.sub` by its content |
 
-## Executables and binary containers (58)
+## Executables and binary containers (54)
 
 The header's own facts (machine, version, sizes, counts), sections or streams where the format has them, else a hexdump of its first bytes.
 
@@ -918,9 +922,6 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | Rhino model | `.3dm` |
 | 3ds Max scene | `.max` |
 | Microsoft Reader book | `.lit` |
-| Parquet table | `.parquet` |
-| Avro data | `.avro` |
-| ORC table | `.orc` |
 | Packet capture | `.pcap` `.pcapng` `.cap` |
 | Access database | `.mdb` `.accdb` |
 | DjVu document | `.djvu` `.djv` |
@@ -930,7 +931,6 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | OneNote notebook | `.one` `.onetoc2` |
 | Flash movie | `.swf` |
 | Windows shortcut | `.lnk` |
-| HDF5 data | `.h5` `.hdf5` `.he5` `.nc` |
 | Static library | `.a` `.lib` by its content |
 | COFF object | `.obj` `.o` by its content |
 | Git object | `.bin` by its content |

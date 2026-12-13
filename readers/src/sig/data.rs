@@ -4,7 +4,7 @@
 //! modules knows its own formats' signatures; this asks them in turn.
 
 use super::Hit;
-use crate::{columnar, conf, kinds, mlmodel, serial, stats, table};
+use crate::{columnar, conf, hdf5, kinds, mlmodel, orc, serial, stats, table};
 
 /// By signature, when no core signature matched: the file's first bytes
 /// (up to 1 MB).
@@ -14,6 +14,8 @@ pub fn magic(head: &[u8]) -> Option<Hit> {
         .or_else(|| stats::magic(head))
         .or_else(|| mlmodel::magic(head))
         .or_else(|| kinds::magic(head))
+        .or_else(|| hdf5::magic(head))
+        .or_else(|| orc::magic(head))
         .or_else(|| conf::magic(head))
 }
 

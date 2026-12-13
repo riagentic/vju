@@ -8,7 +8,7 @@ use crate::schema::{Body, Doc, Node};
 use crate::util;
 use std::path::Path;
 
-mod json;
+pub(crate) mod json;
 mod toml;
 mod yaml;
 

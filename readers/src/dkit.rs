@@ -162,6 +162,10 @@ fn owns(id: &str) -> bool {
         crate::stats::IDS,
         crate::columnar::IDS,
         crate::mlmodel::IDS,
+        crate::orc::IDS,
+        crate::parquet::IDS,
+        crate::avro::IDS,
+        crate::hdf5::IDS,
     ]
     .iter()
     .any(|ids| ids.contains(&id))
@@ -175,6 +179,10 @@ fn route(id: &str, input: &Input) -> Answer {
         .or_else(|| crate::stats::view(id, input))
         .or_else(|| crate::columnar::view(id, input))
         .or_else(|| crate::mlmodel::view(id, input))
+        .or_else(|| crate::orc::view(id, input))
+        .or_else(|| crate::parquet::view(id, input))
+        .or_else(|| crate::avro::view(id, input))
+        .or_else(|| crate::hdf5::view(id, input))
 }
 
 /// Read `path` as the pack's format `id`: `None` when the id is one of
@@ -481,7 +489,13 @@ impl Val {
 
 /// A float as written: a whole one keeps its `.0`, so it is no integer.
 pub fn float(f: f64) -> String {
-    if f.is_finite() && f == f.trunc() && f.abs() < 1e15 { format!("{f:.1}") } else { f.to_string() }
+    if f.is_finite() && f == f.trunc() && f.abs() < 1e15 { format!("{f:.1}") } else { format!("{f:?}") }
+}
+
+/// A single-precision float as written: its own shortest digits, not
+/// those of the double it widens to.
+pub fn float32(f: f32) -> String {
+    if f.is_finite() && f == f.trunc() && f.abs() < 1e7 { format!("{f:.1}") } else { format!("{f:?}") }
 }
 
 /// The tree of a value: the kept nodes (at most [`NODE_CAP`]) and how
@@ -1058,6 +1072,10 @@ mod tests {
             crate::stats::IDS,
             crate::columnar::IDS,
             crate::mlmodel::IDS,
+            crate::orc::IDS,
+            crate::parquet::IDS,
+            crate::avro::IDS,
+            crate::hdf5::IDS,
         ]
         .concat();
         let marks: Vec<char> = "{}[]()<>\"'=:;,.#@%&*!?/\\-+| \n\tabx019\u{e9}\u{d6}\u{2028}r\"sl".chars().collect();
