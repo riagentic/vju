@@ -9,6 +9,9 @@ lang = "en"             # the page's language, <html lang>
 dir = "ltr"             # ltr | rtl | auto: the page's direction, never guessed from lang
 # maintainer = "Name <email>" # the Debian package's: ax build --deb asks for it
 
+[build]
+budget_mb = 20          # the window carries every reader, for when its utils are missing
+
 [history]
 keep = "90d"            # how long the event log keeps every step
 

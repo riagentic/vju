@@ -121,9 +121,15 @@ pub(crate) fn nifti(doc: Doc, src: &Src) -> Doc {
             _ => format!("NIfTI-1 ({})", h.magic),
         },
     );
-    doc = doc
-        .meta("dimensions", format!("{} voxels", times(&h.dims[..h.dims.len().min(3)])))
-        .meta("byte order", if h.le { "little-endian" } else { "big-endian" });
+    // A CIFTI matrix lies along the fifth and sixth axes: the first
+    // four are one long.
+    let cifti = h.dims.len() >= 5 && h.dims[..4].iter().all(|n| *n == 1);
+    let dimensions = if cifti {
+        format!("{} (a CIFTI matrix, not a volume)", times(&h.dims[4..]))
+    } else {
+        format!("{} voxels", times(&h.dims[..h.dims.len().min(3)]))
+    };
+    doc = doc.meta("dimensions", dimensions).meta("byte order", if h.le { "little-endian" } else { "big-endian" });
     if let Some(n) = h.dims.get(3).filter(|n| **n > 1) {
         doc = doc.meta("volumes", n.to_string());
     }
@@ -214,8 +220,8 @@ pub(crate) fn nifti(doc: Doc, src: &Src) -> Doc {
     }
     let dim = |i: usize| h.dims.get(i).copied().unwrap_or(1);
     Grid {
-        dims: [dim(0), dim(1), dim(2)],
-        spacing: [h.pixdim[1].abs(), h.pixdim[2].abs(), h.pixdim[3].abs()],
+        dims: if cifti { [dim(4), dim(5), 1] } else { [dim(0), dim(1), dim(2)] },
+        spacing: if cifti { [1.0; 3] } else { [h.pixdim[1].abs(), h.pixdim[2].abs(), h.pixdim[3].abs()] },
         data: data.get(offset..).unwrap_or_default(),
         sample,
         le: h.le,

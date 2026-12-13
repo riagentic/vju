@@ -11,6 +11,7 @@ pub use view_doc::{registry, schema};
 pub mod appimage;
 pub mod archive;
 pub mod astro;
+pub mod astro_tile;
 pub mod bin;
 pub mod bio;
 pub mod bio_align;

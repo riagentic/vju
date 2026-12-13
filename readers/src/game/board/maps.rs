@@ -2,7 +2,6 @@
 //! projects, as their layers, tilesets and sizes. Nothing is drawn: the
 //! tiles are pictures in other files.
 
-use super::text_of;
 use crate::game::{Src, table};
 use crate::schema::Doc;
 use crate::sig::Hit;
@@ -285,12 +284,18 @@ fn ldtk(j: &Value, doc: Doc) -> Option<Doc> {
     if let Some(v) = j["worldLayout"].as_str() {
         doc = doc.meta("world layout", v);
     }
-    // A multi-world project keeps its levels in each world.
+    // A multi-world project keeps its levels in each world; a level
+    // kept in a file of its own (.ldtkl) is that one level.
     let worlds = j["worlds"].as_array().filter(|w| !w.is_empty());
+    let alone = j.get("levels").is_none() && j.get("layerInstances").is_some();
     let levels: Vec<&Value> = match worlds {
         Some(w) => w.iter().flat_map(|w| w["levels"].as_array().into_iter().flatten()).collect(),
+        None if alone => vec![j],
         None => j["levels"].as_array().into_iter().flatten().collect(),
     };
+    if alone {
+        doc = doc.meta("kind", "one level of a project, kept in a file of its own");
+    }
     if let Some(w) = worlds {
         doc = doc.meta("worlds", w.len().to_string());
     }
@@ -336,11 +341,13 @@ fn ldtk(j: &Value, doc: Doc) -> Option<Doc> {
 }
 
 pub(super) fn read(id: &str, src: &Src) -> Result<Doc, String> {
-    let (text, cut) = text_of(src);
     let mut doc = src.doc(id);
-    if cut {
-        return Err("the map is longer than the 4 MB that are read".into());
+    // A map is one document: all of it or none (a project of large
+    // levels runs to many megabytes).
+    if !src.whole() {
+        return Ok(src.bytes_view(doc.note("the map is longer than the 64 MB that are read as one document")));
     }
+    let text = util::decode(&src.head).0;
     let start = text.trim_start();
     let m = if start.starts_with('<') {
         xml_map(start).ok_or("no map or tileset element opens the document")?

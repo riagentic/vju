@@ -114,11 +114,7 @@ pub(super) fn read(id: &str, src: &Src) -> Option<Result<Doc, String>> {
         "gamemaker" => engine::gamemaker,
         _ => return None,
     };
-    Some(Ok(view(src).unwrap_or_else(|| {
-        let doc = src.doc(id);
-        let why = format!("its header is cut or is not a {}'s", doc.summary);
-        src.bytes_view(doc.note(why))
-    })))
+    Some(Ok(view(src).unwrap_or_else(|| src.not_a(id))))
 }
 
 /// A 32-bit little-endian field.

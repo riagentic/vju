@@ -152,7 +152,7 @@ pub(crate) fn draw(mol: &Mol) -> Option<(String, u32, u32)> {
     for i in &visible {
         (x0, y0, x1, y1) = (x0.min(xy[*i].0), y0.min(xy[*i].1), x1.max(xy[*i].0), y1.max(xy[*i].1));
     }
-    // A typical bond is `BOND` pixels; without bonds, the atoms fill a page.
+    // A typical bond is `BOND` pixels; without bonds, the atoms keep a small page.
     let mut lengths: Vec<f64> = shown
         .iter()
         .map(|b| ((xy[b.a].0 - xy[b.b].0).powi(2) + (xy[b.a].1 - xy[b.b].1).powi(2)).sqrt())
@@ -162,20 +162,23 @@ pub(crate) fn draw(mol: &Mol) -> Option<(String, u32, u32)> {
     let span = (x1 - x0).max(y1 - y0);
     let mut scale = match lengths.get(lengths.len() / 2) {
         Some(median) => BOND / median,
-        None if span > 1e-9 => 360.0 / span,
+        None if span > 1e-9 => 180.0 / span,
         None => 1.0,
     };
     let margin = 44.0;
     if span * scale > SIDE - 2.0 * margin {
         scale = (SIDE - 2.0 * margin) / span;
     }
-    let (w, h) = (((x1 - x0) * scale + 2.0 * margin).max(160.0), ((y1 - y0) * scale + 2.0 * margin).max(120.0));
+    // The page fits what is drawn: a lone atom gets a small one.
+    let (w, h) = (((x1 - x0) * scale + 2.0 * margin).max(120.0), ((y1 - y0) * scale + 2.0 * margin).max(90.0));
     // Centred on the page.
     let (ox, oy) = ((w - (x1 - x0) * scale) / 2.0, (h - (y1 - y0) * scale) / 2.0);
     let at = |i: usize| (ox + (xy[i].0 - x0) * scale, oy + (xy[i].1 - y0) * scale);
     // Small drawings keep their line weight; crowded ones thin it.
-    let stroke = (scale / BOND * 1.8).clamp(0.6, 1.8);
-    let font = (FONT * (scale / BOND).clamp(0.45, 1.0)).max(7.0);
+    // With no bond drawn there is nothing to crowd: labels at full size.
+    let weight = if lengths.is_empty() { 1.0 } else { scale / BOND };
+    let stroke = (weight * 1.8).clamp(0.6, 1.8);
+    let font = (FONT * weight.clamp(0.45, 1.0)).max(7.0);
 
     // The labels: every hetero atom, and a carbon with no bond drawn.
     let label = |i: usize| -> Option<Label> {

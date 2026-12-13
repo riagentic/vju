@@ -673,7 +673,7 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
     let ext = ext.map(str::to_string);
     // A whole name that is a format (`Makefile`, `CMakeLists.txt`) says
     // more than its extension.
-    let named = registry::of_name(name).filter(|n| !refuted(n.id, head));
+    let named = registry::of_name(name).filter(|n| !refuted(n.id, ext.as_deref().unwrap_or(""), head));
     // 1. Magic bytes decide: a PNG named .txt is a PNG.
     if let Some((id, mime, why)) = magic(head) {
         // Every OLE2 file opens the same way; when its streams did not say
@@ -840,7 +840,7 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
 /// Whether the bytes deny what an extension two kinds of file share says:
 /// `COPYING.GPL` is the licence, not a GIMP palette; a SystemTap script is
 /// no STEP model; a compiler's `.obj` is no Wavefront one.
-fn refuted(id: &str, head: &[u8]) -> bool {
+fn refuted(id: &str, ext: &str, head: &[u8]) -> bool {
     let says = |what: &[u8]| head[..head.len().min(2048)].to_ascii_uppercase().windows(what.len()).any(|w| w == what);
     match id {
         "gpl" => says(b"LICENSE"),
@@ -865,6 +865,28 @@ fn refuted(id: &str, head: &[u8]) -> bool {
             .and_then(|t| crate::chem::smiles_atoms(t.split_whitespace().next()?))
             .is_some(),
         "pdb" => says(b"<!") || says(b"<?XML"),
+        // A man page has requests: lines that begin with a dot or a
+        // quote. `NUC.4.4` is a matrix, not section 4 of a manual.
+        "roff" if ext.bytes().all(|c| c.is_ascii_digit()) => {
+            !head[..head.len().min(4096)].split(|c| *c == b'\n').any(|l| matches!(l.first(), Some(b'.' | b'\'')))
+        }
+        // Variants are `.vcf` too: rows of eight tabbed columns or more,
+        // which no contact card has.
+        "vcard" => {
+            !says(b"BEGIN:VCARD")
+                && head
+                    .split(|c| *c == b'\n')
+                    .find(|l| !l.starts_with(b"#"))
+                    .is_some_and(|l| l.iter().filter(|c| **c == b'\t').count() >= 7)
+        }
+        // A recfile is text: a scanner's `.REC` is voxels. A font's
+        // metrics are not rows of numbers: a motif's `.pfm` is.
+        "rec" => !is_text(head),
+        "pfb" if ext == "pfm" => {
+            let lead = &head[..head.len().min(2048)];
+            is_text(head)
+                && 2 * lead.iter().filter(|c| c.is_ascii_digit() || c.is_ascii_whitespace()).count() > lead.len()
+        }
         // Formats whose first bytes are fixed: a name alone is no proof
         // (words under such a name are told, and called a mismatch).
         // Apple's and TLS private keys are `.p8` too.
@@ -1211,14 +1233,30 @@ mod tests {
     /// format is a binary one, which words can never be: those open as
     /// the text they are, and the name's lie is said.
     #[test]
+    fn a_name_gives_way_to_bytes_that_deny_it() {
+        let id = |name: &str, bytes: &[u8]| detect_name(bytes, name).format.id;
+        // A matrix is no manual's section 4, a tree file no section 6.
+        assert_eq!(id("NUC.4.4", b"#  A matrix\n   A   T\nA  5  -4\n"), "txt");
+        assert_eq!(id("ls.1", b".TH LS 1\n.SH NAME\n"), "roff");
+        // A scanner's voxels are no recfile, a motif no font metrics.
+        assert_eq!(id("scan.rec", &[0u8, 1, 2, 250, 251, 0, 0, 9]), "bin");
+        assert_eq!(id("motif.pfm", b"12 0 3 4\n0 9 1 0\n4 4 12 0\n1 4 1 13\n"), "txt");
+        // Variant rows are no contact card.
+        assert_ne!(id("calls.vcf", b"1\t100\t.\tG\tA\t0\t.\tDP=1\n"), "vcard");
+        assert_eq!(id("card.vcf", b"BEGIN:VCARD\nFN:A\nEND:VCARD\n"), "vcard");
+    }
+
+    #[test]
     fn every_extension_names_its_format() {
         for f in registry::formats() {
             // Words that a format's own rules say it cannot be.
-            if refuted(f.id, b"hello\n") {
+            if refuted(f.id, "", b"hello\n") {
                 continue;
             }
             for ext in f.exts {
-                let g = detect_bytes(b"hello\n", Some(ext));
+                // A man page named by its section number shows a request.
+                let numbered = f.id == "roff" && ext.bytes().all(|c| c.is_ascii_digit());
+                let g = detect_bytes(if numbered { b".B hello\n" } else { b"hello\n" }, Some(ext));
                 let want = if text_may_be(f) { f.id } else { "txt" };
                 assert_eq!(g.format.id, want, ".{ext} detected as {}", g.format.id);
                 assert_eq!(g.mismatch().is_some(), want != f.id && f.id != "bin", ".{ext}");

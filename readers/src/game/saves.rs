@@ -99,8 +99,7 @@ pub(super) fn read(id: &str, src: &Src) -> Option<Result<Doc, String>> {
         "pokemon-gen3-save" => gen3,
         _ => return None,
     };
-    let unread = || src.bytes_view(src.doc(id).note("its header does not read as this format"));
-    Some(Ok(plain(src, src.doc(id)).unwrap_or_else(unread)))
+    Some(Ok(plain(src, src.doc(id)).unwrap_or_else(|| src.not_a(id))))
 }
 
 /// `doc`, its summary led by the label and then `facts`.

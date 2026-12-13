@@ -159,7 +159,7 @@ pub(super) fn read(id: &str, src: &Src) -> Option<Result<Doc, String>> {
     } else {
         doc.note("only the file's first bytes were read: totals and checks cover those")
     };
-    Some(Ok(f(src, doc).unwrap_or_else(|| src.bytes_view(src.doc(id).note("its header does not read as this format")))))
+    Some(Ok(f(src, doc).unwrap_or_else(|| src.not_a(id))))
 }
 
 fn ips(src: &Src, doc: Doc) -> Option<Doc> {

@@ -83,12 +83,16 @@ pub(super) struct Nbt {
     /// Where the root's value ended.
     pub end: usize,
     pub little: bool,
+    /// Bedrock's network form: little-endian, with lengths, ints and
+    /// longs as variable-length integers.
+    pub net: bool,
 }
 
 struct Parser<'a> {
     b: &'a [u8],
     at: usize,
     little: bool,
+    net: bool,
     left: usize,
     cut: bool,
     bad: bool,
@@ -111,13 +115,43 @@ impl Parser<'_> {
         v
     }
 
+    /// A variable-length integer: seven bits a byte, the low ones first.
+    fn varint(&mut self) -> Option<u64> {
+        if self.stopped() {
+            return None;
+        }
+        let mut v = 0u64;
+        for i in 0..10 {
+            let Some(c) = self.b.get(self.at) else {
+                self.cut = true;
+                return None;
+            };
+            self.at += 1;
+            v |= u64::from(c & 0x7f) << (7 * i);
+            if c & 0x80 == 0 {
+                return Some(v);
+            }
+        }
+        self.bad = true;
+        None
+    }
+
+    /// A signed number of `n` bytes, or the network form's zigzag
+    /// variable-length one.
+    fn int(&mut self, n: usize) -> Option<i64> {
+        if self.net {
+            return self.varint().map(|v| (v >> 1) as i64 ^ -((v & 1) as i64));
+        }
+        self.num(n).map(|v| if n == 4 { i64::from(v as u32 as i32) } else { v as i64 })
+    }
+
     /// A length: a signed 32-bit count, a negative one read as none.
     fn len(&mut self) -> Option<usize> {
-        self.num(4).map(|v| usize::try_from(v as u32 as i32).unwrap_or(0))
+        self.int(4).map(|v| i32::try_from(v).ok().and_then(|v| usize::try_from(v).ok()).unwrap_or(0))
     }
 
     fn string(&mut self) -> Option<String> {
-        let n = self.num(2)? as usize;
+        let n = if self.net { self.varint()?.min(u64::from(u32::MAX)) } else { self.num(2)? } as usize;
         let Some(s) = get(self.b, self.at, n) else {
             self.cut = true;
             return None;
@@ -150,10 +184,23 @@ impl Parser<'_> {
         Some(match kind {
             1 => Tag::Byte(self.num(1)? as i8),
             2 => Tag::Short(self.num(2)? as i16),
-            3 => Tag::Int(self.num(4)? as i32),
-            4 => Tag::Long(self.num(8)? as i64),
+            3 => Tag::Int(self.int(4)? as i32),
+            4 => Tag::Long(self.int(8)?),
             5 => Tag::Float(f32::from_bits(self.num(4)? as u32)),
             6 => Tag::Double(f64::from_bits(self.num(8)?)),
+            11 | 12 if self.net => {
+                // No fixed size to skip by: the numbers are walked, the
+                // first of them kept, as a list of them.
+                let (n, of) = (self.len()?, if kind == 11 { 3 } else { 4 });
+                let mut items = Vec::new();
+                for i in 0..n {
+                    let Some(v) = self.int(8) else { break };
+                    if i < NUMBERS_KEPT {
+                        items.push(if of == 3 { Tag::Int(v as i32) } else { Tag::Long(v) });
+                    }
+                }
+                Tag::List(of, n, items)
+            }
             7 | 11 | 12 => {
                 let n = self.len()?;
                 Tag::Array(kind, self.skip(n, [1, 4, 8][usize::from(kind == 11) + 2 * usize::from(kind == 12)])?, n)
@@ -168,7 +215,14 @@ impl Parser<'_> {
                 }
                 let mut items = Vec::new();
                 let size = [0, 1, 2, 4, 8, 4, 8].get(usize::from(of)).copied().unwrap_or(0);
+                let walked = self.net && matches!(of, 3 | 4);
                 for i in 0..n {
+                    if walked && i >= NUMBERS_KEPT {
+                        if self.int(8).is_none() {
+                            break;
+                        }
+                        continue;
+                    }
                     if size > 0 && i == NUMBERS_KEPT {
                         self.skip(n - i, size);
                         break;
@@ -227,13 +281,17 @@ fn mutf8(b: &[u8]) -> String {
 
 /// The NBT document at `at` of `b`, at most `cap` values of it.
 pub(super) fn parse(b: &[u8], at: usize, little: bool, cap: usize) -> Nbt {
-    let mut p = Parser { b, at, little, left: cap, cut: false, bad: false };
+    parse_as(b, at, little, false, cap)
+}
+
+fn parse_as(b: &[u8], at: usize, little: bool, net: bool, cap: usize) -> Nbt {
+    let mut p = Parser { b, at, little, net, left: cap, cut: false, bad: false };
     let kind = p.num(1).unwrap_or(0) as u8;
     // A document is a compound (Bedrock also writes a bare list).
     p.bad |= !p.cut && kind != 10 && kind != 9;
     let name = p.string().unwrap_or_default();
     let root = p.value(kind, 0).unwrap_or(Tag::Compound(Vec::new()));
-    Nbt { name, root, cut: p.cut, bad: p.bad, end: p.at, little }
+    Nbt { name, root, cut: p.cut, bad: p.bad, end: p.at, little, net }
 }
 
 /// A stream decoded as far as it goes (at most `cap` bytes), and whether
@@ -250,10 +308,11 @@ fn is_zlib(b: &[u8]) -> bool {
 }
 
 /// Whether a parse reads as a real document: no broken tag, a compound
-/// with a named entry or a list with an element.
-fn sane(n: &Nbt) -> bool {
+/// with a named entry or a list with an element (or a whole one of
+/// nothing).
+fn sane(n: &Nbt, total: usize) -> bool {
     let filled = match &n.root {
-        Tag::Compound(items) => !items.is_empty(),
+        Tag::Compound(items) => !items.is_empty() || (!n.cut && n.end == total),
         Tag::List(_, _, items) => !items.is_empty(),
         _ => false,
     };
@@ -262,23 +321,67 @@ fn sane(n: &Nbt) -> bool {
 
 /// Raw NBT in `b`, however it is laid: Java's big-endian, Bedrock's
 /// little-endian behind its 8-byte header (a version and the length of
-/// what follows) or bare. The Bedrock header's version, when it is there.
+/// what follows) or bare, or Bedrock's network form. The Bedrock
+/// header's version, when it is there. Documents written one after
+/// another are read as a list of them.
 fn raw(b: &[u8], cap: usize) -> Option<(Nbt, Option<u64>)> {
+    let (mut first, storage) = raw_one(b, cap)?;
+    let follows = |n: &Nbt| !n.cut && !n.bad && storage.is_none() && b.get(n.end) == Some(&10);
+    if !follows(&first) {
+        return Some((first, storage));
+    }
+    let (little, net) = (first.little, first.net);
+    let (mut docs, mut left, mut end, mut cut) = (Vec::new(), cap, first.end, false);
+    let count = |t: &Tag| -> usize {
+        fn values(t: &Tag) -> usize {
+            1 + match t {
+                Tag::Compound(items) => items.iter().map(|(_, v)| values(v)).sum(),
+                Tag::List(_, _, items) => items.iter().map(values).sum(),
+                _ => 0,
+            }
+        }
+        values(t)
+    };
+    left = left.saturating_sub(count(&first.root));
+    docs.push(std::mem::replace(&mut first.root, Tag::Compound(Vec::new())));
+    while b.get(end) == Some(&10) && left > 0 {
+        let next = parse_as(b, end, little, net, left);
+        if next.bad || (next.cut && docs.len() < 2) {
+            // What follows is no document: the first stands alone.
+            cut = true;
+            break;
+        }
+        left = left.saturating_sub(count(&next.root));
+        (end, cut) = (next.end, next.cut);
+        docs.push(next.root);
+        if cut {
+            break;
+        }
+    }
+    let n = docs.len();
+    Some((Nbt { root: Tag::List(10, n, docs), cut: cut || end < b.len(), end, ..first }, storage))
+}
+
+fn raw_one(b: &[u8], cap: usize) -> Option<(Nbt, Option<u64>)> {
     let big = parse(b, 0, false, cap);
-    if sane(&big) && !(big.cut && cap == VALUE_CAP && big.end < b.len()) {
+    if sane(&big, b.len()) && !(big.cut && cap == VALUE_CAP && big.end < b.len()) {
         return Some((big, None));
     }
     if b.len() >= 12 && le(b, 4, 4).is_some_and(|n| n as usize <= b.len() - 8 && n > 0) {
         let n = parse(b, 8, true, cap);
-        if sane(&n) {
+        if sane(&n, b.len()) {
             return Some((n, le(b, 0, 4)));
         }
     }
     let n = parse(b, 0, true, cap);
-    if sane(&n) {
+    if sane(&n, b.len()) {
         return Some((n, None));
     }
-    sane(&big).then_some((big, None))
+    let n = parse_as(b, 0, true, true, cap);
+    if sane(&n, b.len()) && !n.cut {
+        return Some((n, None));
+    }
+    sane(&big, b.len()).then_some((big, None))
 }
 
 /// Which kind of Minecraft file a document is, by what it holds.
@@ -363,7 +466,7 @@ pub(super) fn refine(id: &str, head: &[u8]) -> Option<Hit> {
     // The root compound's name is empty or a word; an entry follows it.
     let entry = *b.get(3 + n)?;
     let named = n <= 32 && name.iter().all(|c| c.is_ascii_alphanumeric() || *c == b'_');
-    if b[0] != 0x0a || !named || !(1..=12).contains(&entry) || !sane(&parse(&b, 0, false, 256)) {
+    if b[0] != 0x0a || !named || !(1..=12).contains(&entry) || !sane(&parse(&b, 0, false, 256), usize::MAX) {
         return None;
     }
     Some(hit(kind_of_prefix(&b)))
@@ -783,12 +886,20 @@ pub(super) fn nbt_doc(src: &Src, id: &str, file: &[u8]) -> Result<Doc, String> {
         (file.to_vec(), "none", true)
     };
     let b = &bytes[..];
-    let (n, storage) = raw(b, VALUE_CAP).ok_or("no NBT document is in it: its first tag is no compound")?;
+    let (n, storage) = raw(b, VALUE_CAP).ok_or("no NBT document is in it")?;
     let found = kind(&n);
     let label = |id: &str| crate::registry::by_id(id).map(|f| f.label()).unwrap_or_default();
     let mut doc = src.doc(if found == "nbt" && label(id) == label("nbt") { id } else { found });
     let mut lead = vec![label(&doc.format).to_string()];
-    doc = doc.meta("compression", wrapper).meta("byte order", if n.little { "little-endian" } else { "big-endian" });
+    let order = match (n.net, n.little) {
+        (true, _) => "little-endian, lengths and integers of variable length (Bedrock's network form)",
+        (_, true) => "little-endian",
+        _ => "big-endian",
+    };
+    doc = doc.meta("compression", wrapper).meta("byte order", order);
+    if let (Tag::List(10, count, _), true) = (&n.root, n.name.is_empty() && found == "nbt") {
+        doc = doc.meta("documents", count.to_string());
+    }
     if wrapper != "none" {
         doc = doc.meta("unpacked", util::size(b.len() as u64));
     }
@@ -825,9 +936,10 @@ fn whole<'s>(src: &'s Src) -> Result<std::borrow::Cow<'s, [u8]>, String> {
     if src.whole() { Ok((&src.head[..]).into()) } else { crate::read_file(src.path).map(Into::into) }
 }
 
-/// A file of an NBT kind.
+/// A file of an NBT kind; one that holds no NBT shows its bytes.
 pub(super) fn nbt(src: &Src, id: &str) -> Result<Doc, String> {
     nbt_doc(src, id, &whole(src)?)
+        .or_else(|why| Ok(src.bytes_view(src.doc(id).note(format!("{why}: the bytes are shown")))))
 }
 
 /// A region file: 32×32 chunks, each present or not — drawn as that map.
@@ -1029,10 +1141,10 @@ pub(super) fn nbs(src: &Src) -> Result<Doc, String> {
         Some((version, ticks, layers, texts, tempo, signature, minutes, added, removed))
     })();
     let Some((version, ticks, layers, texts, tempo, signature, minutes, added, removed)) = parsed else {
-        return Ok(src.bytes_view(doc.note("its header does not read as a Note Block Studio song")));
+        return Ok(src.not_a("nbs"));
     };
     if !(1..=6000).contains(&tempo) || version > 16 || !(1..=16).contains(&signature) {
-        return Ok(src.bytes_view(doc.note("its header does not read as a Note Block Studio song")));
+        return Ok(src.not_a("nbs"));
     }
     let mut lead = vec![doc.summary.clone()];
     let mut doc =

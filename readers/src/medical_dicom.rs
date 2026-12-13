@@ -8,7 +8,11 @@ use crate::schema::{Body, Doc};
 use crate::sci::Src;
 
 const ROOT: &str = "1.2.840.10008.1.2";
-const SYNTAX: [(&str, &str); 13] = [
+const SYNTAX: [(&str, &str); 17] = [
+    (".4.201", "High-Throughput JPEG 2000 Lossless"),
+    (".4.202", "High-Throughput JPEG 2000 Lossless (RPCL)"),
+    (".4.203", "High-Throughput JPEG 2000"),
+    (".8.1", "Deflated Image Frame Compression"),
     ("", "Implicit VR Little Endian"),
     (".1", "Explicit VR Little Endian"),
     (".1.99", "Deflated Explicit VR Little Endian"),
@@ -64,6 +68,12 @@ struct Kept<'a> {
     fragments: Vec<&'a [u8]>,
     burned_in: bool,
     whole: bool,
+    /// A palette: its entries, the value its first entry stands for,
+    /// the bits of an entry; then the red, green and blue tables.
+    /// Pixels stored as floats: the bytes of one (4 or 8), else 0.
+    float: usize,
+    palette: Option<[usize; 3]>,
+    tables: [Option<&'a [u8]>; 3],
 }
 
 /// The label of each element a view may say, in the order said.
@@ -154,7 +164,10 @@ fn walk(b: &[u8], implicit: bool, le: bool) -> Kept<'_> {
             break;
         };
         let Some(len) = len else { break };
-        let pixel_data = depth == 0 && tag == 0x7fe0_0010;
+        let pixel_data = depth == 0 && matches!(tag, 0x7fe0_0008..=0x7fe0_0010);
+        if pixel_data && tag != 0x7fe0_0010 {
+            k.float = if tag == 0x7fe0_0008 { 4 } else { 8 };
+        }
         if len == UNDEFINED {
             depth += 1;
             at = body;
@@ -189,6 +202,13 @@ fn walk(b: &[u8], implicit: bool, le: bool) -> Kept<'_> {
                 k.pixels = Some(value);
             } else if tag == 0x0028_0301 {
                 k.burned_in = value.starts_with(b"YES");
+            } else if tag == 0x0028_1101 {
+                let n = |i: usize| rd::u16(value, 2 * i, le).map(usize::from);
+                // No entries said means all 65536 of them.
+                k.palette =
+                    n(0).zip(n(1)).zip(n(2)).map(|((n, first), bits)| [if n == 0 { 65_536 } else { n }, first, bits]);
+            } else if matches!(tag, 0x0028_1201..=0x0028_1203) {
+                k.tables[(tag - 0x0028_1201) as usize] = Some(value);
             } else if SAID.iter().any(|(t, _)| *t == tag) || NUMBERS.contains(&tag) {
                 // A binary unsigned short, or text: by the element's own
                 // nature, since an implicit data set names no types.
@@ -212,23 +232,35 @@ fn walk(b: &[u8], implicit: bool, le: bool) -> Kept<'_> {
 #[allow(clippy::too_many_arguments)]
 fn draw(doc: Doc, k: &Kept, data: &[u8], le: bool, w: usize, h: usize, frame: usize, frames: usize) -> Doc {
     let samples = k.int(0x0028_0002).unwrap_or(1);
-    let bits = k.int(0x0028_0100).unwrap_or(16);
+    let bits = if k.float > 0 { k.float * 8 } else { k.int(0x0028_0100).unwrap_or(16) };
     let stored = k.int(0x0028_0101).unwrap_or(bits).clamp(1, bits.max(1));
     let signed = k.int(0x0028_0103) == Some(1);
     let photometric = k.get(0x0028_0004).unwrap_or("MONOCHROME2").to_string();
     let planar = k.int(0x0028_0006) == Some(1);
     let bytes = bits / 8;
-    if !matches!(bits, 8 | 16 | 32) || !matches!(samples, 1 | 3) || (samples == 3 && bits != 8) {
+    // Two pixels share their colour: Y Y Cb Cr.
+    let halved = samples == 3 && photometric == "YBR_FULL_422" && bits == 8;
+    if !matches!(bits, 1 | 8 | 16 | 32 | 64)
+        || !matches!(samples, 1 | 3)
+        || (bits == 1 && samples != 1)
+        || (bits == 64 && k.float == 0)
+    {
         return doc
             .note(format!("its picture ({samples} × {bits}-bit samples a pixel) is not one this reader draws"))
             .body(Body::None);
     }
-    let Some(frame_len) = w.checked_mul(h).and_then(|n| n.checked_mul(samples * bytes)) else {
+    // A frame's length in bits: frames of single bits are not padded to bytes.
+    let Some(frame_bits) = w.checked_mul(h).and_then(|n| n.checked_mul(if halved { 16 } else { samples * bits }))
+    else {
         return doc.note("its picture's size overflows: not drawn").body(Body::None);
     };
-    let Some(data) = frame.checked_mul(frame_len).and_then(|at| data.get(at..)).filter(|d| d.len() >= frame_len) else {
+    let Some(start) = frame
+        .checked_mul(frame_bits)
+        .filter(|at| at.checked_add(frame_bits).is_some_and(|end| end.div_ceil(8) <= data.len()))
+    else {
         return doc.note("its pixel data ends before its picture does: not drawn").body(Body::None);
     };
+    let frame_data = &data[start / 8..];
     // Every `step`th pixel of a picture larger than the window needs.
     let step = w.max(h).div_ceil(SIDE).max(1);
     let (ow, oh) = (w.div_ceil(step), h.div_ceil(step));
@@ -239,22 +271,40 @@ fn draw(doc: Doc, k: &Kept, data: &[u8], le: bool, w: usize, h: usize, frame: us
     if step > 1 {
         doc = doc.note(format!("drawn at every {step}th pixel"));
     }
+    // The stored sample `i` of the frame, as it lies.
+    let raw = |i: usize| -> u32 {
+        match bytes {
+            0 => {
+                let bit = start % 8 + i;
+                u32::from(frame_data[bit / 8] >> (bit % 8) & 1)
+            }
+            1 => u32::from(frame_data[i]),
+            2 => u32::from(rd::u16(frame_data, 2 * i, le).unwrap_or(0)),
+            _ => rd::u32(frame_data, 4 * i, le).unwrap_or(0),
+        }
+    };
+    let pixels = (0..h).step_by(step).flat_map(|y| (0..w).step_by(step).map(move |x| (x, y)));
     if samples == 3 {
+        // A colour of more than eight bits keeps its highest eight.
+        let down = stored.saturating_sub(8) as u32;
         let mut out = Vec::with_capacity(ow * oh * 3);
-        for y in (0..h).step_by(step) {
-            for x in (0..w).step_by(step) {
-                let at = |c: usize| if planar { data[c * w * h + y * w + x] } else { data[(y * w + x) * 3 + c] };
-                let (a, b, c) = (f64::from(at(0)), f64::from(at(1)), f64::from(at(2)));
-                if photometric.starts_with("YBR") {
-                    let rgb = [
-                        a + 1.402 * (c - 128.0),
-                        a - 0.344_136 * (b - 128.0) - 0.714_136 * (c - 128.0),
-                        a + 1.772 * (b - 128.0),
-                    ];
-                    out.extend(rgb.map(|v| v.round().clamp(0.0, 255.0) as u8));
-                } else {
-                    out.extend([a as u8, b as u8, c as u8]);
-                }
+        for (x, y) in pixels {
+            let [a, b, c] = if halved {
+                let pair = (y * w + x) / 2 * 4;
+                [raw(pair + (y * w + x) % 2), raw(pair + 2), raw(pair + 3)]
+            } else {
+                [0, 1, 2].map(|c| (if planar { raw(c * w * h + y * w + x) } else { raw((y * w + x) * 3 + c) }) >> down)
+            }
+            .map(f64::from);
+            if photometric.starts_with("YBR") {
+                let rgb = [
+                    a + 1.402 * (c - 128.0),
+                    a - 0.344_136 * (b - 128.0) - 0.714_136 * (c - 128.0),
+                    a + 1.772 * (b - 128.0),
+                ];
+                out.extend(rgb.map(|v| v.round().clamp(0.0, 255.0) as u8));
+            } else {
+                out.extend([a as u8, b as u8, c as u8]);
             }
         }
         return match plot::png_body(ow, oh, out, 3) {
@@ -263,26 +313,45 @@ fn draw(doc: Doc, k: &Kept, data: &[u8], le: bool, w: usize, h: usize, frame: us
         };
     }
     if photometric == "PALETTE COLOR" {
-        doc = doc.note("its colour table is not applied: the stored values are drawn in grey");
+        if let (Some([entries, first, depth]), [Some(r), Some(g), Some(b)]) = (k.palette, k.tables) {
+            // An entry is a 16-bit word, or a byte in an old file; of a
+            // word's 16 bits the high byte is the colour.
+            let wide = r.len() >= 2 * entries;
+            let colour = |table: &[u8], i: usize| -> u8 {
+                if !wide {
+                    return table.get(i).copied().unwrap_or(0);
+                }
+                let v = rd::u16(table, 2 * i, le).unwrap_or(0);
+                if depth > 8 { (v >> 8) as u8 } else { v as u8 }
+            };
+            let mut out = Vec::with_capacity(ow * oh * 3);
+            for (x, y) in pixels {
+                let i = (raw(y * w + x) as usize).saturating_sub(first).min(entries.saturating_sub(1));
+                out.extend([colour(r, i), colour(g, i), colour(b, i)]);
+            }
+            return match plot::png_body(ow, oh, out, 3) {
+                Some(body) => doc.meta("shown", "the picture in its palette's colours").body(body),
+                None => doc.note("its picture could not be drawn").body(Body::None),
+            };
+        }
+        doc = doc.note("its colour table is not one this reader applies: the stored values are drawn in grey");
     }
     let (slope, intercept) =
         (k.real(0x0028_1053).filter(|s| *s != 0.0).unwrap_or(1.0), k.real(0x0028_1052).unwrap_or(0.0));
     let shift = (32 - stored.min(32)) as u32;
-    let mut values = Vec::with_capacity(ow * oh);
-    for y in (0..h).step_by(step) {
-        for x in (0..w).step_by(step) {
-            let at = (y * w + x) * bytes;
-            let raw = match bytes {
-                1 => u32::from(data[at]),
-                2 => u32::from(rd::u16(data, at, le).unwrap_or(0)),
-                _ => rd::u32(data, at, le).unwrap_or(0),
+    let values: Vec<f64> = pixels
+        .map(|(x, y)| {
+            let i = y * w + x;
+            let v = match k.float {
+                4 => f64::from(rd::f32(frame_data, 4 * i, le).unwrap_or(f32::NAN)),
+                8 => rd::f64(frame_data, 8 * i, le).unwrap_or(f64::NAN),
+                // Only the stored bits are the value; a signed one keeps its sign.
+                _ if signed => f64::from(((raw(i) << shift) as i32) >> shift),
+                _ => f64::from((raw(i) << shift) >> shift),
             };
-            // Only the stored bits are the value; a signed one keeps its sign.
-            let v =
-                if signed { f64::from(((raw << shift) as i32) >> shift) } else { f64::from((raw << shift) >> shift) };
-            values.push(v * slope + intercept);
-        }
-    }
+            v * slope + intercept
+        })
+        .collect();
     let Some((lo, hi)) = plot::percentiles(&values, 0.01, 0.99) else {
         return doc.note("its picture holds no values").body(Body::None);
     };
@@ -341,11 +410,10 @@ fn unrle(frame: &[u8], pixels: usize, bytes: usize) -> Option<Vec<u8>> {
 /// A DICOM file.
 pub(crate) fn dicom(mut doc: Doc, src: &Src) -> Doc {
     let b = src.bytes;
-    if b.get(128..132) != Some(b"DICM") {
-        return doc.note("it has no DICOM preamble: nothing to show").body(Body::None);
-    }
+    // An old file has no preamble: its elements begin at once.
+    let bare = b.get(128..132) != Some(b"DICM");
     // The file's own group: always explicit and little-endian.
-    let (mut at, mut uid, mut class) = (132usize, String::new(), String::new());
+    let (mut at, mut uid, mut class) = (if bare { 0usize } else { 132 }, String::new(), String::new());
     for _ in 0..64 {
         if rd::u16(b, at, true) != Some(2) {
             break;
@@ -385,7 +453,15 @@ pub(crate) fn dicom(mut doc: Doc, src: &Src) -> Doc {
     } else {
         b.get(at..).unwrap_or_default()
     };
-    let (implicit, le) = (uid == ROOT || uid.is_empty(), rest != Some(".2"));
+    // Types are there when two capitals follow the first tag, whatever
+    // the syntax says; with no syntax said, the byte order is the one
+    // that makes the first group small.
+    let typed = set.get(4..6).is_some_and(|vr| vr.iter().all(u8::is_ascii_uppercase));
+    let (implicit, le) = if uid.is_empty() {
+        (!typed, rd::u16(set, 0, true).is_some_and(|g| g < 0x100))
+    } else {
+        (uid == ROOT || !typed, rest != Some(".2"))
+    };
     let mut k = walk(set, implicit, le);
     if k.get(0x0008_0016).is_none() && !class.is_empty() {
         k.text.push((0x0008_0016, class));
@@ -434,7 +510,9 @@ pub(crate) fn dicom(mut doc: Doc, src: &Src) -> Doc {
         return draw(doc, &k, data, le, w, h, frame, frames);
     }
     if k.fragments.is_empty() {
-        return doc.note("its pixel data is out of reach: only its facts are shown").body(Body::None);
+        let why =
+            if k.whole { "it holds no picture" } else { "its pixel data is out of reach: only its facts are shown" };
+        return doc.note(why).body(Body::None);
     }
     // Encapsulated: the first fragment is a table of offsets, the rest
     // the frames.
@@ -481,6 +559,75 @@ pub(crate) fn dicom(mut doc: Doc, src: &Src) -> Doc {
                 doc.note("its JPEG data is not a whole picture: not drawn").body(Body::None)
             }
         }
+        // Frames deflated one by one.
+        Some(".8.1") => {
+            use std::io::Read as _;
+            let mut data = Vec::new();
+            let part = parts.get(frame.min(parts.len().saturating_sub(1))).copied().unwrap_or_default();
+            _ = flate2::read::DeflateDecoder::new(part).take(crate::sci::LOAD_CAP as u64).read_to_end(&mut data);
+            if frames > 1 {
+                doc = doc.note(format!("frame {} of its {frames} is drawn", frame + 1));
+            }
+            draw(doc, &k, &data, true, w, h, 0, 1)
+        }
+        // The other JPEG kinds are decoded by an installed tool.
+        Some(".4.51" | ".4.57" | ".4.70" | ".4.80" | ".4.81" | ".4.90" | ".4.91") => {
+            let one: Vec<u8> = if frames > 1 && parts.len() >= frames { parts[frame].to_vec() } else { parts.concat() };
+            let name = named.unwrap_or("JPEG");
+            let j2k = matches!(rest, Some(".4.90" | ".4.91"));
+            match by_tool(&one, if j2k { "jp2" } else { "jls" }) {
+                Ok((tw, th, samples, mut data)) => {
+                    // A JPEG 2000 tool spreads the stored bits over all 16
+                    // and lifts signed values by half the range: undone.
+                    if j2k && samples == 1 {
+                        // The codestream's own depth and sign (its SIZ
+                        // marker) say how; the elements stand in for them.
+                        let ssiz =
+                            one.windows(4).position(|m| m == [0xff, 0x4f, 0xff, 0x51]).and_then(|at| one.get(at + 42));
+                        let (p, signed) = match ssiz {
+                            Some(s) => (u32::from(s & 0x7f) + 1, s & 0x80 != 0),
+                            None => (k.int(0x0028_0101).unwrap_or(16) as u32, k.int(0x0028_0103) == Some(1)),
+                        };
+                        let p = p.clamp(1, 16);
+                        let lift = if signed { 1u16 << (p - 1) } else { 0 };
+                        for v in data.chunks_exact_mut(2) {
+                            let stored = (u16::from_le_bytes([v[0], v[1]]) >> (16 - p)).wrapping_sub(lift);
+                            v.copy_from_slice(&stored.to_le_bytes());
+                        }
+                    }
+                    if frames > 1 {
+                        doc = doc.note(format!(
+                            "frame {} of its {frames} is drawn",
+                            if parts.len() >= frames { frame + 1 } else { 1 }
+                        ));
+                    }
+                    // What the tool hands back is plain samples: bytes of
+                    // colour, or 16-bit words of grey.
+                    let mut plain =
+                        Kept { text: k.text.clone(), palette: k.palette, tables: k.tables, ..Kept::default() };
+                    plain.text.retain(|(t, _)| {
+                        !matches!(*t, 0x0028_0002 | 0x0028_0006 | 0x0028_0100) && !(samples == 3 && *t == 0x0028_0004)
+                    });
+                    plain.text.push((0x0028_0002, samples.to_string()));
+                    plain.text.push((0x0028_0100, if samples == 3 { "8" } else { "16" }.to_string()));
+                    if samples == 3 {
+                        plain.text.push((0x0028_0004, "RGB".into()));
+                        plain.text.retain(|(t, _)| *t != 0x0028_0101);
+                    }
+                    draw(
+                        doc.meta("decoded", format!("{name}, by an installed tool")),
+                        &plain,
+                        &data,
+                        true,
+                        tw,
+                        th,
+                        0,
+                        1,
+                    )
+                }
+                Err(why) => doc.note(format!("its picture is compressed ({name}): {why}")).body(Body::None),
+            }
+        }
         _ => doc
             .note(format!(
                 "its picture is compressed ({}): this reader does not decode it",
@@ -488,6 +635,27 @@ pub(crate) fn dicom(mut doc: Doc, src: &Src) -> Doc {
             ))
             .body(Body::None),
     }
+}
+
+/// A compressed frame as plain samples, by the first installed tool
+/// that decodes it: its width, height, samples a pixel, and the samples
+/// — bytes of colour, or little-endian 16-bit words of grey.
+fn by_tool(frame: &[u8], id: &str) -> Result<(usize, usize, usize, Vec<u8>), String> {
+    let dir = std::env::temp_dir().join("view-img");
+    let path = dir.join(format!("dicom-{}.{}", std::process::id(), if id == "jp2" { "j2k" } else { "jpg" }));
+    std::fs::create_dir_all(&dir)
+        .and_then(|()| std::fs::write(&path, frame))
+        .map_err(|_| "no room to decode it in".to_string())?;
+    let png = crate::img_tool::convert(&path, id);
+    _ = std::fs::remove_file(&path);
+    let img = image::load_from_memory_with_format(&png?, image::ImageFormat::Png)
+        .map_err(|_| "the tool's picture does not open".to_string())?;
+    let (w, h) = (img.width() as usize, img.height() as usize);
+    Ok(if img.color().has_color() {
+        (w, h, 3, img.into_rgb8().into_raw())
+    } else {
+        (w, h, 1, img.into_luma16().into_raw().into_iter().flat_map(u16::to_le_bytes).collect())
+    })
 }
 
 #[cfg(test)]
@@ -653,6 +821,55 @@ mod tests {
         let doc = lab::open("j2k.dcm", &b);
         assert!(matches!(doc.body, Body::None));
         assert!(doc.notes.iter().any(|n| n.contains("JPEG 2000 Lossless")), "{:?}", doc.notes);
+    }
+
+    #[test]
+    fn palettes_single_bits_and_bare_data_sets_are_drawn() {
+        let us = |n: u16| n.to_le_bytes().to_vec();
+        let picture =
+            |photometric: &[u8], bits: u16, more: Vec<(u16, u16, &'static [u8], Vec<u8>)>, pixels: Vec<u8>| {
+                let mut extra = vec![
+                    (0x28, 0x02, &b"US"[..], us(1)),
+                    (0x28, 0x04, b"CS", photometric.to_vec()),
+                    (0x28, 0x10, b"US", us(2)),
+                    (0x28, 0x11, b"US", us(4)),
+                    (0x28, 0x100, b"US", us(bits)),
+                    (0x28, 0x101, b"US", us(bits)),
+                    (0x28, 0x103, b"US", us(0)),
+                ];
+                extra.extend(more);
+                extra.push((0x7fe0, 0x10, b"OW", pixels));
+                file("1.2.840.10008.1.2.1", &extra, None)
+            };
+        // A palette of two entries: red, then blue.
+        let table = |a: u16, b: u16| [a.to_le_bytes(), b.to_le_bytes()].concat();
+        let desc = [us(2), us(0), us(16)].concat();
+        let f = picture(
+            b"PALETTE COLOR",
+            8,
+            vec![
+                (0x28, 0x1101, b"US", desc),
+                (0x28, 0x1201, b"OW", table(0xff00, 0)),
+                (0x28, 0x1202, b"OW", table(0, 0)),
+                (0x28, 0x1203, b"OW", table(0, 0xff00)),
+            ],
+            vec![0, 1, 0, 1, 1, 1, 0, 0],
+        );
+        let doc = lab::open("palette.dcm", &f);
+        assert_eq!((lab::png(&doc), lab::meta(&doc, "shown")), ((4, 2), "the picture in its palette's colours"));
+        let Body::Image { src, .. } = &doc.body else { panic!() };
+        let png = crate::util::unbase64(src.strip_prefix("data:image/png;base64,").unwrap()).unwrap();
+        let png = image::load_from_memory(&png).unwrap().into_rgb8();
+        assert_eq!((png.get_pixel(0, 0).0, png.get_pixel(1, 0).0), ([255, 0, 0], [0, 0, 255]));
+        // Single bits, the lowest of a byte first.
+        let doc = lab::open("mask.dcm", picture(b"MONOCHROME2", 1, vec![], vec![0b1010_0101, 0]));
+        assert_eq!((lab::png(&doc), lab::meta(&doc, "shown")), ((4, 2), "black 0 to white 1 (1st to 99th percentile)"));
+        // No preamble and no syntax: the elements begin at once.
+        let whole = file("1.2.840.10008.1.2.1", &[], Some(ramp(false)));
+        let meta_end = 132 + 8 + 26 + 8 + 20;
+        let doc = crate::sci::read(&crate::scratch::file("bare.dcm", &whole[meta_end..]), Some("dcm")).unwrap();
+        assert_eq!((lab::meta(&doc, "modality"), lab::png(&doc)), ("CT", (4, 3)));
+        assert!(!serde_json::to_string(&doc).unwrap().contains("DOE"));
     }
 
     #[test]

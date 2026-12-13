@@ -52,17 +52,23 @@ fn basic_start(load: u64) -> Option<&'static str> {
     })
 }
 
-/// A tokenised BASIC program listed, when its line links are sane: each
-/// line's link points past it, inside the file, until the zero link.
-fn basic(b: &[u8], load: usize) -> Option<(String, usize)> {
+/// A tokenised BASIC program listed: its text, its lines, and where
+/// the bytes after it start. A line runs to its zero byte: its link is
+/// only asked to be an address (the machine rewrites the links on
+/// loading, and many a stub before machine code carries stale ones).
+fn basic(b: &[u8]) -> Option<(String, usize, usize)> {
     let (mut at, mut text, mut lines) = (2, String::new(), 0);
     loop {
         let next = le(b, at, 2)? as usize;
         if next == 0 {
             break;
         }
-        let end = next.checked_sub(load)?.checked_add(2)?;
-        let body = b.get(at + 4..end).filter(|l| l.len() <= 256 && l.last() == Some(&0))?;
+        if next < 0x100 {
+            return None;
+        }
+        let len = b.get(at + 4..)?.iter().take(256).position(|c| *c == 0)?;
+        let end = at + 4 + len + 1;
+        let body = &b[at + 4..end];
         text.push_str(&format!("{} ", le(b, at + 2, 2)?));
         let (mut quoted, mut rem) = (false, false);
         for &c in &body[..body.len() - 1] {
@@ -90,28 +96,60 @@ fn basic(b: &[u8], load: usize) -> Option<(String, usize)> {
         lines += 1;
         at = end;
     }
-    (lines > 0).then_some((text, lines))
+    (lines > 0).then_some((text, lines, at + 2))
+}
+
+/// The three vectors a 6502 program ROM ends in (NMI, reset, IRQ), when
+/// its reset points into the ROM as it sits at the top of memory.
+fn rom_vectors(b: &[u8]) -> Option<[u64; 3]> {
+    let at = b.len().checked_sub(6)?;
+    let v = [le(b, at, 2)?, le(b, at + 2, 2)?, le(b, at + 4, 2)?];
+    let base = 0x10000u64.saturating_sub(b.len() as u64).max(0x8000);
+    (v[1] >= base).then_some(v)
 }
 
 /// A `.prg`: two bytes of load address, then the program. BASIC is
-/// listed; machine code says where it loads.
+/// listed; machine code says where it loads. A file that would not fit
+/// the memory above its load address, or a whole power of two long, is
+/// no Commodore program but a raw dump (a cartridge's program ROM).
 pub(super) fn prg(src: &Src) -> Doc {
     let (b, doc) = (&src.head[..], src.doc("prg"));
     let Some(load) = le(b, 0, 2).filter(|_| b.len() > 2) else {
         return src.bytes_view(doc.note("shorter than a load address"));
     };
     let end = load + b.len() as u64 - 3;
+    let listing = basic_start(load).and_then(|m| basic(b).map(|l| (m, l)));
+    let raw = b.len() >= 1024 && b.len().is_power_of_two() && src.size == b.len() as u64;
+    if listing.is_none() && (raw || end > 0xffff || src.size > b.len() as u64) {
+        let doc = doc.meta("kind", "raw program data: no Commodore program with a load address");
+        let doc = match rom_vectors(b).filter(|_| raw) {
+            Some([nmi, reset, irq]) => doc
+                .summary(format!("Raw PRG data · {} · 6502 ROM, reset at {}", util::size(src.size), addr(reset)))
+                .meta("reset vector", addr(reset))
+                .meta("nmi vector", addr(nmi))
+                .meta("irq vector", addr(irq)),
+            None => doc.summary(format!("Raw PRG data · {}", util::size(src.size))),
+        };
+        return src.bytes_view(doc);
+    }
     let doc = doc
         .meta("load address", addr(load))
         .meta("end address", addr(end))
         .meta("program", util::size(b.len() as u64 - 2));
-    let listing = basic_start(load).and_then(|m| basic(b, load as usize).map(|l| (m, l)));
     match listing {
-        Some((machine, (text, lines))) => doc
-            .summary(format!("Commodore program · BASIC ({machine}) · {}", util::counted(lines, "line", "lines")))
-            .meta("kind", format!("BASIC program, loads at the {machine} BASIC start"))
-            .meta("BASIC lines", lines.to_string())
-            .body(Body::Text { text, lang: None, mono: true, lines }),
+        Some((machine, (text, lines, after))) => {
+            let code = b.len().saturating_sub(after);
+            let doc = doc
+                .summary(format!("Commodore program · BASIC ({machine}) · {}", util::counted(lines, "line", "lines")))
+                .meta("kind", format!("BASIC program, loads at the {machine} BASIC start"))
+                .meta("BASIC lines", lines.to_string());
+            let doc = if code > 0 {
+                doc.meta("after the BASIC", format!("{} of machine code or data", util::size(code as u64)))
+            } else {
+                doc
+            };
+            doc.body(Body::Text { text, lang: None, mono: true, lines })
+        }
         None => doc
             .summary(format!("Commodore program · machine code at {}–{}", addr(load), addr(end)))
             .meta("kind", "machine code or data (no BASIC line links)")
@@ -538,9 +576,34 @@ mod tests {
         let (_, doc) = view("code.prg", &[0x00, 0xc0, 0xa9, 0x00, 0x60]);
         assert_eq!(doc.summary, "Commodore program · machine code at $C000–$C002");
         assert_eq!(doc.body, Body::None);
-        // A broken link is no listing.
-        let (_, doc) = view("bad.prg", &[0x01, 0x08, 0x00, 0x07, 1, 0, 0x99, 0]);
+        // A link that is no address is no listing.
+        let (_, doc) = view("bad.prg", &[0x01, 0x08, 0x07, 0x00, 1, 0, 0x99, 0]);
         assert_eq!(doc.body, Body::None);
+        // A stub before machine code, its link stale: `2024 SYS2061`,
+        // and what follows it.
+        let stub = [&[0x01, 0x08, 0x0a, 0x08, 0xe8, 0x07, 0x9e][..], b"2061\0\0\0", &[0xa9, 0x5a, 0x60]].concat();
+        let (_, doc) = view("stub.prg", &stub);
+        assert!(matches!(&doc.body, Body::Text { text, .. } if text == "2024 SYS2061\n"), "{:?}", doc.body);
+        assert_eq!(meta(&doc, "after the BASIC"), "3 B of machine code or data");
+    }
+
+    /// A program ROM dumped under the same extension is no Commodore
+    /// program: it has no load address, and says so.
+    #[test]
+    fn a_raw_program_rom_is_not_a_commodore_program() {
+        let mut rom = vec![0xeau8; 8192];
+        rom[..2].copy_from_slice(&[0xd8, 0xa2]);
+        rom[8186..].copy_from_slice(&[0xec, 0xe0, 0x00, 0xe0, 0x00, 0xe0]);
+        let (id, doc) = view("mapper.prg", &rom);
+        assert_eq!(id, "prg");
+        assert_eq!(doc.summary, "Raw PRG data \u{b7} 8.0 KB \u{b7} 6502 ROM, reset at $E000");
+        assert_eq!(meta(&doc, "nmi vector"), "$E0EC");
+        assert_eq!(meta(&doc, "load address"), "");
+        assert!(matches!(doc.body, Body::Hex { .. }), "{:?}", doc.body);
+        // One that would run past the end of memory is none either.
+        let mut over = vec![0x90u8; 3000];
+        over[..2].copy_from_slice(&[0x00, 0xfc]);
+        assert_eq!(view("over.prg", &over).1.summary, "Raw PRG data \u{b7} 2.9 KB");
     }
 
     /// A 1541 image: header and one directory sector.

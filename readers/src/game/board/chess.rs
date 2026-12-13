@@ -13,8 +13,9 @@ use crate::util;
 pub(super) struct Pos {
     sq: [u8; 64],
     white: bool,
-    /// Castling rights: `K`, `Q`, `k`, `q`.
-    castle: [bool; 4],
+    /// Castling rights, `K`, `Q`, `k`, `q`: the square of the rook that
+    /// may still castle (any file, as Chess960 starts have it).
+    castle: [Option<usize>; 4],
     /// The square a pawn just passed over.
     ep: Option<usize>,
     half: u32,
@@ -77,10 +78,25 @@ impl Pos {
             _ => return None,
         };
         let rights = fields.next().unwrap_or("-");
-        if !rights.bytes().all(|c| b"KQkq-".contains(&c)) {
-            return None;
+        // `K`/`Q` name the outermost rook on that side of the king; a
+        // file letter (Shredder-FEN, `HAha`) names its rook.
+        let mut castle = [None; 4];
+        for c in rights.bytes().filter(|c| *c != b'-') {
+            let white = c.is_ascii_uppercase();
+            let (base, rook) = if white { (0, b'R') } else { (56, b'r') };
+            let king = (base..base + 8).find(|s| sq[*s] == if white { b'K' } else { b'k' });
+            let at = match c.to_ascii_lowercase() {
+                b'k' => king.and_then(|k| (k + 1..base + 8).rev().find(|s| sq[*s] == rook)),
+                b'q' => king.and_then(|k| (base..k).find(|s| sq[*s] == rook)),
+                f @ b'a'..=b'h' => Some(base + usize::from(f - b'a')).filter(|s| sq[*s] == rook),
+                _ => return None,
+            };
+            // A right with no king or rook at home is written by some
+            // programs: it is no right, and no reason to refuse the rest.
+            if let (Some(at), Some(k)) = (at, king) {
+                castle[usize::from(!white) * 2 + usize::from(at < k)] = Some(at);
+            }
         }
-        let castle = (*b"KQkq").map(|c| rights.as_bytes().contains(&c));
         let ep = match fields.next().unwrap_or("-") {
             "-" => None,
             e => Some(square(e.as_bytes()).filter(|q| matches!(q / 8, 2 | 5))?),
@@ -114,7 +130,7 @@ impl Pos {
                 out.push('/');
             }
         }
-        let rights: String = "KQkq".chars().zip(self.castle).filter(|(_, on)| *on).map(|(c, _)| c).collect();
+        let rights = self.letters();
         format!(
             "{out} {} {} {} {} {}",
             if self.white { 'w' } else { 'b' },
@@ -125,8 +141,19 @@ impl Pos {
         )
     }
 
+    /// The rights as FEN letters: `KQkq` for rooks in the corners, the
+    /// rook's file for any other (`Hah`).
+    fn letters(&self) -> String {
+        let letter = |(i, at): (usize, &Option<usize>)| {
+            let at = (*at)?;
+            let c = if at % 8 == if i % 2 == 0 { 7 } else { 0 } { b"kq"[i % 2] } else { b'a' + (at % 8) as u8 };
+            Some(char::from(if i < 2 { c.to_ascii_uppercase() } else { c }))
+        };
+        self.castle.iter().enumerate().filter_map(letter).collect()
+    }
+
     fn rights(&self) -> String {
-        let r: String = "KQkq".chars().zip(self.castle).filter(|(_, on)| *on).map(|(c, _)| c).collect();
+        let r = self.letters();
         if r.is_empty() { "none".into() } else { r }
     }
 
@@ -225,11 +252,6 @@ impl Pos {
         if pawn && self.ep == Some(to) && from % 8 != to % 8 {
             self.sq[from / 8 * 8 + to % 8] = 0;
         }
-        if p.eq_ignore_ascii_case(&b'k') && from.abs_diff(to) == 2 {
-            let (rook_from, rook_to) = if to > from { (from + 3, from + 1) } else { (from - 4, from - 1) };
-            self.sq[rook_to] = self.sq[rook_from];
-            self.sq[rook_from] = 0;
-        }
         self.sq[to] = match promo {
             Some(q) if self.white => q.to_ascii_uppercase(),
             Some(q) => q.to_ascii_lowercase(),
@@ -237,37 +259,133 @@ impl Pos {
         };
         self.sq[from] = 0;
         self.ep = (pawn && from.abs_diff(to) == 16).then_some((from + to) / 2);
-        for (corner, right) in [(4, 0), (4, 1), (7, 0), (0, 1), (60, 2), (60, 3), (63, 2), (56, 3)] {
-            if from == corner || to == corner {
-                self.castle[right] = false;
+        for right in &mut self.castle {
+            if right.is_some_and(|rook| rook == from || rook == to) {
+                *right = None;
             }
         }
+        if p.eq_ignore_ascii_case(&b'k') {
+            self.no_castling();
+        }
         self.half = if pawn || takes { 0 } else { self.half + 1 };
+        self.turn();
+    }
+
+    /// The mover's king has moved: both its rights are gone.
+    fn no_castling(&mut self) {
+        let side = usize::from(!self.white) * 2;
+        self.castle[side] = None;
+        self.castle[side + 1] = None;
+    }
+
+    fn turn(&mut self) {
         if !self.white {
             self.full += 1;
         }
         self.white = !self.white;
     }
 
+    /// A null move (`--`, `Z0`): the turn passes.
+    fn pass(&mut self) {
+        self.ep = None;
+        self.half += 1;
+        self.turn();
+    }
+
+    /// A piece from the hand set on an empty square (Crazyhouse's
+    /// `N@f3`, `@e4`): whether it was in hand is not followed.
+    pub fn drop(&mut self, token: &str) -> Result<(), String> {
+        let t = token.trim_end_matches(['+', '#', '!', '?']);
+        let (piece, to) = t.split_once('@').ok_or("not a move")?;
+        let piece = match piece.as_bytes() {
+            [] | [b'P'] => b'P',
+            [c @ (b'N' | b'B' | b'R' | b'Q')] => *c,
+            _ => return Err("no piece is dropped so".into()),
+        };
+        let to = square(to.as_bytes()).ok_or("not a move")?;
+        if self.sq[to] != 0 {
+            return Err("the square is taken".into());
+        }
+        if piece == b'P' && matches!(to / 8, 0 | 7) {
+            return Err("no pawn is dropped on the first or last rank".into());
+        }
+        self.sq[to] = if self.white { piece } else { piece.to_ascii_lowercase() };
+        if self.checked(self.white) {
+            self.sq[to] = 0;
+            return Err("the king would stay in check".into());
+        }
+        self.ep = None;
+        self.half += 1;
+        self.turn();
+        Ok(())
+    }
+
     /// Castle on the king's (`short`) or the queen's side, when the
-    /// rights, the empty squares and the king's safe path allow it.
+    /// right, the empty squares and the king's safe path allow it: the
+    /// king ends on the g or c file, the rook on f or d, wherever they
+    /// started (Chess960).
     fn castles(&mut self, short: bool) -> Result<(), String> {
         let base = if self.white { 0 } else { 56 };
-        let right = usize::from(!self.white) * 2 + usize::from(!short);
         let (king, rook) = if self.white { (b'K', b'R') } else { (b'k', b'r') };
-        let (empty, path, rook_at): (&[usize], [usize; 3], usize) =
-            if short { (&[5, 6], [4, 5, 6], 7) } else { (&[1, 2, 3], [4, 3, 2], 0) };
-        if !self.castle[right] || self.sq[base + 4] != king || self.sq[base + rook_at] != rook {
+        let right = self.castle[usize::from(!self.white) * 2 + usize::from(!short)];
+        let king_at = (base..base + 8).find(|s| self.sq[*s] == king);
+        let (Some(rook_at), Some(king_at)) = (right.filter(|r| self.sq[*r] == rook), king_at) else {
             return Err("the right to castle there is gone".into());
-        }
-        if empty.iter().any(|s| self.sq[base + s] != 0) {
+        };
+        let (king_to, rook_to) = if short { (base + 6, base + 5) } else { (base + 2, base + 3) };
+        let span = |a: usize, b: usize| a.min(b)..=a.max(b);
+        if span(king_at, king_to).chain(span(rook_at, rook_to)).any(|s| s != king_at && s != rook_at && self.sq[s] != 0)
+        {
             return Err("a piece stands between king and rook".into());
         }
-        if path.iter().any(|s| self.attacked(base + s, !self.white)) {
+        if span(king_at, king_to).any(|s| self.attacked(s, !self.white)) {
             return Err("the king would start in, cross or enter check".into());
         }
-        self.play(base + 4, base + path[2], None);
+        self.sq[king_at] = 0;
+        self.sq[rook_at] = 0;
+        self.sq[king_to] = king;
+        self.sq[rook_to] = rook;
+        self.no_castling();
+        self.ep = None;
+        self.half += 1;
+        self.turn();
         Ok(())
+    }
+
+    /// A move written as its two squares (`g1f3`, `e7e8q`, as engines
+    /// do): `None` when the token is not of that shape or names no move
+    /// (a pawn's `e2e4` is long algebraic too, and is left to SAN).
+    fn coordinates(&mut self, t: &str) -> Option<Result<(), String>> {
+        let b = t.as_bytes();
+        let (from, to) = (square(b.get(..2)?)?, square(b.get(2..4)?)?);
+        let promo = match b.get(4..) {
+            Some([]) => None,
+            Some([c]) if b"qrbnQRBN".contains(c) => Some(c.to_ascii_uppercase()),
+            _ => return None,
+        };
+        let p = self.sq[from];
+        if !Self::own(p, self.white) {
+            return None;
+        }
+        if p.eq_ignore_ascii_case(&b'k') && promo.is_none() && from / 8 == to / 8 {
+            // Castling: the king's two steps, or the king "taking" its
+            // own rook (Chess960 engines).
+            let own_rook = Self::own(self.sq[to], self.white) && self.sq[to].eq_ignore_ascii_case(&b'r');
+            if own_rook || from.abs_diff(to) == 2 {
+                return Some(self.castles(to > from));
+            }
+        }
+        let last = if self.white { 7 } else { 0 };
+        if (p.eq_ignore_ascii_case(&b'p') && to / 8 == last) != promo.is_some() || !self.reaches(from, to) {
+            return None;
+        }
+        let mut after = self.clone();
+        after.play(from, to, promo);
+        if after.checked(self.white) {
+            return Some(Err("the king would be left in check".into()));
+        }
+        *self = after;
+        Some(Ok(()))
     }
 
     /// Play one move written in SAN (`Nbd2`, `exd6`, `O-O`, `a8=Q+`):
@@ -277,7 +395,14 @@ impl Pos {
         match t {
             "O-O" | "0-0" => return self.castles(true),
             "O-O-O" | "0-0-0" => return self.castles(false),
+            "--" | "Z0" | "0000" | "@@@@" => {
+                self.pass();
+                return Ok(());
+            }
             _ => {}
+        }
+        if let Some(done) = self.coordinates(t) {
+            return done;
         }
         let mut b: Vec<u8> = t.bytes().filter(|c| !matches!(c, b'x' | b'=' | b':' | b'-')).collect();
         let promo = match b.last() {
@@ -561,6 +686,29 @@ struct Game {
     stop: Option<String>,
     result: String,
     moved: bool,
+    rules: Rules,
+}
+
+/// What a game's `Variant` tag asks of its moves.
+#[derive(Clone, Copy, PartialEq)]
+enum Rules {
+    /// Chess's own moves (Chess960, Three-check and King of the Hill
+    /// differ in the start or the end, not in a move).
+    Chess,
+    /// Chess with pieces dropped from the hand.
+    Drops,
+    /// Other moves (Antichess, Atomic, Horde…): named, never played.
+    Other,
+}
+
+fn rules(variant: &str) -> Rules {
+    let v: String = variant.chars().filter(char::is_ascii_alphanumeric).collect::<String>().to_lowercase();
+    match v.as_str() {
+        "" | "standard" | "chess" | "normal" | "fromposition" | "chess960" | "fischerandom" | "fischerrandom"
+        | "frc" | "threecheck" | "3check" | "kingofthehill" | "koth" => Rules::Chess,
+        "crazyhouse" | "zh" | "bughouse" => Rules::Drops,
+        _ => Rules::Other,
+    }
 }
 
 impl Game {
@@ -572,6 +720,7 @@ impl Game {
             stop: None,
             result: String::new(),
             moved: false,
+            rules: Rules::Chess,
         }
     }
 
@@ -589,7 +738,20 @@ impl Game {
     }
 
     fn moves(&self) -> String {
+        if self.rules == Rules::Other {
+            return self.tag("Variant").to_string();
+        }
         util::counted(self.plies.div_ceil(2), "move", "moves")
+    }
+
+    /// Where the game stands, in words: its last position, the one
+    /// before the move that cannot be played, or why none is given.
+    fn stands(&self) -> String {
+        match &self.stop {
+            None => format!("final position {}", self.pos.fen()),
+            Some(why) if self.rules == Rules::Other => why.clone(),
+            Some(stop) => format!("{stop}; reached {}", self.pos.fen()),
+        }
     }
 
     /// One token of the move text: a move number, a result, a move.
@@ -614,13 +776,20 @@ impl Game {
             if let Some(p) = Some(self.tag("FEN")).filter(|f| !f.is_empty()).and_then(Pos::from_fen) {
                 self.pos = p;
             }
+            self.rules = rules(self.tag("Variant"));
+            if self.rules == Rules::Other {
+                self.stop =
+                    Some(format!("a game of {}: its moves follow other rules and are not played", self.tag("Variant")));
+            }
         }
         self.moved = true;
         if !play || self.stop.is_some() {
             return;
         }
         let at = format!("{}{} {tok}", self.pos.full, if self.pos.white { "." } else { "…" });
-        match self.pos.san(tok) {
+        let played =
+            if self.rules == Rules::Drops && tok.contains('@') { self.pos.drop(tok) } else { self.pos.san(tok) };
+        match played {
             Ok(()) => self.plies += 1,
             Err(why) => self.stop = Some(format!("{at} cannot be played: {why}")),
         }
@@ -706,7 +875,7 @@ pub(super) fn read_pgn(src: &Src) -> Result<Doc, String> {
     if cut {
         doc = doc.note("only the file's first 4 MB are read");
     }
-    if list.is_empty() {
+    if list.iter().all(|g| g.tags.is_empty() && g.plies == 0) {
         return Err("no game: no tag pairs and no moves".into());
     }
     if list.len() == 1 {
@@ -717,13 +886,25 @@ pub(super) fn read_pgn(src: &Src) -> Result<Doc, String> {
                 doc = doc.meta(k.to_lowercase(), g.tag(k));
             }
         }
-        doc = doc.meta("result", g.result()).meta("moves", format!("{} ({} plies)", g.moves(), g.plies));
+        if !g.tag("Variant").is_empty() {
+            doc = doc.meta("variant", g.tag("Variant"));
+        }
+        doc = doc.meta("result", g.result());
         if !g.tag("FEN").is_empty() {
             doc = doc.meta("starts from", g.tag("FEN"));
         }
-        doc = doc.meta(if g.stop.is_some() { "position reached" } else { "final position" }, g.pos.fen());
+        if g.rules == Rules::Other {
+            // No board: the start may be another too (Horde).
+            return Ok(doc.note(g.stands()));
+        }
+        doc = doc
+            .meta("moves", format!("{} ({} plies)", g.moves(), g.plies))
+            .meta(if g.stop.is_some() { "position reached" } else { "final position" }, g.pos.fen());
         if let Some(stop) = &g.stop {
             doc = doc.note(format!("{stop}; the position before it is drawn"));
+        }
+        if g.rules == Rules::Drops {
+            doc = doc.note("the pieces in hand are not shown");
         }
         return Ok(match g.pos.draw() {
             Some(body) => doc.body(body),
@@ -748,10 +929,7 @@ pub(super) fn read_pgn(src: &Src) -> Result<Doc, String> {
                 lines.push(opening.join(" · "));
             }
             lines.push(format!("{} · {}", if g.result().is_empty() { "no result" } else { g.result() }, g.moves()));
-            match &g.stop {
-                Some(stop) => lines.push(format!("{stop}; reached {}", g.pos.fen())),
-                None => lines.push(format!("final position {}", g.pos.fen())),
-            }
+            lines.push(g.stands());
             Card { kind: format!("game {}", i + 1), title: g.players(), lines }
         })
         .collect();
@@ -862,6 +1040,40 @@ mod tests {
             b"[Event \"x\"]\n[SetUp \"1\"]\n[FEN \"4k3/8/8/8/8/8/4P3/4K3 w - - 0 1\"]\n\n1. e4 Kd7 *",
         );
         assert_eq!(meta(&doc, "final position"), "8/3k4/8/8/4P3/8/8/4K3 w - - 1 2");
+    }
+
+    #[test]
+    fn variants_are_played_by_their_rules_or_named() {
+        // Chess960: the rooks castle from where they stand, and the
+        // rights are written by file.
+        let frc = "nbbrknrq/pppppppp/8/8/8/8/PPPPPPPP/NBBRKNRQ w KQkq - 0 1";
+        assert_eq!(Pos::from_fen(frc).unwrap().fen(), "nbbrknrq/pppppppp/8/8/8/8/PPPPPPPP/NBBRKNRQ w GDgd - 0 1");
+        assert_eq!(
+            after("nbbrk1rq/pppppppp/8/8/8/8/PPPPPPPP/NBBRK1RQ w KQkq - 0 1", "O-O O-O").unwrap(),
+            "nbbr1rkq/pppppppp/8/8/8/8/PPPPPPPP/NBBR1RKQ w - - 2 2"
+        );
+        assert_eq!(Pos::from_fen("4k3/8/8/8/8/8/8/1R2K1R1 w GB - 0 1").unwrap().rights(), "GB");
+        // Moves by their squares, castling as the king's two steps or
+        // onto its rook; a null move passes.
+        assert_eq!(
+            after(START, "g1f3 g8f6 g2g3 g7g6 f1g2 f8g7 e1g1 e8h8 -- Z0").unwrap(),
+            "rnbq1rk1/ppppppbp/5np1/8/8/5NP1/PPPPPPBP/RNBQ1RK1 w - - 6 6"
+        );
+        assert_eq!(after("8/P6k/8/8/8/8/8/K7 w - - 0 1", "a7a8q").unwrap(), "Q7/7k/8/8/8/8/8/K7 b - - 0 1");
+        assert!(after(START, "e2e5").is_err());
+        // Crazyhouse drops a piece; standard chess has none.
+        let zh = b"[Variant \"Crazyhouse\"]\n\n1. e4 d5 2. exd5 Qxd5 3. P@d4 @e4 *\n";
+        let (_, doc) = view("zh.pgn", zh);
+        assert_eq!(meta(&doc, "final position"), "rnb1kbnr/ppp1pppp/8/3q4/3Pp3/8/PPPP1PPP/RNBQKBNR w KQkq - 2 4");
+        assert_eq!(doc.notes, ["the pieces in hand are not shown"]);
+        let (_, doc) = view("std.pgn", &zh[24..]);
+        assert!(doc.notes[0].starts_with("3. P@d4 cannot be played"), "{:?}", doc.notes);
+        // Antichess moves are not chess moves: the game is named, and no
+        // board is drawn.
+        let (_, doc) = view("anti.pgn", b"[Variant \"Antichess\"]\n[Result \"1-0\"]\n\n1. e3 b5 2. Bxb5 1-0\n");
+        assert_eq!(doc.summary, "? \u{2013} ? \u{b7} 1-0 \u{b7} Antichess");
+        assert_eq!(doc.notes, ["a game of Antichess: its moves follow other rules and are not played"]);
+        assert_eq!(doc.body, Body::None);
     }
 
     #[test]

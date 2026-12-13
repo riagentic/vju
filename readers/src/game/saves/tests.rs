@@ -527,3 +527,52 @@ fn saves_say_who_is_in_them_and_verify_their_checks() {
     bad[0x20] ^= 1;
     assert!(said("pkmn.sav", &bad).contains("13 of 14 valid"));
 }
+
+/// Bedrock's network form: lengths and integers of variable length
+/// (zigzag for the signed), strings behind a one-byte length.
+#[test]
+fn network_nbt_and_runs_of_documents_are_trees() {
+    let state = |name: &str, facing: u8| {
+        let mut d = vec![10, 0, 8, 4];
+        d.extend(b"name");
+        d.push(name.len() as u8);
+        d.extend(name.as_bytes());
+        // An int -3 (zigzag 5), a long 300 (zigzag 600: d8 04), three ints.
+        d.extend([3, 6]);
+        d.extend(b"facing");
+        d.push(facing);
+        d.extend([4, 4]);
+        d.extend(b"tick");
+        d.extend([0xd8, 0x04, 11, 3]);
+        d.extend(b"pos");
+        d.extend([6, 2, 4, 1, 0]);
+        d
+    };
+    let one = state("minecraft:stone", 5);
+    let out = said("state.nbt", &one);
+    for want in [
+        "[nbt -> nbt] Minecraft NBT data",
+        "byte order: little-endian, lengths and integers of variable length (Bedrock's network form)",
+        "name = minecraft:stone",
+        "facing = -3",
+        "tick = 300L",
+        "pos = 3 × int",
+        "[2] = -1",
+    ] {
+        assert!(out.contains(want), "no {want:?} in\n{out}");
+    }
+    cuts("state.nbt", &one);
+    // Documents one after another: a list of them.
+    let run = [one.clone(), state("minecraft:dirt", 2), state("minecraft:sand", 0)].concat();
+    let out = said("states.nbt", &run);
+    for want in ["documents: 3", "(root) = 3 × compound", "name = minecraft:sand", "facing = 1"] {
+        assert!(out.contains(want), "no {want:?} in\n{out}");
+    }
+    cuts("states.nbt", &run);
+    // An empty compound is a document; bytes that are none are shown as
+    // bytes, not refused.
+    assert!(said("empty.nbt", &[10, 0, 0]).contains("(root) = 0 entries"));
+    let out = said("junk.nbt", &[0x90u8; 64]);
+    assert!(out.contains("! no NBT document is in it: the bytes are shown"), "{out}");
+    assert!(!out.contains("error"), "{out}");
+}

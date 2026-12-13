@@ -61,11 +61,14 @@ pub fn wad(src: &Src) -> Option<Doc> {
 }
 
 /// Whether a `PACK` head is Quake's: a directory of whole 64-byte
-/// records after the header (a git pack's big-endian version is neither).
+/// records after the header. A git pack opens with the same four
+/// letters, then its version 2 or 3 as a big-endian number: read as a
+/// directory's place that is 32 or 48 MB to the byte, and no Quake pak.
 pub fn quake_pak(h: &[u8]) -> bool {
     let (Some(at), Some(len)) = (le(h, 4, 4), le(h, 8, 4)) else { return false };
     let whole = h.len() < 1 << 20;
-    at >= 12 && len % 64 == 0 && (!whole || at + len <= h.len() as u64)
+    let git = matches!(h.get(4..8), Some([0, 0, 0, 2 | 3]));
+    !git && at >= 12 && len % 64 == 0 && (!whole || at + len <= h.len() as u64)
 }
 
 /// A `.pak`: Quake's `PACK` listed, or an Unreal pak told by its footer.
@@ -670,6 +673,10 @@ mod tests {
         assert_eq!(doc.summary, "PAK archive · Quake PACK · 2 files · 3 B");
         assert_eq!(names(&doc), ["maps/e1m1.bsp", "sound/hit.wav"]);
         assert!(!quake_pak(b"PACK\0\0\0\x02\0\0\0\x09rest"));
+        // A git pack longer than the head read, its count a multiple of 64.
+        let mut git = b"PACK\0\0\0\x02\0\0\x04\0".to_vec();
+        git.resize(1 << 20, 0x9a);
+        assert!(!quake_pak(&git));
         cuts("a.pak", &b);
         // No header and no footer: said, not guessed.
         let (_, doc) = view("b.pak", &[0x90u8; 300]);

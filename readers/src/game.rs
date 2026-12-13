@@ -59,11 +59,17 @@ pub(crate) fn text(text: &str) -> Option<(Hit, bool)> {
 }
 
 /// Read a file of the `game` family: the module that owns the format
-/// answers; a format none owns shows its first bytes.
+/// answers; a format none owns shows its first bytes. A file whose name
+/// promised a format its bytes do not carry, or whose reader found
+/// nothing of its format in it, gives way to the bytes themselves.
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
     let id = crate::format_of(path, format);
     let src = Src::open(path)?;
+    let label = registry::by_id(&id).map_or("game file", |f| f.label());
+    if !stands(&id, &src.head) {
+        return src.plain(&id, unlike(&id));
+    }
     let answer = rom::read(&id, &src)
         .or_else(|| console::read(&id, &src))
         .or_else(|| retro::read(&id, &src))
@@ -71,9 +77,36 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         .or_else(|| saves::read(&id, &src))
         .or_else(|| board::read(&id, &src));
     match answer {
-        Some(doc) => doc,
+        Some(Ok(doc)) => Ok(doc),
+        Some(Err(why)) => src.plain(&id, format!("not shown as {label}: {why}")),
         None => Ok(src.bytes_view(src.doc(&id))),
     }
+}
+
+/// Why a file named as format `id` is shown as plain bytes.
+fn unlike(id: &str) -> String {
+    let label = registry::by_id(id).map_or("game file", |f| f.label());
+    format!("its name says {label}, but its bytes carry no such header: shown as the bytes they are")
+}
+
+/// Formats whose every file opens with a signature this pack's own
+/// rules know, and whose readers would otherwise read sizes and names
+/// out of any bytes: under such a name, bytes without the signature are
+/// not that format.
+const SIGNED: &[&str] = &[
+    "psx-exe", "cso", "self", "chd", "pbp", "nro", "nso", "nsp", "xci", "wbfs", "rvz", "gc-ciso", "gcz", "gamecube",
+    "wii", "t64", "g64", "d2s", "dbpf", "bps", "ups", "aps", "tads", "wii-wad", "ps-pkg", "c64-crt",
+];
+
+/// Formats that are words: bytes that are no text are none of them.
+const WORDS: &[&str] = &["pico8", "pgn", "fen", "sgf", "pbn", "gdi", "tiled-map", "tiled-tileset", "ldtk", "cht"];
+
+/// Whether the bytes allow what the id says.
+fn stands(id: &str, head: &[u8]) -> bool {
+    if SIGNED.contains(&id) {
+        return magic(&head[..head.len().min(1 << 20)]).is_some_and(|(found, _)| found == id);
+    }
+    !WORDS.contains(&id) || crate::detect::is_text(&head[..head.len().min(64 * 1024)])
 }
 
 /// The most of a file kept in memory whole; a longer one (a disc image,
@@ -129,6 +162,28 @@ impl<'a> Src<'a> {
     pub fn doc(&self, id: &str) -> Doc {
         let fmt = registry::by_id(id).or_else(|| registry::by_id("rom")).expect("the game pack holds `rom`");
         fmt.doc(self.path).meta("size", util::size(self.size))
+    }
+
+    /// The file as what it plainly is, with `why` it is not shown as
+    /// more: its text when it is text (still under the format `id` its
+    /// name gave, as every named text opens), else the view any unknown
+    /// binary gets.
+    pub fn plain(&self, id: &str, why: String) -> Result<Doc, String> {
+        let lead = &self.head[..self.head.len().min(256 * 1024)];
+        if !lead.is_empty() && !lead.contains(&0) && std::str::from_utf8(&lead[..lead.len().min(4096)]).is_ok() {
+            let text = util::decode(lead).0;
+            let lines = text.lines().count();
+            let doc = self.doc(id).body(Body::Text { text, lang: None, mono: true, lines });
+            let doc = if self.size > lead.len() as u64 { doc.note("the first 256 KB of the text") } else { doc };
+            return Ok(doc.note(why));
+        }
+        crate::bin::read(self.path, Some("bin")).map(|doc| doc.note(why))
+    }
+
+    /// The view of a file in which the reader of `id` found no header
+    /// of its format: the bytes as they are, saying so.
+    pub fn not_a(&self, id: &str) -> Doc {
+        self.plain(id, unlike(id)).unwrap_or_else(|_| self.bytes_view(self.doc(id).note(unlike(id))))
     }
 
     /// `doc` with the file's first bytes as its body: the view of a file
@@ -433,6 +488,75 @@ mod tests {
         assert_eq!(get(&b, usize::MAX, 2), None);
         assert_eq!(ascii(b"  GAME \x01\0junk"), "GAME .");
         assert_eq!(hex(&b), "3412ff");
+    }
+
+    /// A name is a promise the bytes must keep: without its header a
+    /// file is shown as the bytes (or the text) it is, never as an
+    /// error and never with facts read out of noise.
+    #[test]
+    fn a_name_without_its_header_gives_way_to_the_bytes() {
+        let noise: Vec<u8> = (0..70_000u32).map(|i| 0x80 | (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        for name in [
+            "a.dem",
+            "a.pck",
+            "a.psx",
+            "a.cso",
+            "a.chd",
+            "a.nro",
+            "a.nso",
+            "a.xci",
+            "a.t64",
+            "a.g64",
+            "a.d2s",
+            "a.package",
+            "a.bps",
+            "a.ups",
+            "a.aps",
+            "a.gam",
+            "a.wad",
+            "a.bsp",
+            "a.mpq",
+            "a.esp",
+            "a.xbe",
+            "a.ips",
+            "a.z5",
+            "a.nbs",
+            "a.wld",
+            "a.pgn",
+            "a.sgf",
+            "a.pbn",
+            "a.fen",
+            "a.ldtk",
+            "a.tmj",
+            "a.gcm",
+            "a.wbfs",
+            "a.love",
+            "a.mcworld",
+            "a.rvz",
+            "a.gcz",
+            "a.self",
+            "a.pbp",
+            "a.nsp",
+            "a.rpa",
+            "a.uasset",
+        ] {
+            let file = crate::scratch::file(name, &noise);
+            let id = crate::detect::detect(&file).unwrap().format.id;
+            let doc = read(&file, Some(id)).unwrap_or_else(|e| panic!("{name}: an error page: {e}"));
+            if crate::registry::by_id(id).is_some_and(|f| f.family == registry::Family::Game) {
+                assert_eq!(doc.format, "bin", "{name} as {id}: {}", doc.summary);
+                assert!(
+                    doc.notes.iter().any(|n| n.contains("its bytes carry no such header")),
+                    "{name}: {:?}",
+                    doc.notes
+                );
+            }
+        }
+        // Words under a record's name are shown as words.
+        let file = crate::scratch::file("notes.pgn", b"Call the club about Thursday.\n");
+        let doc = read(&file, Some("pgn")).unwrap();
+        assert!(matches!(&doc.body, Body::Text { text, .. } if text.starts_with("Call the club")), "{}", doc.summary);
+        assert_eq!(doc.notes, ["not shown as Chess games (PGN): no game: no tag pairs and no moves"]);
     }
 
     /// Kana and full-width Latin are decoded; a kanji is said, not guessed.

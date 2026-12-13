@@ -178,10 +178,25 @@ pub fn text(text: &str) -> Option<(Hit, bool)> {
             return hit("fai", "five columns of a FASTA index");
         }
     }
-    // BED: chromosome, start < end, on every one of the first rows.
+    // A VCF with no header: position, bases, and `key=value` info.
+    if f.len() >= 8
+        && int(f[1]).is_some()
+        && residues(f[3])
+        && !f[4].is_empty()
+        && (f[7] == "." || f[7].contains('='))
+        && (f[5] == "." || f[5].parse::<f64>().is_ok())
+    {
+        return hit("vcfv", "variant rows with no header");
+    }
+    // BED: chromosome, start < end, on every one of the first rows. A
+    // chromosome named by a bare number needs tabs: columns of numbers
+    // padded with spaces are a matrix.
     let bed = |l: &str| {
         let f: Vec<&str> = l.split_whitespace().collect();
-        f.len() >= 3 && chromosome(f[0]) && matches!((int(f[1]), int(f[2])), (Some(a), Some(b)) if a <= b)
+        f.len() >= 3
+            && chromosome(f[0])
+            && (l.contains('\t') || int(f[0]).is_none())
+            && matches!((int(f[1]), int(f[2])), (Some(a), Some(b)) if a <= b)
     };
     let rows: Vec<&str> = text
         .lines()
@@ -256,6 +271,9 @@ mod tests {
             ("chr1\t100\t200\nchr2\t5\t50\n", Some("bed")),
             ("track name=x\nchr1 100 200 a\n", Some("bed")),
             ("name\t100\t200\n", None),
+            ("30   0   0 100\n10   0   0   0\n", None),
+            ("1\t100\t200\n2\t5\t50\n", Some("bed")),
+            ("1\t10010000110\t.\tG\t<DEL>\t0\t.\tSVTYPE=DEL\tPL\t0,1,45\n", Some("vcfv")),
             ("chr1\t248956422\t112\t70\t71\n", Some("fai")),
             ("#NEXUS\nbegin taxa;\n", Some("nexus")),
             ("# STOCKHOLM 1.0\n", Some("stockholm")),

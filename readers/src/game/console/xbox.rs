@@ -26,7 +26,7 @@ pub(super) fn read(id: &str, src: &Src) -> Option<Doc> {
         "stfs" => stfs(src),
         _ => return None,
     };
-    Some(view.unwrap_or_else(|| src.bytes_view(src.doc(id).note("its header is cut or does not read as this format"))))
+    Some(view.unwrap_or_else(|| src.not_a(id)))
 }
 
 /// A title id as the console shows it: two letters of the publisher

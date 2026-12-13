@@ -678,7 +678,9 @@ fn xyz(mut doc: Doc, text: &str) -> Doc {
 fn cml(mut doc: Doc, text: &str) -> Doc {
     let mut mol = Mol { implicit: true, ..Mol::default() };
     let mut ids: BTreeMap<String, usize> = BTreeMap::new();
-    let (mut molecules, mut planar, mut in_name) = (0usize, true, false);
+    // `molecules` counts those with atoms of their own; the first is
+    // the one read, `past` it nothing more is.
+    let (mut molecules, mut planar, mut in_name, mut fresh, mut past) = (0usize, true, false, false, false);
     let order_of = |o: Option<String>| match o.as_deref().map(str::trim) {
         Some("2" | "D" | "d") => 2,
         Some("3" | "T" | "t") => 3,
@@ -686,20 +688,26 @@ fn cml(mut doc: Doc, text: &str) -> Doc {
         _ => 1,
     };
     for ev in scixml::events(text) {
+        if fresh && matches!(ev, Ev::Open { name: "atom" | "atomArray", .. }) {
+            fresh = false;
+            molecules += 1;
+            past = molecules > 1;
+        }
         match ev {
             Ev::Open { name: "molecule", attrs, .. } => {
-                molecules += 1;
-                if mol.name.is_empty() {
+                fresh = true;
+                if mol.name.is_empty() && molecules == 0 {
                     mol.name = scixml::attr(attrs, "title").or_else(|| scixml::attr(attrs, "id")).unwrap_or_default();
                 }
             }
             Ev::Open { name: "name", .. } => in_name = true,
             Ev::Close("name") => in_name = false,
-            Ev::Text(t) if in_name && molecules > 0 => {
+            Ev::Text(t) if in_name && (molecules == 0 || (molecules == 1 && !fresh)) => {
                 // A name said in words is better than an id.
                 mol.name = scixml::unescape(t.trim());
                 in_name = false;
             }
+            Ev::Open { name: "atom" | "atomArray" | "bond" | "bondArray", .. } if past => {}
             Ev::Open { name: "atom", attrs, .. } => {
                 let n = |k: &str| scixml::attr_num(attrs, k);
                 let p = match (n("x2"), n("y2"), n("x3"), n("y3"), n("z3")) {
@@ -769,7 +777,7 @@ fn cml(mut doc: Doc, text: &str) -> Doc {
     if molecules > 1 {
         doc = doc
             .meta("molecules", molecules.to_string())
-            .note(format!("the atoms of all {molecules} molecules are shown together"));
+            .note(format!("the first of its {molecules} molecules is drawn"));
     }
     // Atoms with no position cannot be drawn: none of them is.
     if mol.atoms.iter().any(|a| a.p[0].is_nan()) {
@@ -1032,6 +1040,28 @@ H    1.2690  -0.7897  -0.8860
 H    2.1048   0.5103   0.0000
 H   -1.9505   0.3324   0.0000
 ";
+
+    #[test]
+    fn a_cml_of_several_molecules_draws_its_first() {
+        let mol = |id: &str, el: &str| {
+            format!(
+                "<molecule id=\"{id}\"><atomArray><atom id=\"a1\" elementType=\"{el}\" x2=\"0\" y2=\"0\"/>\
+                 <atom id=\"a2\" elementType=\"O\" x2=\"1.2\" y2=\"0\"/></atomArray>\
+                 <bondArray><bond atomRefs2=\"a1 a2\" order=\"2\"/></bondArray></molecule>"
+            )
+        };
+        let text = format!(
+            "<cml xmlns=\"http://www.xml-cml.org/schema\">{}{}{}</cml>",
+            mol("first", "C"),
+            mol("second", "N"),
+            mol("third", "S")
+        );
+        let doc = crate::sci::lab::open("three.cml", &text);
+        assert_eq!(doc.format, "cml");
+        let meta = |k| crate::sci::lab::meta(&doc, k);
+        assert_eq!((meta("molecules"), meta("name"), meta("atoms"), meta("bonds")), ("3", "first", "2 (2 heavy)", "1"));
+        assert!(doc.notes.iter().any(|n| n == "the first of its 3 molecules is drawn"), "{:?}", doc.notes);
+    }
 
     #[test]
     fn a_molfile_is_drawn_with_its_formula_and_weight() {

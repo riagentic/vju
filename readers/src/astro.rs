@@ -45,23 +45,23 @@ const CARD_CAP: usize = 5000;
 type Card = (String, String, String);
 
 /// One header-data unit.
-struct Hdu {
+pub(crate) struct Hdu {
     cards: Vec<Card>,
     /// Where its data starts, and how many bytes the header says it is.
-    data: usize,
+    pub(crate) data: usize,
     len: u64,
 }
 
 impl Hdu {
-    fn get(&self, key: &str) -> Option<&str> {
+    pub(crate) fn get(&self, key: &str) -> Option<&str> {
         self.cards.iter().find(|c| c.0 == key).map(|c| c.1.as_str())
     }
 
-    fn int(&self, key: &str) -> Option<i64> {
+    pub(crate) fn int(&self, key: &str) -> Option<i64> {
         self.get(key)?.trim().parse().ok()
     }
 
-    fn real(&self, key: &str) -> Option<f64> {
+    pub(crate) fn real(&self, key: &str) -> Option<f64> {
         self.get(key)?.trim().replace(['D', 'd'], "E").parse().ok().filter(|v: &f64| v.is_finite())
     }
 
@@ -272,11 +272,23 @@ fn fits(mut doc: Doc, src: &Src) -> Doc {
             doc = doc.meta(label, v);
         }
     }
-    if let Some((i, h)) = hdus.iter().enumerate().find(|(_, h)| h.image().is_some()) {
-        if let Some(d) = fits_image(doc.clone(), i, h, b) {
+    let tiled = |h: &Hdu| h.get("ZIMAGE").is_some_and(|z| z.trim() == "T");
+    if let Some((i, h)) = hdus.iter().enumerate().find(|(_, h)| h.image().is_some() || tiled(h)) {
+        if tiled(h) {
+            // A tile-compressed image: unpacked, then drawn as any other.
+            match crate::astro_tile::plane(h, b) {
+                Ok((w, hgt, planes, values)) => {
+                    let packing = h.get("ZCMPTYPE").unwrap_or("").trim().to_string();
+                    let doc = doc.meta("unpacked", format!("from tiles packed as {packing}"));
+                    return draw_plane(doc, i, h, w, hgt, planes, &|x, y| values[y * w + x]);
+                }
+                Err(why) => doc = doc.note(format!("HDU {}'s tile-compressed image is not drawn: {why}", i + 1)),
+            }
+        } else if let Some(d) = fits_image(doc.clone(), i, h, b) {
             return d;
+        } else {
+            doc = doc.note(format!("HDU {}'s pixels are past what was read: not drawn", i + 1));
         }
-        doc = doc.note(format!("HDU {}'s pixels are past what was read: not drawn", i + 1));
     }
     if let Some((i, h)) =
         hdus.iter().enumerate().find(|(_, h)| matches!(h.kind(), "TABLE" | "BINTABLE") && h.get("ZIMAGE").is_none())
@@ -300,7 +312,7 @@ fn fits(mut doc: Doc, src: &Src) -> Doc {
 
 /// The image of HDU `i` drawn: its first plane, north up; a single row
 /// as a line. `None` when its pixels are not in `b`.
-fn fits_image(mut doc: Doc, i: usize, h: &Hdu, b: &[u8]) -> Option<Doc> {
+fn fits_image(doc: Doc, i: usize, h: &Hdu, b: &[u8]) -> Option<Doc> {
     let (w, hgt, planes) = h.image()?;
     let bitpix = h.int("BITPIX")?;
     let unit = (bitpix.unsigned_abs() / 8) as usize;
@@ -312,6 +324,20 @@ fn fits_image(mut doc: Doc, i: usize, h: &Hdu, b: &[u8]) -> Option<Doc> {
         Some(v) if Some(v) != blank => zero + scale * v,
         _ => f64::NAN,
     };
+    Some(draw_plane(doc, i, h, w, hgt, planes, &value))
+}
+
+/// One plane of HDU `i` drawn from its values, first row at the bottom;
+/// a single row as a line over its world axis.
+fn draw_plane(
+    mut doc: Doc,
+    i: usize,
+    h: &Hdu,
+    w: usize,
+    hgt: usize,
+    planes: u64,
+    value: &dyn Fn(usize, usize) -> f64,
+) -> Doc {
     let unit_name = h.get("BUNIT").map(str::trim).filter(|u| !u.is_empty());
     let hdu = format!("HDU {}{}", i + 1, if h.name().is_empty() { String::new() } else { format!(" ({})", h.name()) });
     if planes > 1 {
@@ -335,10 +361,10 @@ fn fits_image(mut doc: Doc, i: usize, h: &Hdu, b: &[u8]) -> Option<Doc> {
             series: vec![Series::evenly("", x0, dx, (0..w).map(|x| value(x, 0)))],
             ..Chart::default()
         };
-        return Some(match chart.body() {
+        return match chart.body() {
             Some(body) => doc.summary("FITS data · a spectrum").body(body),
             None => doc.note(format!("{hdu} holds no finite value: nothing to draw")).body(Body::None),
-        });
+        };
     }
     // A huge frame is sampled before it is averaged: the picture stays
     // bounded whatever the detector's size.
@@ -351,7 +377,7 @@ fn fits_image(mut doc: Doc, i: usize, h: &Hdu, b: &[u8]) -> Option<Doc> {
         }
     }
     let Some((body, lo, hi)) = plot::grey_body(sw, sh, &values) else {
-        return Some(doc.note(format!("{hdu} holds no finite pixel: nothing to draw")).body(Body::None));
+        return doc.note(format!("{hdu} holds no finite pixel: nothing to draw")).body(Body::None);
     };
     let range = format!("{} … {}{}", num(lo), num(hi), unit_name.map(|u| format!(" {u}")).unwrap_or_default());
     doc = doc
@@ -360,11 +386,11 @@ fn fits_image(mut doc: Doc, i: usize, h: &Hdu, b: &[u8]) -> Option<Doc> {
     if k > 1 {
         doc = doc.note(format!("the picture is drawn from every {k}. pixel"));
     }
-    Some(doc.summary(format!("FITS data · {w} × {hgt} px")).body(body))
+    doc.summary(format!("FITS data · {w} × {hgt} px")).body(body)
 }
 
 /// A binary table column: its code, repeat count and byte width.
-fn bin_form(form: &str) -> Option<(char, usize, usize)> {
+pub(crate) fn bin_form(form: &str) -> Option<(char, usize, usize)> {
     let form = form.trim();
     let digits = form.bytes().take_while(u8::is_ascii_digit).count();
     let repeat: usize = if digits == 0 { 1 } else { form[..digits].parse().ok()? };
@@ -1054,6 +1080,62 @@ mod tests {
         let Body::Tree { nodes } = &doc.body else { panic!("{:?}", doc.body) };
         assert_eq!(nodes[0].label, "HDU 1");
         assert!(nodes.iter().any(|n| n.label == "COMMENT" && n.value == "made by hand"));
+    }
+
+    #[test]
+    fn a_tile_compressed_image_is_unpacked_and_drawn() {
+        use std::io::Write as _;
+        // Two rows of four 16-bit pixels, each row a gzipped tile.
+        let tiles: Vec<Vec<u8>> = [[0i16, 100, 200, 300], [400, 500, 600, 700]]
+            .iter()
+            .map(|row| {
+                let mut z = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+                z.write_all(&row.iter().flat_map(|v| v.to_be_bytes()).collect::<Vec<u8>>()).unwrap();
+                z.finish().unwrap()
+            })
+            .collect();
+        let heap: Vec<u8> = tiles.concat();
+        let mut table = Vec::new();
+        let mut at = 0u32;
+        for t in &tiles {
+            table.extend((t.len() as u32).to_be_bytes());
+            table.extend(at.to_be_bytes());
+            at += t.len() as u32;
+        }
+        table.extend(&heap);
+        let pcount = format!("PCOUNT = {}", heap.len());
+        let mut f = header(&["SIMPLE = T", "BITPIX = 8", "NAXIS = 0", "EXTEND = T"]);
+        f.extend(header(&[
+            "XTENSION= 'BINTABLE'",
+            "BITPIX = 8",
+            "NAXIS = 2",
+            "NAXIS1 = 8",
+            "NAXIS2 = 2",
+            &pcount,
+            "GCOUNT = 1",
+            "TFIELDS = 1",
+            "TTYPE1 = 'COMPRESSED_DATA'",
+            "TFORM1 = '1PB(40)'",
+            "ZIMAGE = T",
+            "ZCMPTYPE= 'GZIP_1'",
+            "ZBITPIX = 16",
+            "ZNAXIS = 2",
+            "ZNAXIS1 = 4",
+            "ZNAXIS2 = 2",
+            "BZERO = 1000",
+        ]));
+        f.extend(padded(table));
+        let doc = lab::open("tiles.fits", &f);
+        assert_eq!(lab::png(&doc), (4, 2));
+        assert_eq!(lab::meta(&doc, "unpacked"), "from tiles packed as GZIP_1");
+        assert_eq!(lab::meta(&doc, "grey scale"), "1000 … 1700 (1st to 99th percentile)");
+        // A packing this reader does not undo is named, and the cards shown.
+        let other = String::from_utf8_lossy(&f).replace("'GZIP_1'", "'HCOMP1'").into_bytes();
+        let doc = lab::open("other.fits", &other);
+        assert!(doc.notes.iter().any(|n| n.contains("HCOMP1 is not a packing")), "{:?}", doc.notes);
+        for cut in [2880 * 2, 2880 * 2 + 10, f.len() - 2870] {
+            _ = crate::sci::read(&crate::scratch::file("cut.fits", &f[..cut]), Some("fits")).unwrap();
+        }
     }
 
     #[test]

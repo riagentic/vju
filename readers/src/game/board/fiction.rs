@@ -59,7 +59,7 @@ pub(super) fn read(id: &str, src: &Src) -> Result<Doc, String> {
         "tads" => tads(src, doc),
         _ => blorb(src, doc),
     };
-    Ok(view.unwrap_or_else(|| src.bytes_view(src.doc(id).note("its header does not read as this format"))))
+    Ok(view.unwrap_or_else(|| src.not_a(id)))
 }
 
 fn zcode(src: &Src, doc: Doc) -> Option<Doc> {

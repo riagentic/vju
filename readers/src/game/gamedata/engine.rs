@@ -1175,7 +1175,7 @@ mod tests {
             ],
         );
         a[4..8].copy_from_slice(&999u32.to_be_bytes());
-        assert!(said("sharedassets0.assets", &a).contains("is cut or is not"));
+        assert!(said("sharedassets0.assets", &a).contains("its bytes carry no such header"));
     }
 
     #[test]

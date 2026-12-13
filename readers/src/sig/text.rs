@@ -353,7 +353,10 @@ mod tests {
     fn every_name_of_the_pack_finds_its_format() {
         for f in view_doc::packs::text::FORMATS {
             for ext in f.exts {
-                assert_eq!(id(&format!("a.{ext}"), "plain words\n"), f.id, ".{ext}");
+                // A man page named by its section number shows a request.
+                let numbered = f.id == "roff" && ext.bytes().all(|c| c.is_ascii_digit());
+                let words = if numbered { ".B plain words\n" } else { "plain words\n" };
+                assert_eq!(id(&format!("a.{ext}"), words), f.id, ".{ext}");
             }
         }
         for (name, want) in view_doc::packs::text::NAMES {
