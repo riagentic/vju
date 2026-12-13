@@ -1,6 +1,6 @@
 # Formats
 
-view opens **1041 formats** (1725 extensions, 131 file names) in 23 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+view opens **1076 formats** (1754 extensions, 138 file names) in 23 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
 
@@ -792,9 +792,9 @@ Text documents (Word, OpenDocument, RTF, AbiWord, DocBook) as a page with their 
 | TXTZ book | `.txtz` |
 | TCR book | `.tcr` |
 
-## Fonts (6)
+## Fonts (18)
 
-A sample drawn in the font itself (TTF, OTF, WOFF, WOFF2, collections), with its names, style, glyph count and tables. PostScript Type 1 fonts show their header.
+A sample set in the font itself (TTF, OTF, WOFF, WOFF2, collections), with its names, measures, licence, axes and instances, features, scripts and the Unicode blocks it covers. What the window's engine cannot set — a PostScript Type 1 font, a bare CFF, a bitmap font — or would set in another font (a font of symbols, of a script without Latin letters) is drawn from its own glyphs as a sheet.
 
 | format | extensions |
 |---|---|
@@ -803,24 +803,61 @@ A sample drawn in the font itself (TTF, OTF, WOFF, WOFF2, collections), with its
 | WOFF font | `.woff` |
 | WOFF2 font | `.woff2` |
 | TrueType collection | `.ttc` `.otc` |
-| PostScript font | `.pfb` `.pfa` `.pfm` |
+| PostScript font | `.pfb` `.pfa` |
+| CFF font program | `.cff` |
+| BDF bitmap font | `.bdf` by its content |
+| PCF bitmap font | `.pcf` |
+| PC Screen Font | `.psf` `.psfu` |
+| Windows bitmap font | `.fon` `.fnt` |
+| Unifont glyphs | `.hex` by its content |
+| Adobe font metrics | `.afm` `.acfm` `.amfm` |
+| Type 1 font metrics (PFM) | `.pfm` |
+| BMFont descriptor | `.fnt` by its content |
+| FIGlet font | `.flf` |
+| TOIlet font | `.tlf` |
+| Designspace document | `.designspace` |
 
-## Certificates and keys (10)
+## Certificates and keys (35)
 
-Field by field: a certificate's subject, issuer, validity, key, names and SHA-256 fingerprint; a request; a revocation list; PKCS#7 and PKCS#12 bundles; PGP packets; SSH public keys with their fingerprint. A private key says its kind and whether a passphrase locks it — never its material.
+Field by field, with fingerprints and expiry said plainly: certificates (every extension in words, a chain's links by name), requests, revocation lists, PKCS#7/CMS, PKCS#12; OpenPGP keys, signatures and messages; SSH keys, certificates, known_hosts and authorized_keys; JSON Web Keys and Tokens; the headers of encrypted containers (LUKS, KeePass, age). Nothing is verified or decrypted, and a secret — a private key, a password, a token's signature — is named and sized, never shown.
 
 | format | extensions |
 |---|---|
 | PEM file | `.pem` |
-| X.509 certificate | `.crt` `.cer` |
-| DER certificate | `.der` |
+| X.509 certificate | `.crt` `.cer` `.der` |
 | PKCS#12 bundle | `.p12` `.pfx` |
-| PEM key | `.key` by its content |
+| Key | `.key` by its content |
 | Certificate request | `.csr` |
 | Revocation list | `.crl` |
-| PKCS#7 bundle | `.p7b` `.p7c` `.p7s` `.p7m` |
+| PKCS#7 bundle | `.p7b` `.p7c` |
 | PGP data | `.asc` `.gpg` `.pgp` `.sig` |
 | SSH public key | `.pub` by its content |
+| KeePass database | `.kdbx` |
+| Java keystore | `.jks` `.keystore` |
+| CMS signature | `.p7s` |
+| CMS encrypted message | `.p7m` |
+| Java JCEKS key store | `.jceks` |
+| SSH authorized keys | by its name or content |
+| SSH known hosts | by its name or content |
+| PuTTY private key | `.ppk` |
+| SSH signature | `.sig` by its content |
+| SSH key revocation list | `.krl` |
+| GnuPG keybox | `.kbx` |
+| GnuPG trust database | by its name or content |
+| JSON Web Key | `.jwk` |
+| JSON Web Key set | `.jwks` |
+| JSON Web Token | `.jwt` `.jws` `.jwe` |
+| PASETO token | `.paseto` |
+| Signed envelope (DSSE) | `.dsse` |
+| Sigstore bundle | `.sigstore` |
+| LUKS encrypted volume | `.luks` |
+| KeePass 1 database | `.kdb` |
+| Password Safe database | `.psafe3` |
+| age encrypted file | `.age` |
+| age keys | `.txt` by its content |
+| OpenSSL encrypted file | `.enc` by its content |
+| AES Crypt file | `.aes` |
+| gocryptfs configuration | by its name or content |
 
 ## Databases (1)
 
@@ -861,7 +898,7 @@ As timed cues: each with its start, its end and its text, markup dropped and a s
 | GPAC timed text | `.ttxt` |
 | MPlayer subtitles | `.sub` by its content |
 
-## Executables and binary containers (29)
+## Executables and binary containers (27)
 
 The header's own facts (machine, version, sizes, counts), sections or streams where the format has them, else a hexdump of its first bytes.
 
@@ -893,8 +930,6 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | OneNote notebook | `.one` `.onetoc2` |
 | Flash movie | `.swf` |
 | Windows shortcut | `.lnk` |
-| KeePass database | `.kdbx` |
-| Java keystore | `.jks` `.keystore` |
 | HDF5 data | `.h5` `.hdf5` `.he5` `.nc` |
 
 ## WebAssembly (1)
@@ -1338,6 +1373,13 @@ Names that are a format by themselves, whatever their extension.
 | `level.dat` | Minecraft world data |
 | `level.dat_old` | Minecraft world data |
 | `servers.dat` | Minecraft server list |
+| `cacerts` | Java keystore |
+| `authorized_keys` | SSH authorized keys |
+| `authorized_keys2` | SSH authorized keys |
+| `known_hosts` | SSH known hosts |
+| `ssh_known_hosts` | SSH known hosts |
+| `trustdb.gpg` | GnuPG trust database |
+| `gocryptfs.conf` | gocryptfs configuration |
 | `winmail.dat` | TNEF message (winmail.dat) |
 | `todo.txt` | todo.txt tasks |
 | `done.txt` | todo.txt tasks |

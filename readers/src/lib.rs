@@ -137,6 +137,32 @@ pub mod wrap;
 pub mod xar;
 pub mod zip;
 
+// The `sec` pack's modules. Fonts: outlines and sfnt.
+pub mod cff;
+pub mod font_draw;
+pub mod type1;
+
+// Fonts: bitmap fonts and files that describe a font.
+pub mod bitmapfont;
+pub mod font_misc;
+
+// Certificates and what is built of ASN.1; key stores.
+pub mod cms;
+pub mod keystore;
+
+// OpenPGP, SSH and the other keys.
+pub mod pgp;
+pub mod sec_keys;
+pub mod sshkey;
+
+// Tokens and encrypted containers.
+pub mod cryptfs;
+pub mod sec_vault;
+pub mod token;
+
+// What those readers share.
+pub(crate) mod seckit;
+
 /// Test files: each in a folder of its own, deleted with it.
 #[cfg(test)]
 pub(crate) mod scratch {

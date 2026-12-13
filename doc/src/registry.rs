@@ -163,15 +163,20 @@ impl Family {
             ),
             Family::Font => (
                 "Fonts",
-                "A sample drawn in the font itself (TTF, OTF, WOFF, WOFF2, collections), with its names, \
-                 style, glyph count and tables. PostScript Type 1 fonts show their header.",
+"A sample set in the font itself (TTF, OTF, WOFF, WOFF2, collections), with its names, measures, \
+                 licence, axes and instances, features, scripts and the Unicode blocks it covers. What the \
+                 window's engine cannot set — a PostScript Type 1 font, a bare CFF, a bitmap font — or would \
+                 set in another font (a font of symbols, of a script without Latin letters) is drawn from \
+                 its own glyphs as a sheet.",
             ),
             Family::Cert => (
                 "Certificates and keys",
-                "Field by field: a certificate's subject, issuer, validity, key, names and SHA-256 \
-                 fingerprint; a request; a revocation list; PKCS#7 and PKCS#12 bundles; PGP packets; SSH \
-                 public keys with their fingerprint. A private key says its kind and whether a passphrase \
-                 locks it — never its material.",
+"Field by field, with fingerprints and expiry said plainly: certificates (every extension in \
+                 words, a chain's links by name), requests, revocation lists, PKCS#7/CMS, PKCS#12; OpenPGP \
+                 keys, signatures and messages; SSH keys, certificates, known_hosts and authorized_keys; \
+                 JSON Web Keys and Tokens; the headers of encrypted containers (LUKS, KeePass, age). \
+                 Nothing is verified or decrypted, and a secret — a private key, a password, a token's \
+                 signature — is named and sized, never shown.",
             ),
             Family::Sqlite => (
                 "Databases",
@@ -765,16 +770,15 @@ const CORE: &[Format] = &[
     f("woff", Family::Font, "font/woff", "WOFF font", &["woff"]),
     f("woff2", Family::Font, "font/woff2", "WOFF2 font", &["woff2"]),
     f("ttc", Family::Font, "font/collection", "TrueType collection", &["ttc", "otc"]),
-    f("pfb", Family::Font, "application/x-font-type1", "PostScript font", &["pfb", "pfa", "pfm"]),
+    f("pfb", Family::Font, "application/x-font-type1", "PostScript font", &["pfb", "pfa"]),
     // ---- certificates and keys ----
     f("pem", Family::Cert, "application/x-pem-file", "PEM file", &["pem"]),
-    f("crt", Family::Cert, "application/x-x509-ca-cert", "X.509 certificate", &["crt", "cer"]),
-    f("der", Family::Cert, "application/x-x509-ca-cert", "DER certificate", &["der"]),
+    f("crt", Family::Cert, "application/x-x509-ca-cert", "X.509 certificate", &["crt", "cer", "der"]),
     f("p12", Family::Cert, "application/x-pkcs12", "PKCS#12 bundle", &["p12", "pfx"]),
-    f("key", Family::Cert, "application/x-pem-file", "PEM key", &[]).sharing(&["key"]),
+    f("key", Family::Cert, "application/x-pem-file", "Key", &[]).sharing(&["key"]),
     f("csr", Family::Cert, "application/pkcs10", "Certificate request", &["csr"]),
     f("crl", Family::Cert, "application/pkix-crl", "Revocation list", &["crl"]),
-    f("p7b", Family::Cert, "application/x-pkcs7-certificates", "PKCS#7 bundle", &["p7b", "p7c", "p7s", "p7m"]),
+    f("p7b", Family::Cert, "application/x-pkcs7-certificates", "PKCS#7 bundle", &["p7b", "p7c"]),
     f("pgp", Family::Cert, "application/pgp-encrypted", "PGP data", &["asc", "gpg", "pgp", "sig"]),
     f("sshkey", Family::Cert, "text/plain", "SSH public key", &[]).sharing(&["pub"]),
     // ---- databases ----
@@ -834,8 +838,8 @@ const CORE: &[Format] = &[
     f("one", Family::Bin, "application/onenote", "OneNote notebook", &["one", "onetoc2"]),
     f("swf", Family::Bin, "application/x-shockwave-flash", "Flash movie", &["swf"]),
     f("lnk", Family::Bin, "application/x-ms-shortcut", "Windows shortcut", &["lnk"]),
-    f("kdbx", Family::Bin, "application/x-keepass2", "KeePass database", &["kdbx"]),
-    f("jks", Family::Bin, "application/x-java-keystore", "Java keystore", &["jks", "keystore"]),
+    f("kdbx", Family::Cert, "application/x-keepass2", "KeePass database", &["kdbx"]),
+    f("jks", Family::Cert, "application/x-java-keystore", "Java keystore", &["jks", "keystore"]),
     f("gguf", Family::Data, "application/x-gguf", "GGUF model", &["gguf"]),
     f("safetensors", Family::Data, "application/x-safetensors", "Safetensors weights", &["safetensors"]),
     f("npy", Family::Table, "application/x-npy", "NumPy array", &["npy"]),
