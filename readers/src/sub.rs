@@ -82,7 +82,8 @@ fn sniff(text: &str) -> Option<(Hit, bool)> {
     let strong = |id, why| Some(((id, why), false));
     for (lead, id, why) in [
         ("<sami", "sami", "a SAMI document"),
-        ("<window", "realtext", "a RealText window"),
+        ("<window ", "realtext", "a RealText window"),
+        ("<window>", "realtext", "a RealText window"),
         ("{qttext}", "qttext", "QuickTime text header"),
         ("scenarist_scc v1.0", "scc", "Scenarist header"),
         ("# vobsub index file", "vobsub", "VobSub index header"),

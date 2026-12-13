@@ -167,6 +167,7 @@ async fn fallback(path: String, why: String, detected: Option<Detected>) -> Resu
     // No bytes either: the file's own open-or-read failure is the reason —
     // the true one, not a util's confusion framed around it.
     let body = own_bytes(&path).await?;
+    let secret = detected.as_ref().is_some_and(|d| may_hold_secret(&d.format));
     let fmt = detected
         .as_ref()
         .and_then(|d| view_doc::registry::by_id(&d.format))
@@ -182,8 +183,16 @@ async fn fallback(path: String, why: String, detected: Option<Detected>) -> Resu
         doc.meta.push(view_doc::Meta::new("confidence", d.sure));
     }
     doc.notes.push(format!("its reader could not show it: {why}"));
-    doc.body = view_doc::Body::Unsupported { why, preview: Some(Box::new(body)) };
+    doc.body = view_doc::Body::Unsupported { why, preview: (!secret).then(|| Box::new(body)) };
+    if secret {
+        doc.notes.push(view_doc::registry::SECRET.into());
+    }
     Ok(Read { doc })
+}
+
+/// Whether a file of `format` may be a private key.
+fn may_hold_secret(format: &str) -> bool {
+    view_doc::registry::by_id(format).is_some_and(|f| f.may_hold_secret())
 }
 
 /// Fill a refusal's preview with the file's own bytes (text or hexdump):
@@ -191,6 +200,10 @@ async fn fallback(path: String, why: String, detected: Option<Detected>) -> Resu
 async fn with_preview(doc: &mut Doc, path: &str) -> Option<()> {
     let needs = matches!(&doc.body, view_doc::Body::Unsupported { preview: None, .. });
     if !needs {
+        return Some(());
+    }
+    if may_hold_secret(&doc.format) {
+        doc.notes.push(view_doc::registry::SECRET.into());
         return Some(());
     }
     if let Ok(body) = own_bytes(path).await

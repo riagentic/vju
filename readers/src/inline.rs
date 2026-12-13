@@ -73,7 +73,8 @@ pub fn read_path(path: &str) -> Result<Doc, String> {
                 .map_err(|e| format!("cannot read {}: {e}", p.display()))?;
             let mut doc = fmt.for_file(path.to_string(), name_of(p), md.len());
             doc.notes.push(format!("its reader could not show it: {why}"));
-            doc.body = Body::Unsupported { why, preview: Some(Box::new(view_doc::source::source(&head, md.len()))) };
+            let preview = (!fmt.may_hold_secret()).then(|| Box::new(view_doc::source::source(&head, md.len())));
+            doc.body = Body::Unsupported { why, preview };
             doc
         }
     };
@@ -81,9 +82,12 @@ pub fn read_path(path: &str) -> Result<Doc, String> {
     // file's own bytes under its reason.
     if let Body::Unsupported { preview, .. } = &mut doc.body
         && preview.is_none()
-        && let Some(body) = source_preview(p)
     {
-        *preview = Some(Box::new(body));
+        if fmt.may_hold_secret() {
+            doc.notes.push(registry::SECRET.into());
+        } else if let Some(body) = source_preview(p) {
+            *preview = Some(Box::new(body));
+        }
     }
     if let Some(m) = guess.mismatch() {
         doc.notes.insert(0, m);
@@ -115,10 +119,10 @@ pub fn read_bytes(name: &str, bytes: &[u8]) -> Result<Doc, String> {
                 "a browser tab reads text, code, tables, data and pictures; {} needs the desktop window",
                 fmt.label()
             );
-            core.note(why.clone()).body(Body::Unsupported {
-                why,
-                preview: Some(Box::new(view_doc::source::source(bytes, bytes.len() as u64))),
-            })
+            let secret = fmt.may_hold_secret();
+            let doc = if secret { core.note(registry::SECRET) } else { core };
+            let preview = (!secret).then(|| Box::new(view_doc::source::source(bytes, bytes.len() as u64)));
+            doc.note(why.clone()).body(Body::Unsupported { why, preview })
         }
     };
     let mut doc = doc;
@@ -220,6 +224,25 @@ mod tests {
         let Body::Unsupported { why, preview } = doc.body else { panic!("not unsupported") };
         assert_eq!(why, "encrypted PDF");
         assert!(preview.is_some(), "the source still shows");
+    }
+
+    /// A key in a browser tab, and a damaged one in the window: named,
+    /// never shown.
+    #[test]
+    fn a_key_never_shows_its_bytes() {
+        let key = b"-----BEGIN OPENSSH PRIVATE KEY-----\nMADEUPSECRETMADEUPSECRET\n-----END OPENSSH PRIVATE KEY-----\n";
+        let said = |doc: Doc| serde_json::to_string(&doc).unwrap();
+        for (name, bytes) in [
+            ("id_x", &key[..]),
+            ("a.key", &key[..60]),
+            ("a.p12", b"MADEUPSECRET\xff\x00"),
+            ("a.kdbx", b"MADEUPSECRET\xff\x00"),
+        ] {
+            let tab = said(read_bytes(name, bytes).unwrap());
+            let p = crate::scratch::file(name, bytes);
+            let window = said(read_path(&p.to_string_lossy()).unwrap());
+            assert!(!tab.contains("MADEUPSECRET") && !window.contains("MADEUPSECRET"), "{name}: {tab} {window}");
+        }
     }
 
     /// A pipe or a device never opens, and never waits: reading one would

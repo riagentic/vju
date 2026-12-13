@@ -23,6 +23,7 @@ pub fn dropped(text: &str) -> Option<String> {
 /// not a folder called `~` beside the app — and the test world's own, so a
 /// test never reaches the person's files. With no home to find, the path
 /// stands as it is — the open will say why it cannot.
+#[cfg(not(target_arch = "wasm32"))]
 fn home(path: &str) -> String {
     let Some(rest) = path.strip_prefix("~/") else { return path.to_string() };
     let h = aio::paths::user_home();
@@ -32,6 +33,12 @@ fn home(path: &str) -> String {
     let mut p = h;
     p.push(rest);
     p.to_string_lossy().into_owned()
+}
+
+/// A browser tab knows no home folder: the path stands as it is.
+#[cfg(target_arch = "wasm32")]
+fn home(path: &str) -> String {
+    path.to_string()
 }
 
 /// `%20` and its kin, byte by byte (a path keeps its UTF-8 whole).

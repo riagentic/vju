@@ -76,7 +76,11 @@ fn known((id, why): crate::sig::Hit) -> Option<(&'static str, &'static str, &'st
 fn magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
     match core_magic(m) {
         Some(core) => crate::sig::refine(core.0, m).and_then(known).or(Some(core)),
-        None => crate::sig::magic(m).and_then(known),
+        // A pack's signature may be a container too: a Git object is a
+        // zlib stream, and another pack knows it.
+        None => {
+            crate::sig::magic(m).and_then(|hit| crate::sig::refine(hit.0, m).and_then(known).or_else(|| known(hit)))
+        }
     }
 }
 
@@ -232,6 +236,18 @@ fn core_magic(m: &[u8]) -> Option<(&'static str, &'static str, &'static str)> {
             best = Some((id, mime, why));
             best_len = sig.len();
         }
+    }
+    // `#![allow(…)]` opens a Rust file: an attribute, no interpreter.
+    if m.starts_with(b"#![") {
+        best = None;
+    }
+    // A font's table count is never zero, and its first table has a name
+    // in plain letters (a GTK icon cache opens as a font does).
+    if best.map(|(id, ..)| id) == Some("ttf")
+        && m.starts_with(b"\x00\x01\x00\x00")
+        && (m.get(4..6) == Some(b"\0\0") || m.get(12..16).is_some_and(|t| !t.iter().all(|c| (0x20..0x7f).contains(c))))
+    {
+        best = None;
     }
     // `#!` names an interpreter only when it really is one; a `#` comment
     // in a text file is not a script.
@@ -534,6 +550,8 @@ fn core_textual(s: &str) -> Option<(&'static str, &'static str, &'static str, bo
         ("<!doctype svg", "svg", "image/svg+xml", false),
         ("%yaml", "yaml", "application/yaml", false),
         ("<?php", "php", "text/x-php", false),
+        // Rust's inner attribute, before any interpreter's `#!`.
+        ("#![", "rust", "text/x-rust", true),
         ("#!", "shell", "text/x-sh", false),
         ("{\\rtf", "rtf", "application/rtf", false),
         ("---\n", "yaml", "application/yaml", true),
@@ -691,7 +709,10 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
             // members did not say: an Excel binary workbook, an Apple
             // package, a wheel; a Chrome extension, a ZIP behind its own
             // header): a name that names a format of that container decides.
-            if let Some(n) = named.filter(|n| n.parent == id) {
+            // A macOS disk image opens with its first packed chunk, and
+            // says what it is only at its end.
+            let packed = |n: &Format| n.id == "dmg" && matches!(id, "bzip2" | "xz" | "lzma");
+            if let Some(n) = named.filter(|n| n.parent == id || packed(n)) {
                 return Guess {
                     format: n,
                     mime: n.mime,
@@ -823,6 +844,18 @@ fn refuted(id: &str, head: &[u8]) -> bool {
     let says = |what: &[u8]| head[..head.len().min(2048)].to_ascii_uppercase().windows(what.len()).any(|w| w == what);
     match id {
         "gpl" => says(b"LICENSE"),
+        // A signed JAR's digests are `.SF`; GIMP's tool presets `.gtp`;
+        // `COPYING.MPL` a licence; a thesaurus' index `.idx`.
+        "gds" => is_text(head),
+        "gerber" => says(b"# GIMP"),
+        "mpl2" => !head.trim_ascii_start().starts_with(b"["),
+        "vobsub" => !says(b"VOBSUB") && !says(b"TIMESTAMP:"),
+        // Fixed headers: a module's `IMPM`, and an Alias picture's two
+        // sizes, two zeros and its depth.
+        "it" => !head.starts_with(b"IMPM"),
+        "pix" => !matches!(head.get(4..10), Some([0, 0, 0, 0, 0, 24 | 8])),
+        // The spectra of a colour calibration, not SourcePawn.
+        "sourcepawn" => head.starts_with(b"SPECT"),
         "step" => head.len() > 64 && !says(b"ISO-10303") && !says(b"HEADER;"),
         // A Commodore or CPC tape has the name of a drill's program.
         "obj" | "gcode" => !is_text(head),
@@ -996,6 +1029,10 @@ mod tests {
             detect_name(&[0, 0, 1, 0, 8, 0, 9, 9, 9, 9, 0, 0, 9, 9, 9, 9, 9, 9, 1, 0, 0, 0], "a.lut").format.id,
             "bin"
         );
+        assert_eq!(detect_name(b"#![allow(unused)]\nuse std::fs;\n", "lib.rs").format.id, "rust");
+        assert_eq!(detect_name(b"\0\x01\0\0\0\0\0\x0c\0\0\0\x10\0\0\x01\x2b", "icon-theme.cache").format.id, "bin");
+        assert_eq!(detect_name(b"Signature-Version: 1.0\n", "ECLIPSE_.SF").format.id, "txt");
+        assert_eq!(detect_name(b"# GIMP tool preset\n", "a.gtp").format.id, "txt");
         assert_eq!(detect_name(b"CC(=O)Oc1ccccc1C(=O)O aspirin\n", "a.smi").format.id, "smiles");
         assert_eq!(detect_name(b"<SAMI><BODY><SYNC Start=1><P>hi", "a.smi").format.id, "sami");
         assert_eq!(detect_name(b"<!-- entities -->\n<!ENTITY a \"b\">\n", "a.ent").format.id, "txt");
@@ -1007,6 +1044,19 @@ mod tests {
         assert_eq!(detect_name(b"ISO-10303-21;\nHEADER;\n", "part.stp").format.id, "step");
         assert_ne!(detect_name(b"\x64\x86\x05\x00\x00\x00\x00\x00\xff\xfe\x00", "aes.obj").format.id, "obj");
         assert_eq!(detect_name(b"v 0 0 0\nv 1 0 0\nv 0 1 0\nf 1 2 3\n", "a.obj").format.id, "obj");
+    }
+
+    #[test]
+    fn a_git_object_and_a_disk_image_are_told_from_their_packing() {
+        use std::io::Write as _;
+        let mut z = flate2::write::ZlibEncoder::new(Vec::new(), flate2::Compression::fast());
+        z.write_all(b"blob 6\0hello\n").unwrap();
+        assert_eq!(
+            detect_name(&z.finish().unwrap(), "ce013625030ba8dba906f756967f9e9ca394464a").format.id,
+            "gitobject"
+        );
+        assert_eq!(detect_name(b"BZh91AY&SY\0\0\0\0\0\0", "Example.dmg").format.id, "dmg");
+        assert_eq!(detect_name(b"BZh91AY&SY\0\0\0\0\0\0", "Example.bin").format.id, "bzip2");
     }
 
     #[test]
@@ -1163,6 +1213,10 @@ mod tests {
     #[test]
     fn every_extension_names_its_format() {
         for f in registry::formats() {
+            // Words that a format's own rules say it cannot be.
+            if refuted(f.id, b"hello\n") {
+                continue;
+            }
             for ext in f.exts {
                 let g = detect_bytes(b"hello\n", Some(ext));
                 let want = if text_may_be(f) { f.id } else { "txt" };

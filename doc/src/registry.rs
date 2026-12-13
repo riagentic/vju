@@ -328,7 +328,17 @@ pub struct Format {
     pub shares: &'static [&'static str],
 }
 
+/// Why the bytes of a key or a certificate are not shown unasked.
+pub const SECRET: &str =
+    "its bytes are not shown: a file of this kind may hold a secret key (s shows them all the same)";
+
 impl Format {
+    /// Whether a file of this format may be a private key: a reader that
+    /// fails on one must not lead to its bytes.
+    pub fn may_hold_secret(&self) -> bool {
+        self.family == Family::Cert
+    }
+
     /// This format, as a kind of the container `parent` (see [`Format::parent`]).
     pub const fn kind_of(mut self, parent: &'static str) -> Format {
         self.parent = parent;
