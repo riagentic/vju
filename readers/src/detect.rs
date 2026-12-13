@@ -827,6 +827,18 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
     if let Some(n) = named.filter(|n| head.is_empty() || !matches!(n.parent, "doc" | "zip" | "gzip" | "sqlite")) {
         return Guess { format: n, mime: n.mime, sure: Sure::Guess, why: "its name".into(), ext, named };
     }
+    // Words in an encoding older than UTF-8 (an Italian or a Russian
+    // page): text, not bytes to dump.
+    if eight_bit_text(head) {
+        return Guess {
+            format: registry::by_id("txt").unwrap(),
+            mime: "text/plain",
+            sure: Sure::Guess,
+            why: "text in an 8-bit encoding".into(),
+            ext,
+            named,
+        };
+    }
     Guess {
         format: registry::by_id("bin").unwrap(),
         mime: "application/octet-stream",
@@ -835,6 +847,22 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
         ext,
         named,
     }
+}
+
+/// Whether bytes that are no UTF-8 are still lines of words: no control
+/// character at all, mostly letters and spaces, in lines.
+fn eight_bit_text(head: &[u8]) -> bool {
+    let lead = &head[..head.len().min(16 * 1024)];
+    let control = |c: &u8| *c < 0x20 && !matches!(c, b'\t' | b'\n' | b'\r' | 0x0c) || *c == 0x7f;
+    // Cyrillic, Greek or Thai text is mostly high letters, between plain
+    // spaces and line ends; packed bytes have neither in such number.
+    let plain = lead.iter().filter(|c| matches!(c, b' ' | b'\n' | b'a'..=b'z' | b'A'..=b'Z')).count();
+    let spaces = lead.iter().filter(|c| matches!(c, b' ' | b'\n')).count();
+    lead.len() >= 24
+        && lead.contains(&b'\n')
+        && !lead.iter().any(control)
+        && 12 * spaces >= lead.len()
+        && 8 * plain >= lead.len()
 }
 
 /// Whether the bytes deny what an extension two kinds of file share says:
@@ -1079,6 +1107,16 @@ mod tests {
         );
         assert_eq!(detect_name(b"BZh91AY&SY\0\0\0\0\0\0", "Example.dmg").format.id, "dmg");
         assert_eq!(detect_name(b"BZh91AY&SY\0\0\0\0\0\0", "Example.bin").format.id, "bzip2");
+    }
+
+    #[test]
+    fn words_in_an_old_encoding_are_text() {
+        let italian = b"Questa \xe8 la guida di Vim.\nPer continuare, premi il tasto gi\xf9.\n";
+        assert_eq!(detect_name(italian, "tutor.it").format.id, "txt");
+        assert_eq!(detect_name(italian, "LEGGIMI").format.id, "txt");
+        let noise: Vec<u8> = (0..4000u32).map(|i| (i.wrapping_mul(2_654_435_761) >> 13) as u8).collect();
+        assert_eq!(detect_name(&noise, "x").format.id, "bin");
+        assert_eq!(detect_name(&noise.iter().map(|b| b | 0x80).collect::<Vec<_>>(), "x").format.id, "bin");
     }
 
     #[test]

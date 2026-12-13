@@ -1086,7 +1086,7 @@ mod tests {
         let has = |doc: &Doc, d: usize, k: &str, v: &str| {
             assert!(doc.notes.iter().all(|n| !n.contains("does not parse")), "{:?}", doc.notes);
             let nodes = tree(doc);
-            assert!(nodes.iter().any(|n| *n == (d, k, v)), "{d} {k} {v}: {nodes:?}");
+            assert!(nodes.contains(&(d, k, v)), "{d} {k} {v}: {nodes:?}");
         };
         let ci = yaml(
             "script:\n  - |\n    set -e\n      run\n  - &a\n    name: one\n    with: 2\n  - !T\n    url: x\nlast: 1\n",

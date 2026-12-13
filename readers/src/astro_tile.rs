@@ -345,7 +345,7 @@ mod tests {
         bits += "10";
         bits += "1111";
         bits += &format!("{:016b}", 2000u16);
-        while bits.len() % 8 != 0 {
+        while !bits.len().is_multiple_of(8) {
             bits.push('0');
         }
         let mut c = vec![0u8, 100];

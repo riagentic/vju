@@ -332,7 +332,8 @@ pub fn unity_assets(src: &Src) -> Option<Doc> {
 fn asset_dir(name: &str) -> Option<&str> {
     let name = name.trim_start_matches("./");
     let (guid, _) = name.split_at_checked(32)?;
-    (guid.bytes().all(|c| c.is_ascii_hexdigit()) && name[32..].starts_with('/') || name.len() == 32).then_some(guid)
+    let folder = name.len() == 32 || name[32..].starts_with('/');
+    (folder && guid.bytes().all(|c| c.is_ascii_hexdigit())).then_some(guid)
 }
 
 /// Whether a gzip's first bytes inflate to a tar of Unity asset folders.
@@ -1208,6 +1209,15 @@ mod tests {
             ],
         );
         assert_eq!(view("kit.gz", &gz).0, "unitypackage");
+    }
+
+    /// A Rust crate whose first member's name is 32 letters long.
+    #[test]
+    fn a_unity_folder_is_hex_however_long_the_name() {
+        assert_eq!(asset_dir("dtoa-1.0.11/.cargo_vcs_info.json"), None);
+        assert!(asset_dir("./0123456789abcdef0123456789abcdef").is_some());
+        assert!(asset_dir("0123456789abcdef0123456789abcdef/asset").is_some());
+        assert_eq!(asset_dir("0123456789abcdef0123456789abcdef0"), None);
     }
 
     #[test]

@@ -649,7 +649,7 @@ mod document {
                 }
             })
             .collect::<Vec<_>>();
-        rsx! { div { class: "tree-body scroll", "data-t": "tree", {rows} } }
+        rsx! { div { class: "tree-body", "data-t": "tree", {rows} } }
     }
 
     fn archive_view(entries: Vec<Entry>, peek: Option<view_doc::Peek>) -> View {

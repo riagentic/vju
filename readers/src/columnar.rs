@@ -282,7 +282,8 @@ fn parse(b: &[u8]) -> Result<Array<'_>, String> {
         .split(',')
         .map(str::trim)
         .filter(|d| !d.is_empty())
-        .map(|d| d.parse().map_err(|_| bad("shape")))
+        // Python 2 wrote a long as `1L`.
+        .map(|d| d.trim_end_matches('L').parse().map_err(|_| bad("shape")))
         .collect::<Result<_, _>>()?;
     if shape.len() > 64 {
         return Err(bad("shape"));
@@ -501,6 +502,8 @@ mod tests {
         let h = npy("{'descr': '<f2', 'fortran_order': False, 'shape': (2,), }", &hex("003e00c0"));
         assert_eq!(table(&h).1, [["0", "1.5"], ["1", "-2.0"]]);
         // Three dimensions: each element under its index.
+        let old = npy("{'descr': '<i4', 'fortran_order': False, 'shape': (1L,), }", &[7, 0, 0, 0]);
+        assert_eq!(parse(&old).unwrap().shape, [1]);
         let t = npy("{'descr': '|u1', 'fortran_order': False, 'shape': (2, 1, 2), }", &[1, 2, 3, 4]);
         let (_, rows, _, v) = table(&t);
         assert_eq!(rows[3], ["(1, 0, 1)", "4"]);

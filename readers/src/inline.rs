@@ -349,6 +349,6 @@ mod tests {
         _ = std::fs::remove_dir_all(&dir);
         // The convertible extensions converted into media.rs's test-only
         // cache folder; that goes too, so no test leaves a mark anywhere.
-        _ = std::fs::remove_dir_all(&crate::media::test_cache_dir());
+        _ = std::fs::remove_dir_all(crate::media::test_cache_dir());
     }
 }

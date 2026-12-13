@@ -4,6 +4,70 @@ All notable changes to view are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are
 SemVer tags that match the version the built app reports.
 
+## [0.1.249] - 2026-12-13
+
+The thousand: 1107 formats now (291 before), listed in `formats.md`, and
+the old ones read better. What real files could be found were checked
+against another program: YAML against PyYAML, office files against LibreOffice,
+archives against their own tools, pictures against Pillow and ImageMagick,
+fonts against fontconfig, programs against readelf and objdump, sequences
+against Biopython, chess against python-chess. A sweep over 18,000
+installed files of 1,582 extensions found no crash and no hang. Formats
+no real file was at hand for (some consoles, Outlook messages, password
+vaults, old archivers, board and embroidery files) were checked on made
+samples only.
+
+### Added
+
+- Data and configuration: MessagePack, CBOR, BSON, Protocol Buffers,
+  pickle, property lists and many languages' own formats, as trees.
+  Parquet, Avro and ORC files show their rows, HDF5 and NetCDF files
+  their groups, datasets and attributes.
+- Office: charts drawn with their numbers, Windows metafiles (WMF, EMF)
+  as pictures, XPS page by page, comic books, the old StarOffice and
+  flat OpenDocument files; a Word 97 file's emphasis, lists and text
+  boxes; the formulas of Excel 97 and binary workbooks.
+- Archives, packages, disk and file-system images; calendars, contacts,
+  bank statements and mailboxes; camera raw, game and medical pictures.
+- CAD and 3D: shaded models in their colours and textures, circuit
+  boards, chip layouts, embroidery, G-code toolpaths.
+- Games: ROM headers with their checksums proven, discs, saves,
+  Minecraft worlds, chess and Go boards, home computers' tapes, disks
+  and screens.
+- Maps and science: tracks and shapes drawn as maps, molecules,
+  proteins, sequences, spectra, sky images, DICOM and brain volumes —
+  a patient's name and every date withheld.
+- Fonts: Type 1, CFF and bitmap fonts drawn as glyph sheets; axes,
+  features, scripts and licence. Keys, tokens and encrypted containers:
+  what they are and how they are locked.
+- Programs: what an ELF, PE or Mach-O needs, exports, was built with and
+  is hardened by; installers, disk images, firmware, crash dumps, logs.
+
+### Changed
+
+- A name gives way to the bytes: a `.p8` is a key or a PICO-8 cartridge,
+  an `.obj` a model or a compiler's object, a `.stp` a part or a script.
+- A wide table scrolls with the window: its words stay whole, its heads
+  and its scrollbar in sight.
+- The window may be 20 MB (15 MB now): it carries every reader, for when
+  its utils are missing.
+
+### Fixed
+
+- The bytes of a key or a certificate that cannot be read are no longer
+  shown as text or hexdump, in the window or in a browser tab.
+- Certificate fingerprints were wrong for some lengths (3 of 124 system
+  certificates).
+- A console's endless tune (SPC, NSF…) ran into the conversion's time
+  limit and did not play; its first five minutes do, at once.
+- Valid YAML was refused when a node began after a dash, `?` or `:`.
+- Text in an encoding older than UTF-8 (Latin-1, Cyrillic, Shift-JIS…)
+  was a hexdump unless its name was known.
+- An initrd listed only its first part; a TIFF with transparency and a
+  cut Netpbm picture showed wrong; a Rust file that opens with an
+  attribute was a shell script.
+- The browser version builds again.
+
 ## [0.1.68] - 2026-12-12
 
 The format audit: every supported format was opened from a real sample

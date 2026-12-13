@@ -6,6 +6,7 @@ html, body, #main { height: 100%; margin: 0; }
 .window {
   height: 100%;
   overflow: auto;
+  container-type: inline-size;
   font: 15px/1.5 system-ui, -apple-system, "Segoe UI", sans-serif;
   color: var(--aio-text);
   background: var(--aio-surface);
@@ -84,7 +85,11 @@ pre.code i::before {
 .code .th { color: light-dark(#0550ae, #79c0ff); font-weight: 600; }
 
 /* --- tables --- (`.cells`, never `.grid`: that name is the framework's own layout class) */
-.scroll { overflow: auto; }
+/* The window itself scrolls a wide table sideways: a box of its own would
+   keep its bar under the last row, and its heads would not stay. What
+   goes with a table stays in sight, no wider than the window. */
+.table-body, .archive-body, .sheets-body { width: fit-content; min-width: 100%; }
+.table-note, .sheet-tabs, .archive-body > .pre, .archive-body > .sub-head { position: sticky; left: 0; box-sizing: border-box; max-width: 100cqw; }
 .cells { border-collapse: collapse; width: 100%; font-size: 13px; }
 .cells th, .cells td {
   padding: 5px 10px;
@@ -92,14 +97,18 @@ pre.code i::before {
   text-align: left;
   vertical-align: top;
   white-space: pre-wrap;
-  overflow-wrap: anywhere;
+  /* A column is never narrower than its longest word (a narrow window
+     scrolls sideways), unless that word is a wall: then it breaks. */
+  overflow-wrap: break-word;
   max-width: 40ch;
 }
 .cells th {
   position: sticky;
   top: 0;
+  z-index: 1;
   background: var(--aio-surface-2);
   font-weight: 600;
+  overflow-wrap: normal;
 }
 .cells .num { width: 1%; white-space: nowrap; text-align: right; color: var(--aio-muted); font-variant-numeric: tabular-nums; }
 .cells .about { color: var(--aio-muted); white-space: nowrap; }
@@ -111,15 +120,18 @@ pre.code i::before {
 .sheets-body .sheet { flex: 1; }
 .sheet-cells th { text-align: center; color: var(--aio-muted); font-weight: 500; }
 .sheet-cells td, .sheet-cells th { border-right: 1px solid var(--aio-border); }
+.sheet-cells th.num { left: 0; z-index: 2; }
 .sheet-cells td.num { background: var(--aio-surface-2); position: sticky; left: 0; }
 .sheet-cells td.fx { box-shadow: inset 2px 0 0 var(--aio-accent-ink); cursor: help; }
 .sheet-tabs {
-  position: sticky;
+  z-index: 2;
   bottom: 0;
   display: flex;
   gap: 2px;
-  padding: 0 8px;
+  /* Room on the right for the window's own scrollbar. */
+  padding: 0 20px 0 8px;
   overflow-x: auto;
+  scrollbar-width: thin;
   background: var(--aio-surface-2);
   border-top: 1px solid var(--aio-border);
 }

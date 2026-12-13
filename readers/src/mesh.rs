@@ -60,6 +60,9 @@ fn blend(colors: &[Option<u32>], corners: &[u32]) -> Option<u32> {
     (n > 0).then(|| (sum[0] / n) << 16 | (sum[1] / n) << 8 | (sum[2] / n))
 }
 
+/// A triangle in a texture: each corner, and its place in the picture.
+type Dressed = [(u32, [f32; 2]); 3];
+
 /// A texture: the picture a surface wears, small enough that one of its
 /// pixels is what a piece of a triangle shows.
 struct Skin {
@@ -309,7 +312,7 @@ fn obj(doc: Doc, b: &[u8], path: &Path) -> Doc {
     let mut uvs: Vec<[f32; 2]> = Vec::new();
     // Faces that wear a texture: drawn last, for the pieces they are cut
     // into bring corners that are no vertices of the file's.
-    let mut dressed: Vec<(String, [(u32, [f32; 2]); 3])> = Vec::new();
+    let mut dressed: Vec<(String, Dressed)> = Vec::new();
     let mut worn: Option<String> = None;
     let (mut libs, mut missing, mut used) = (Vec::new(), Vec::new(), Vec::new());
     let (mut objects, mut groups, mut faces) = (0usize, 0usize, 0u64);

@@ -590,7 +590,7 @@ pub(crate) fn dicom(mut doc: Doc, src: &Src) -> Doc {
                         };
                         let p = p.clamp(1, 16);
                         let lift = if signed { 1u16 << (p - 1) } else { 0 };
-                        for v in data.chunks_exact_mut(2) {
+                        for v in data.as_chunks_mut::<2>().0 {
                             let stored = (u16::from_le_bytes([v[0], v[1]]) >> (16 - p)).wrapping_sub(lift);
                             v.copy_from_slice(&stored.to_le_bytes());
                         }
