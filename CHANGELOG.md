@@ -6,6 +6,10 @@ SemVer tags that match the version the built app reports.
 
 ## [Unreleased]
 
+## [0.2.40] - 2026-12-22
+
+The first release with downloads, for Linux, Windows and macOS.
+
 ### Added
 
 - Windows and macOS: tested and packaged there on every push, as on Linux.

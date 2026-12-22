@@ -53,9 +53,23 @@ a damaged file, opens as its own text or a hexdump, with the reason.
 
 ## Install
 
-vju is built from source, with Rust and
-[aio-rs](https://github.com/riagentic/aio-rs)'s `ax` tool, on Linux, Windows or
-macOS. The code also targets Android and the browser.
+Download it from the [latest release](https://github.com/riagentic/vju/releases/latest):
+
+| system | file | then |
+|---|---|---|
+| Linux (x64) | `linux-x64.tar.gz` | unpack it and run `install.sh`, or start `vju` from the folder |
+| Windows (x64) | `windows-x64.exe` | run it: it installs itself, no admin rights needed |
+| macOS, Apple chip | `macos-arm64.zip` | unpack it and drag vju to Applications |
+| macOS, Intel | `macos-x64.zip` | the same |
+
+The first start fetches the window's runtime (Electron), once. The downloads are
+not signed with a paid certificate, so Windows and macOS warn at the first
+start: on Windows choose "More info", then "Run anyway"; on a Mac allow vju
+under System Settings, Privacy & Security. On a Mac, open files from vju's own
+window (`Cmd+O`, or drop them): the Finder's "Open with" does not reach it yet.
+
+Or build it, with Rust and [aio-rs](https://github.com/riagentic/aio-rs)'s `ax`
+tool. The code also targets Android and the browser.
 
 ```sh
 cargo install --locked aio-rs-cli --version 0.8.2
@@ -65,16 +79,6 @@ git clone https://github.com/riagentic/vju
 cd vju
 ax build vju                      # makes this system's package in dist/
 ```
-
-| system | in `dist/` | then |
-|---|---|---|
-| Linux | `.tar.gz` | unpack it and run `install.sh`, or start `vju` from the folder |
-| Windows | `.exe` | run it: it installs itself |
-| macOS | `.zip` | unpack it and drag vju to Applications |
-
-The packages are not signed by a paid certificate, so Windows and macOS may ask
-before they open one the first time. On macOS, open files from vju's own window
-(`Cmd+O`, or drop them): the Finder's "Open with" does not reach it yet.
 
 Some formats use a tool when it is installed, and say so when it is not:
 
