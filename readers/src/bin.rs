@@ -66,12 +66,15 @@ fn route(id: &str, src: &Src, name: &str, path: &str) -> Option<Out> {
         "dmg" => crate::dmg::read(src),
         "exe" => crate::pe::read(src, name),
         "macho" => crate::macho::read(src),
+        "icc" => crate::icc::read(src),
+        "terminfo" => crate::terminfo::read(src),
         _ => crate::objfile::read(id, src, name)
             .or_else(|| crate::firmware::read(id, src, name))
             .or_else(|| crate::crash::read(id, src, name))
             .or_else(|| crate::osart::read(id, src, name))
             .or_else(|| crate::bytecode::read(id, src, name))
             .or_else(|| crate::gitfmt::read(id, src))
+            .or_else(|| crate::gvdb::read(id, src))
             .or_else(|| older(id, src)),
     }
 }

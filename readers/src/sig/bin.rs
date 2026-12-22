@@ -15,6 +15,9 @@ pub fn magic(head: &[u8]) -> Option<Hit> {
         .or_else(|| bytecode::magic(head))
         .or_else(|| objfile::magic(head))
         .or_else(|| crate::gitfmt::magic(head))
+        .or_else(|| crate::icc::magic(head))
+        .or_else(|| crate::terminfo::magic(head))
+        .or_else(|| crate::gvdb::magic(head))
 }
 
 /// A closer look at what the core named `id` (`zip`, `xml`, `json`,

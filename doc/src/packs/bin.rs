@@ -20,6 +20,12 @@ pub const FORMATS: &[Format] = &[
     f("gitidx", B, "application/x-git-pack-index", "Git pack index", &[]).sharing(&["idx"]),
     f("gitindex", B, "application/x-git-index", "Git index", &[]).sharing(&["bin"]),
     //
+    // ---- what a desktop system keeps beside its programs ----
+    f("terminfo", B, "application/x-terminfo", "terminfo entry", &[]).sharing(&["bin"]),
+    f("gresource", B, "application/x-gresource", "GResource bundle", &["gresource"]),
+    f("gvdb", B, "application/x-gvdb", "GVDB database", &[]).sharing(&["compiled"]),
+    f("icc", B, "application/vnd.iccprofile", "ICC colour profile", &["icc", "icm"]),
+    //
     // ---- firmware and boot images (readers/src/firmware.rs, fwimg.rs) ----
     f("ihex", B, "text/x-ihex", "Intel HEX firmware", &["hex", "ihex", "ihx"]).text(),
     f("srec", B, "text/x-srec", "Motorola S-record", &["srec", "s19", "s28", "s37", "mot"]).text(),
@@ -61,6 +67,7 @@ pub const NAMES: &[(&str, &str)] = &[
     ("btmp", "utmp"),
     ("perf.data", "perfdata"),
     // OS artifacts
+    ("gschemas.compiled", "gvdb"),
     ("thumbs.db", "thumbsdb"),
     ("ehthumbs.db", "thumbsdb"),
 ];

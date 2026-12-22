@@ -1,6 +1,6 @@
 # Formats
 
-vju opens **1150 formats** (1846 extensions, 144 file names) in 23 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+vju opens **1154 formats** (1849 extensions, 145 file names) in 23 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VJU_WRITE_FORMATS=1 cargo test -p vju-doc formats_md` rewrites it.
 
@@ -912,7 +912,7 @@ As timed cues: each with its start, its end and its text, markup dropped and a s
 | GPAC timed text | `.ttxt` |
 | MPlayer subtitles | `.sub` by its content |
 
-## Executables and binary containers (54)
+## Executables and binary containers (58)
 
 The header's own facts (machine, version, sizes, counts), sections or streams where the format has them, else a hexdump of its first bytes.
 
@@ -947,6 +947,10 @@ The header's own facts (machine, version, sizes, counts), sections or streams wh
 | Git pack | `.pack` |
 | Git pack index | `.idx` by its content |
 | Git index | `.bin` by its content |
+| terminfo entry | `.bin` by its content |
+| GResource bundle | `.gresource` |
+| GVDB database | `.compiled` by its content |
+| ICC colour profile | `.icc` `.icm` |
 | Intel HEX firmware | `.hex` `.ihex` `.ihx` |
 | Motorola S-record | `.srec` `.s19` `.s28` `.s37` `.mot` |
 | TI-TXT firmware | `.txt` by its content |
@@ -1444,6 +1448,7 @@ Names that are a format by themselves, whatever their extension.
 | `wtmp` | Login records |
 | `btmp` | Login records |
 | `perf.data` | perf profile |
+| `gschemas.compiled` | GVDB database |
 | `thumbs.db` | Windows thumbnail cache |
 | `ehthumbs.db` | Windows thumbnail cache |
 | `game.unx` | GameMaker data |
