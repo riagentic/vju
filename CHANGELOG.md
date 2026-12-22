@@ -4,6 +4,29 @@ All notable changes to view are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are
 SemVer tags that match the version the built app reports.
 
+## [Unreleased]
+
+### Added
+
+- Markdown as GitHub shows it: tables, nested and task lists,
+  strikethrough, footnotes, links to a section, and the pictures that
+  lie beside the file.
+
+### Fixed
+
+- A file handed over by a file manager's "Open with" did not open: it
+  comes as a `file://` address, which was passed over.
+- Text with a byte order mark (Excel, Windows editors) opened as plain
+  text under a note that its name lied: tables, JSON, XML, settings,
+  contacts, keys, drawings and the rest now open as they do without one,
+  in UTF-8 and UTF-16.
+- A diff lost each changed line that began with `-- ` or `++ `, and
+  counted a mailed patch's signature as a removed line. A diff without
+  git's headers names its files too.
+- A table's heads keep the letters the file has: they were all capitals.
+- A SQLite row older than one of its table's columns shows the column's
+  default. A `.db` file that is no SQLite database opens as what it is.
+
 ## [0.1.249] - 2026-12-13
 
 The thousand: 1107 formats now (291 before), listed in `formats.md`, and

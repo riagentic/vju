@@ -3,6 +3,7 @@
 //! Pure data and pure functions: no I/O, no heavy dependency.
 
 pub mod highlight;
+pub mod markdown;
 pub mod packs;
 pub mod registry;
 pub mod schema;

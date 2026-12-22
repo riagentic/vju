@@ -66,6 +66,21 @@ pub fn decode(bytes: &[u8]) -> (String, &'static str) {
     }
 }
 
+/// `%20` and its kin, byte by byte (a path keeps its UTF-8 whole).
+pub fn percent_decode(s: &str) -> String {
+    let bytes = s.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        let hit = (bytes[i] == b'%' && i + 2 < bytes.len())
+            .then(|| s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()))
+            .flatten();
+        out.push(hit.unwrap_or(bytes[i]));
+        i += if hit.is_some() { 3 } else { 1 };
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
 /// The first `cap` bytes of `text`, cut on a character boundary, and
 /// whether it was cut.
 pub fn cap_text(text: &str) -> (String, bool) {

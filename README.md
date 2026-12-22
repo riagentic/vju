@@ -100,6 +100,10 @@ XPS pages and comic books show page by page. Archives list their members:
 ZIP, TAR, RPM, deb, ISO 9660, disk and file-system images, installers and
 the old packers; some need the 7-Zip tool, and say so.
 
+**Markdown** shows as GitHub shows it: tables, task lists, footnotes,
+coloured code, the pictures beside the file. HTML inside it stays words,
+and a link opens only the web, mail or a section of the page.
+
 **Data, keys and databases.** JSON keeps its keys in the file's order;
 JSON5, JSONC and Hjson parse like it; a notebook reads as its page. A
 table finds its own delimiter. A certificate, a request, a revocation
@@ -184,8 +188,8 @@ Linux sizes of what that makes:
 
 | | release |
 |---|---|
-| the window (readers linked for the in-process fallback) | 14.6 MB |
-| the detector and all 23 utils together | 52.8 MB |
+| the window (readers linked for the in-process fallback) | 17.3 MB |
+| the detector and all 23 utils together | 52.9 MB |
 | `view-read-text` (code, config, logs) | 1.55 MB |
 
 Only the util a file needs is started, so the sum is disk, not memory or

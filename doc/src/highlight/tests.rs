@@ -405,19 +405,6 @@ fn the_page_numbers_lines_escapes_text_and_blocks_them() {
     assert_eq!(inline("a < b", "txt"), "a &lt; b");
 }
 
-#[test]
-fn markdown_is_cut_at_its_coloured_fences() {
-    let md = "# T\n\n```rust\nfn a() {}\n```\ntext\n```\nplain\n```\n~~~py\nx = 1\n~~~\n- item\n  ```js\n  no\n  ```\n```sh\nopen";
-    let pieces = fences(md);
-    assert_eq!(pieces[0], Piece::Prose("# T\n\n"));
-    assert_eq!(pieces[1], Piece::Code { lang: "rust", text: "fn a() {}\n" });
-    assert_eq!(pieces[2], Piece::Prose("text\n```\nplain\n```\n"));
-    assert_eq!(pieces[3], Piece::Code { lang: "py", text: "x = 1\n" });
-    assert!(matches!(pieces[4], Piece::Prose(p) if p.contains("```js") && p.ends_with("```sh\nopen")), "{pieces:?}");
-    assert_eq!(pieces.len(), 5);
-    assert_eq!(fences("no fence"), [Piece::Prose("no fence")]);
-}
-
 /// A 2 MB source file (about 60 000 lines) is read and made a page well
 /// inside a second, even unoptimized. `--nocapture` prints the times.
 #[test]

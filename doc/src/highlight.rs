@@ -1130,59 +1130,6 @@ pub fn inline(text: &str, lang: &str) -> String {
     out
 }
 
-/// A piece of a Markdown source: prose, or a fenced block of code in a
-/// language with a grammar.
-#[derive(Clone, Debug, PartialEq, Eq)]
-pub enum Piece<'a> {
-    Prose(&'a str),
-    Code { lang: &'a str, text: &'a str },
-}
-
-/// A Markdown source cut at its top-level code fences whose language has
-/// a grammar, so each can be coloured; the rest stays Markdown. A fence
-/// inside a list or a quote, or of an unknown language, stays in its prose.
-pub fn fences(source: &str) -> Vec<Piece<'_>> {
-    let mut out = Vec::new();
-    let mut prose = 0;
-    // An open fence: its ticks, its language (one with a grammar), where
-    // it and its text start.
-    let mut open: Option<(&str, Option<&str>, usize, usize)> = None;
-    let mut at = 0;
-    for line in source.split_inclusive('\n') {
-        let (start, end) = (at, at + line.len());
-        at = end;
-        let body = line.trim_end();
-        let lead = body.trim_start_matches(' ');
-        let ticks = &lead[..lead.len() - lead.trim_start_matches(['`', '~']).len()];
-        // At the margin only: an indented fence may be a list's.
-        let fence = body.len() == lead.len() && ticks.len() >= 3 && ticks.bytes().all(|c| c == ticks.as_bytes()[0]);
-        match open {
-            None if fence => {
-                let lang = lead[ticks.len()..].split_whitespace().next().unwrap_or("");
-                // Plain text has a grammar and no colour: it stays prose.
-                let known = lang.chars().all(|c| c.is_ascii_alphanumeric() || "+-#_.".contains(c))
-                    && self::lang(lang).is_some_and(|li| li != 0);
-                open = Some((ticks, known.then_some(lang), start, end));
-            }
-            Some((opener, lang, fence_start, text)) if fence && lead == ticks && ticks.starts_with(opener) => {
-                if let Some(lang) = lang {
-                    out.extend([
-                        Piece::Prose(&source[prose..fence_start]),
-                        Piece::Code { lang, text: &source[text..start] },
-                    ]);
-                    prose = end;
-                }
-                open = None;
-            }
-            _ => {}
-        }
-    }
-    // A fence never closed is what Markdown makes of it: left in the prose.
-    out.push(Piece::Prose(&source[prose..]));
-    out.retain(|p| !matches!(p, Piece::Prose(s) if s.trim().is_empty()));
-    out
-}
-
 #[cfg(test)]
 mod samples;
 #[cfg(test)]

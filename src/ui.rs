@@ -350,16 +350,15 @@ mod document {
     use super::*;
 
     pub fn body(doc: Doc) -> View {
-        let name = doc.name;
-        content(name, doc.body)
+        content(doc.name, doc.path, doc.body)
     }
 
     /// One body, by kind: the reader decided, the window paints.
-    fn content(name: String, body: Body) -> View {
+    fn content(name: String, path: String, body: Body) -> View {
         match body {
             Body::Text { text, lang, mono: true, .. } => code("text", &text, lang.as_deref().unwrap_or_default()),
             Body::Text { text, .. } => rsx! { pre { class: "pre prose", "data-t": "text", {text} } },
-            Body::Markdown { source } => markdown(&source),
+            Body::Markdown { source } => markdown(&source, &path),
             Body::Html { html } => rsx! {
                 iframe { class: "html", "data-t": "html", sandbox: "allow-same-origin", srcdoc: "{html}" }
             },
@@ -394,7 +393,7 @@ mod document {
                 div { class: "unsupported", "data-t": "unsupported",
                     aio::kit::EmptyState { title: rsx! { "No preview" }, description: rsx! { p { "{why}" } } }
                     if let Some(preview) = preview {
-                        {content(name, *preview)}
+                        {content(name, path, *preview)}
                     }
                 }
             },
@@ -402,26 +401,12 @@ mod document {
         }
     }
 
-    /// Markdown, its fenced code coloured: the prose between the fences
-    /// is the kit's safe Markdown, a fence the same tokens the text view
-    /// shows.
-    fn markdown(source: &str) -> View {
-        use view_doc::highlight::{Piece, fences, inline};
-        let pieces = fences(source)
-            .into_iter()
-            .enumerate()
-            .map(|(i, piece)| match piece {
-                Piece::Prose(prose) => {
-                    let source = prose.to_string();
-                    rsx! { aio::kit::Markdown { key: "{i}", source } }
-                }
-                Piece::Code { lang, text } => {
-                    let html = inline(text, lang);
-                    rsx! { pre { key: "{i}", class: "aio-md__pre", code { class: "code", dangerous_inner_html: html } } }
-                }
-            })
-            .collect::<Vec<_>>();
-        rsx! { div { class: "md", "data-t": "md", {pieces} } }
+    /// Markdown as a page (`view_doc::markdown`): what the file holds is
+    /// escaped there, so nothing in it is markup but what the page made. A
+    /// picture it names by path is the one beside `file`.
+    fn markdown(source: &str, file: &str) -> View {
+        let html = view_doc::markdown::page(source, |picture| crate::links::beside(file, picture));
+        rsx! { div { class: "aio-md md", "data-t": "md", dangerous_inner_html: html } }
     }
 
     /// A picture at its own size: the window takes the picture's size

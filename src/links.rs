@@ -3,6 +3,8 @@
 //! Both end in one place, `act!(open(path))`; what differs is only how the
 //! path is spelled (a `file://` URL from a drag, an argument from the OS).
 
+use view_doc::source::percent_decode as decode;
+
 /// A path on this machine from a drag (a `file://` URL or a plain path).
 pub fn dropped(text: &str) -> Option<String> {
     let t = text.trim();
@@ -41,27 +43,13 @@ fn home(path: &str) -> String {
     path.to_string()
 }
 
-/// `%20` and its kin, byte by byte (a path keeps its UTF-8 whole).
-fn decode(s: &str) -> String {
-    let bytes = s.as_bytes();
-    let mut out = Vec::with_capacity(bytes.len());
-    let mut i = 0;
-    while i < bytes.len() {
-        let hit = (bytes[i] == b'%' && i + 2 < bytes.len())
-            .then(|| s.get(i + 1..i + 3).and_then(|h| u8::from_str_radix(h, 16).ok()))
-            .flatten();
-        match hit {
-            Some(b) => {
-                out.push(b);
-                i += 3;
-            }
-            None => {
-                out.push(bytes[i]);
-                i += 1;
-            }
-        }
-    }
-    String::from_utf8_lossy(&out).into_owned()
+/// Where the window is served the picture `name` that the file at `file`
+/// names by its path (escaped, perhaps with a `?query`). A browser tab
+/// has no folder to look in.
+pub fn beside(file: &str, name: &str) -> Option<String> {
+    let folder = std::path::Path::new(file).parent().filter(|p| p.is_absolute())?;
+    let name = decode(name.split(['?', '#']).next()?);
+    (!name.is_empty()).then(|| view_readers::util::file_url(&folder.join(name).to_string_lossy()))
 }
 
 /// The files this launch named, from its own arguments (the runtime took
@@ -124,6 +112,13 @@ mod tests {
         let cwd = std::path::Path::new("/home/u");
         assert_eq!(absolute(cwd, "a.png"), "/home/u/a.png");
         assert_eq!(absolute(cwd, "/srv/b.png"), "/srv/b.png");
+    }
+
+    #[test]
+    fn a_picture_is_found_beside_its_page() {
+        assert_eq!(beside("/srv/a.md", "img/b%20c.png?raw=1").as_deref(), Some("aio://app/file/srv/img/b%20c.png"));
+        assert_eq!(beside("/srv/a.md", "#x"), None);
+        assert_eq!(beside("a.md", "b.png"), None, "a tab holds a name, no folder");
     }
 
     /// "Open with" in a file manager hands over a URL, a terminal a path.

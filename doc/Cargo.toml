@@ -7,3 +7,5 @@ description = "What view and its readers share: the document schema and the form
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }
+# Markdown (CommonMark and GitHub's tables, tasks, footnotes) to HTML.
+pulldown-cmark = { version = "0.13", default-features = false, features = ["html"] }
