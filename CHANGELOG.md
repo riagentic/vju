@@ -4,6 +4,12 @@ All notable changes to vju are written here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/). Versions are
 SemVer tags that match the version the built app reports.
 
+## [Unreleased]
+
+### Changed
+
+- Built on aio-rs 0.8.2, from crates.io (was 0.6.3, from git).
+
 ## [0.2.35] - 2026-12-22
 
 The first public release, under its new name: `vju`, once `view`. It opens

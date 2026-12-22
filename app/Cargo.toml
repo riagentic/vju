@@ -14,10 +14,10 @@ path = "src/main.rs"
 
 [dependencies]
 app = { package = "vju", path = ".." }
-aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.3" }
+aio = { package = "aio-rs", version = "0.8.2" }
 # No updater until aio.toml has an `[updates] url`: then ax's builds turn
 # on aio-rs-shell's `updates` themselves.
-aio-shell = { package = "aio-rs-shell", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.3", default-features = false }
+aio-shell = { package = "aio-rs-shell", version = "0.8.2", default-features = false }
 
 # The readers ride along as binaries of this package, so `ax dev` and `ax
 # test` build them beside the app (one small process per family, started

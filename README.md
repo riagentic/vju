@@ -58,7 +58,7 @@ vju is built from source, with Rust and
 tested on; the code also targets Windows, macOS, Android and the browser.
 
 ```sh
-cargo install --locked --git https://github.com/riagentic/aio-rs --tag v0.6.3 aio-rs-cli
+cargo install --locked aio-rs-cli --version 0.8.2
 ax setup                          # once per machine
 
 git clone https://github.com/riagentic/vju
