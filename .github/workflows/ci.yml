@@ -25,7 +25,7 @@ jobs:
     steps:
       - uses: actions/checkout@v5
         with:
-          fetch-depth: 0 # the version counts the commits
+          fetch-depth: 0 # a bare major.minor version counts the commits
       - if: runner.os == 'Linux'
         run: |
           sudo apt-get update

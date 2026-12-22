@@ -6,6 +6,26 @@ SemVer tags that match the version the built app reports.
 
 ## [Unreleased]
 
+## [0.2.60] - 2026-12-22
+
+### Added
+
+- 47 formats, 1,154 in all:
+  - data: Arrow and Feather, MATLAB, SPSS, Stata, SAS transport, R objects
+    and workspaces, ONNX, PyTorch, and NetCDF as a format of its own;
+  - biology: Clustal, Stockholm, PHYLIP, NEXUS, MSF, PIR, MAF and XMFA
+    alignments, sequencer traces, SFF, nib, BCF, CRAM, BAM, CSI and tabix
+    indexes, PSL, GFA, chains, HHsuite, DSSP, gene annotations;
+  - chemistry: reactions, ChemDraw XML, KET, Maestro;
+  - medicine and astronomy: FreeSurfer, Philips and AFNI volumes, TrackVis
+    and MRtrix streamlines, GIFTI, ECSV;
+  - system: ICC colour profiles, terminfo, GResource and GVDB.
+
+### Fixed
+
+- A science file that is not what its name says shows its own text or bytes
+  with the reason, not an empty page.
+
 ## [0.2.40] - 2026-12-22
 
 The first release with downloads, for Linux, Windows and macOS.

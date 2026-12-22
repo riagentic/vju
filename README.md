@@ -1,6 +1,6 @@
 # vju
 
-**One window. Any file.** vju opens 1,107 file formats and shows nothing but
+**One window. Any file.** vju opens 1,154 file formats and shows nothing but
 the file: a picture as a picture, a table as a table, a 3D model as a model,
 an archive as its members. When a file's name lies, vju reads it as what it
 really is.
@@ -51,10 +51,10 @@ vju               # then Ctrl+O, or drop a file on the window
 | **Office and books** | Word, Excel, PowerPoint (new and 97), OpenDocument, RTF, PDF, EPUB, comics |
 | **Pictures** | what a browser shows, plus RAW, PSD, XCF, TIFF, HEIC, EXR and many old systems' |
 | **Sound and video** | what a browser plays; the rest through ffmpeg; subtitles, playlists, tracker modules |
-| **Data** | JSON, YAML, TOML, CSV, SQLite, Parquet, Avro, ORC, HDF5, NumPy, pickle (never run) |
+| **Data** | JSON, YAML, TOML, CSV, SQLite, Parquet, Arrow, HDF5, NumPy, MATLAB, SPSS, Stata, R, ONNX; PyTorch and pickle (never run) |
 | **3D, CAD and boards** | STL, OBJ, glTF, 3MF, DXF, G-code, Gerber, KiCad, GDSII |
 | **Archives and disks** | ZIP, TAR, RAR, 7z, ISO, RPM, deb, disk and file-system images |
-| **Science and maps** | GPX, shapefiles, molecules, sequences, FITS, DICOM (patient names withheld) |
+| **Science and maps** | GPX, shapefiles, molecules, reactions, sequences and alignments, FITS, DICOM (patient names withheld) |
 | **Programs** | ELF, PE, Mach-O, Java, WebAssembly, firmware, crash dumps, Git objects |
 | **Keys and mail** | certificates, SSH and PGP keys (private parts never shown), mailboxes, Outlook files |
 | **Games** | ROMs, saves, Minecraft worlds, chess and Go games |
