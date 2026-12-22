@@ -404,7 +404,7 @@ fn cache_file(
     // A copy another build made is not this decoder's picture.
     let build = std::env::current_exe().and_then(std::fs::metadata).ok();
     build.map(|b| (b.len(), b.modified().ok())).hash(&mut h);
-    let dir = std::env::temp_dir().join("vju-img");
+    let dir = util::cache_dir("img");
     let out = dir.join(format!("{:016x}.{ext}", h.finish()));
     // A regular file with data in it is a copy; anything else — a planted
     // symlink above all — is made afresh.

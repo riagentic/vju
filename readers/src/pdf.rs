@@ -149,7 +149,7 @@ fn rendered(path: &Path, pages: usize) -> Option<Vec<(Option<String>, String)>> 
     let md = std::fs::metadata(path).ok()?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (std::path::absolute(path).ok()?, md.len(), md.modified().ok()).hash(&mut h);
-    let root = std::env::temp_dir().join("vju-pdf");
+    let root = util::cache_dir("pdf");
     let dir = root.join(format!("{:016x}", h.finish()));
     let mut images = cached_pages(&dir);
     if images.is_empty() {
@@ -226,7 +226,7 @@ fn pdftotext(path: &Path) -> Option<Vec<String>> {
     use std::time::{Duration, Instant};
     let deadline = Instant::now() + Duration::from_secs(10);
     let budget = Duration::from_secs(10);
-    let log = std::env::temp_dir().join(format!("vju-pdftotext-{}.log", std::process::id()));
+    let log = util::cache_dir("tool").join(format!("pdftotext-{}.log", std::process::id()));
     let mut cmd = std::process::Command::new("pdftotext");
     cmd.args(["-layout", "-enc", "UTF-8"]).arg(path).arg("-").stdin(std::process::Stdio::null());
     if let Ok(file) = std::fs::File::create(&log) {

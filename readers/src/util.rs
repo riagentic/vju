@@ -163,6 +163,27 @@ pub fn private(path: &Path, dir: bool) {
 #[cfg(not(unix))]
 pub fn private(_path: &Path, _dir: bool) {}
 
+/// The person's own folder for what the readers make of kind `name`,
+/// made when missing and closed to others: `$XDG_CACHE_HOME/vju/<name>`
+/// (`%LOCALAPPDATA%` on Windows). Never the shared temp folder while there
+/// is a home: a folder another user made there first is theirs to read.
+pub fn cache_dir(name: &str) -> std::path::PathBuf {
+    let var = |v: &str| std::env::var_os(v).map(std::path::PathBuf::from).filter(|p| p.is_absolute());
+    let base = if cfg!(test) {
+        None // a test never writes into the person's cache
+    } else if cfg!(windows) {
+        var("LOCALAPPDATA")
+    } else {
+        // aio-ok(paths): a released util's cache; readers link no aio runtime to ask for a home.
+        var("XDG_CACHE_HOME").or_else(|| var("HOME").map(|h| h.join(".cache")))
+    };
+    let dir = base.unwrap_or_else(std::env::temp_dir).join("vju").join(name);
+    if std::fs::create_dir_all(&dir).is_ok() {
+        private(&dir, true);
+    }
+    dir
+}
+
 /// Keep `dir` under `max` bytes: its oldest entries go first, never `keep`
 /// (a file, or a folder holding it). An entry is a file, or a folder
 /// counted by what it holds inside and as recent as its newest file.

@@ -58,7 +58,7 @@ fn postscript_page(path: &Path, head: &[u8]) -> Option<Body> {
     let md = std::fs::metadata(path).ok()?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (std::path::absolute(path).ok()?, md.len(), md.modified().ok()).hash(&mut h);
-    let dir = std::env::temp_dir().join("vju-ps");
+    let dir = util::cache_dir("ps");
     let out = dir.join(format!("{:016x}.png", h.finish()));
     // A regular file with data in it is a copy; anything else — a planted
     // symlink above all — is made afresh.

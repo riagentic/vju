@@ -94,7 +94,7 @@ fn cache_dir(path: &Path) -> Option<(PathBuf, PathBuf)> {
     let md = std::fs::metadata(path).ok()?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (std::path::absolute(path).ok()?, md.len(), md.modified().ok()).hash(&mut h);
-    let root = std::env::temp_dir().join("vju-comic");
+    let root = util::cache_dir("comic");
     Some((root.join(format!("{:016x}", h.finish())), root))
 }
 

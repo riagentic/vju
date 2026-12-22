@@ -499,22 +499,14 @@ fn cache_dir() -> PathBuf {
     test_cache_dir()
 }
 
-/// `$XDG_CACHE_HOME/vju-media` (`%LOCALAPPDATA%` on Windows): somewhere a
+/// `$XDG_CACHE_HOME/vju/media` (`%LOCALAPPDATA%` on Windows): somewhere a
 /// converted film can live between opens. `VJU_MEDIA_CACHE` overrides it.
 #[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
 fn cache_dir() -> PathBuf {
     if let Some(dir) = std::env::var_os("VJU_MEDIA_CACHE") {
         return PathBuf::from(dir);
     }
-    let base = if cfg!(windows) {
-        std::env::var_os("LOCALAPPDATA").map(PathBuf::from)
-    } else {
-        // aio-ok(paths): a released util's media cache.
-        let xdg = std::env::var_os("XDG_CACHE_HOME").map(PathBuf::from);
-        // aio-ok(paths): the same; readers links no aio runtime to ask for a home.
-        xdg.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
-    };
-    base.unwrap_or_else(std::env::temp_dir).join("vju-media")
+    util::cache_dir("media")
 }
 
 /// The folder test builds convert into; removed once the audit is done.

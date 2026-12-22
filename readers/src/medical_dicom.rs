@@ -641,7 +641,7 @@ pub(crate) fn dicom(mut doc: Doc, src: &Src) -> Doc {
 /// that decodes it: its width, height, samples a pixel, and the samples
 /// — bytes of colour, or little-endian 16-bit words of grey.
 fn by_tool(frame: &[u8], id: &str) -> Result<(usize, usize, usize, Vec<u8>), String> {
-    let dir = std::env::temp_dir().join("vju-img");
+    let dir = crate::util::cache_dir("img");
     let path = dir.join(format!("dicom-{}.{}", std::process::id(), if id == "jp2" { "j2k" } else { "jpg" }));
     std::fs::create_dir_all(&dir)
         .and_then(|()| std::fs::write(&path, frame))
