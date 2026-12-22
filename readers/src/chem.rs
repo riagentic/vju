@@ -285,7 +285,7 @@ const DRAW_CAP: usize = 1500;
 
 /// `doc` with the molecule's facts, and its drawing — or, for one too
 /// big to draw or without coordinates, its atoms as a table.
-fn show(mut doc: Doc, mol: &Mol) -> Doc {
+pub(crate) fn show(mut doc: Doc, mol: &Mol) -> Doc {
     let (formula, weight) = mol.formula();
     if !mol.name.trim().is_empty() {
         doc = doc.meta("name", mol.name.trim());

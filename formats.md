@@ -1,6 +1,6 @@
 # Formats
 
-vju opens **1117 formats** (1798 extensions, 144 file names) in 23 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+vju opens **1150 formats** (1846 extensions, 144 file names) in 23 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VJU_WRITE_FORMATS=1 cargo test -p vju-doc formats_md` rewrites it.
 
@@ -1058,7 +1058,7 @@ As a map drawn from the file's own shapes — points, lines and areas on a grati
 | Coordinate system | `.prj` |
 | World file | `.tfw` `.pgw` `.jgw` `.gfw` `.bpw`, and `.wld` by its content |
 
-## Science (38)
+## Science (71)
 
 What the file measures or describes, read from its own records. A protein or nucleic acid (PDB, mmCIF) is drawn as its backbone, one colour a chain, with its title, method, resolution and chains. A molecule (Molfile, SDF, MOL2, XYZ, CML) is drawn as a chemist draws it — a skeletal formula from its atoms and bonds — with its formula and weight; an SDF of many structures is a table of them with their data fields. A JCAMP-DX spectrum is drawn as a plot with its axes; a CIF says its cell and symmetry and lists its atom sites. Sequences (FASTA, FASTQ, 2bit, GenBank, EMBL), alignments (SAM, BAM), variants (VCF), intervals and features (BED, GFF, GTF) are tables of their records with the file's totals: lengths, N50, GC content, quality encoding, mapped reads, kinds of variant. A Newick file is its tree. SMILES, InChI, PQR, GROMACS and Mascot peak lists are tables. A FITS file lists its HDUs and draws its first image in grey between its 1st and 99th percentiles (a spectrum as a line), else shows its first table; a VOTable is its first table, a ROOT file its keys, a set of orbital elements one row a satellite with its period and altitudes. A DICOM file says how its picture was made and draws it (plain, run-length packed or baseline JPEG); a NIfTI, Analyze, NRRD or MetaImage volume is drawn by its three middle slices; an EDF or BDF recording as its traces, a lane a signal. What names a patient, a study or a place, and every date, is never shown: the view says it is withheld. A gzipped file opens as what it holds.
 
@@ -1079,6 +1079,28 @@ What the file measures or describes, read from its own records. A protein or nuc
 | Newick tree | `.nwk` `.newick` `.tre` `.tree`, and `.txt` by its content |
 | PDB structure | `.pdb` `.ent`, and `.txt` `.gz` by its content |
 | mmCIF structure | `.mmcif` `.mcif`, and `.cif` `.gz` by its content |
+| Clustal alignment | `.aln` `.clustal` `.clw`, and `.txt` by its content |
+| Stockholm alignment | `.sth` `.sto` `.stk`, and `.txt` by its content |
+| PHYLIP alignment | `.phy` `.phylip`, and `.txt` `.dat` by its content |
+| NEXUS data | `.nex` `.nxs` `.nexus`, and `.txt` by its content |
+| GCG MSF alignment | `.msf`, and `.txt` by its content |
+| NBRF/PIR sequences | `.pir`, and `.txt` by its content |
+| Multiple alignment (MAF) | `.maf`, and `.txt` by its content |
+| Mauve alignment (XMFA) | `.xmfa`, and `.txt` by its content |
+| Sequencer trace (ABIF) | `.ab1` `.abi` `.fsa` |
+| 454 flowgram reads (SFF) | `.sff`, and `.gz` by its content |
+| nib sequence | `.nib` |
+| BCF variants | `.bcf`, and `.gz` by its content |
+| CRAM alignments | `.cram` |
+| BAM index | `.bai` |
+| CSI index | `.csi`, and `.gz` by its content |
+| Tabix index | `.tbi`, and `.gz` by its content |
+| BLAT alignments (PSL) | `.psl` `.pslx`, and `.txt` `.csv` `.tsv` by its content |
+| Assembly graph (GFA) | `.gfa` `.gfa2`, and `.txt` by its content |
+| Genome alignment chains | `.chain`, and `.txt` by its content |
+| HHsuite search result | `.hhr`, and `.txt` by its content |
+| DSSP secondary structure | `.dssp`, and `.txt` by its content |
+| Gene Ontology annotations | `.gaf` `.gpa` `.gpad`, and `.txt` by its content |
 | MDL Molfile | `.mol`, and `.txt` by its content |
 | SDF structures | `.sdf` `.sd`, and `.txt` by its content |
 | Tripos MOL2 | `.mol2` |
@@ -1091,6 +1113,10 @@ What the file measures or describes, read from its own records. A protein or nuc
 | CIF crystal structure | `.cif`, and `.txt` by its content |
 | JCAMP-DX spectrum | `.jdx` `.dx` `.jcamp` `.jcm`, and `.txt` by its content |
 | Mascot peak list | `.mgf`, and `.txt` by its content |
+| MDL reaction | `.rxn`, and `.txt` by its content |
+| ChemDraw XML sketch | `.cdxml`, and `.xml` by its content |
+| Indigo KET sketch | `.ket`, and `.json` by its content |
+| Maestro structure | `.mae` `.maegz`, and `.gz` by its content |
 | DICOM image | `.dcm` `.dicom` |
 | NIfTI volume | `.nii`, and `.hdr` `.gz` by its content |
 | Analyze 7.5 volume | `.hdr` by its content |
@@ -1098,9 +1124,16 @@ What the file measures or describes, read from its own records. A protein or nuc
 | MetaImage volume | `.mha` `.mhd` |
 | EDF biosignal recording | `.edf` |
 | BDF biosignal recording | `.bdf` |
+| FreeSurfer volume | `.mgh` `.mgz`, and `.gz` by its content |
+| Philips PAR/REC volume | `.par` |
+| AFNI volume | `.head` |
+| TrackVis streamlines | `.trk` |
+| MRtrix streamlines | `.tck` |
+| GIFTI surface | `.gii` |
 | FITS data | `.fits` `.fts`, and `.fit` `.gz` by its content |
 | VOTable | `.vot` `.votable`, and `.xml` by its content |
 | ROOT file | `.root` |
+| ECSV table | `.ecsv`, and `.txt` `.csv` by its content |
 | Orbital elements (TLE) | `.tle`, and `.txt` by its content |
 
 ## Games and emulation (149)

@@ -71,6 +71,34 @@ pub const FORMATS: &[Format] = &[
         .sharing(&["txt"]),
     f("pdb", Family::Sci, "chemical/x-pdb", "PDB structure", &["pdb", "ent"]).text().sharing(&["txt", "gz"]),
     f("mmcif", Family::Sci, "chemical/x-mmcif", "mmCIF structure", &["mmcif", "mcif"]).text().sharing(&["cif", "gz"]),
+    f("clustal", Family::Sci, "text/x-clustal", "Clustal alignment", &["aln", "clustal", "clw"])
+        .text()
+        .sharing(&["txt"]),
+    f("stockholm", Family::Sci, "text/x-stockholm", "Stockholm alignment", &["sth", "sto", "stk"])
+        .text()
+        .sharing(&["txt"]),
+    f("phylip", Family::Sci, "text/x-phylip", "PHYLIP alignment", &["phy", "phylip"]).text().sharing(&["txt", "dat"]),
+    f("nexus", Family::Sci, "text/x-nexus", "NEXUS data", &["nex", "nxs", "nexus"]).text().sharing(&["txt"]),
+    f("msf", Family::Sci, "text/x-msf", "GCG MSF alignment", &["msf"]).text().sharing(&["txt"]),
+    f("pir", Family::Sci, "text/x-pir", "NBRF/PIR sequences", &["pir"]).text().sharing(&["txt"]),
+    f("maf", Family::Sci, "text/x-maf", "Multiple alignment (MAF)", &["maf"]).text().sharing(&["txt"]),
+    f("xmfa", Family::Sci, "text/x-xmfa", "Mauve alignment (XMFA)", &["xmfa"]).text().sharing(&["txt"]),
+    f("ab1", Family::Sci, "application/x-abif", "Sequencer trace (ABIF)", &["ab1", "abi", "fsa"]),
+    f("sff", Family::Sci, "application/x-sff", "454 flowgram reads (SFF)", &["sff"]).sharing(&["gz"]),
+    f("nib", Family::Sci, "application/x-nib", "nib sequence", &["nib"]),
+    f("bcf", Family::Sci, "application/x-bcf", "BCF variants", &["bcf"]).sharing(&["gz"]),
+    f("cram", Family::Sci, "application/x-cram", "CRAM alignments", &["cram"]),
+    f("bai", Family::Sci, "application/x-bam-index", "BAM index", &["bai"]),
+    f("csi", Family::Sci, "application/x-csi", "CSI index", &["csi"]).sharing(&["gz"]),
+    f("tbi", Family::Sci, "application/x-tabix", "Tabix index", &["tbi"]).sharing(&["gz"]),
+    f("psl", Family::Sci, "text/x-psl", "BLAT alignments (PSL)", &["psl", "pslx"])
+        .text()
+        .sharing(&["txt", "csv", "tsv"]),
+    f("gfa", Family::Sci, "text/x-gfa", "Assembly graph (GFA)", &["gfa", "gfa2"]).text().sharing(&["txt"]),
+    f("chain", Family::Sci, "text/x-ucsc-chain", "Genome alignment chains", &["chain"]).text().sharing(&["txt"]),
+    f("hhr", Family::Sci, "text/x-hhr", "HHsuite search result", &["hhr"]).text().sharing(&["txt"]),
+    f("dssp", Family::Sci, "text/x-dssp", "DSSP secondary structure", &["dssp"]).text().sharing(&["txt"]),
+    f("gaf", Family::Sci, "text/x-gaf", "Gene Ontology annotations", &["gaf", "gpa", "gpad"]).text().sharing(&["txt"]),
     // ---- chemistry ----
     f("mol", Family::Sci, "chemical/x-mdl-molfile", "MDL Molfile", &["mol"]).text().sharing(&["txt"]),
     f("sdf", Family::Sci, "chemical/x-mdl-sdfile", "SDF structures", &["sdf", "sd"]).text().sharing(&["txt"]),
@@ -86,6 +114,10 @@ pub const FORMATS: &[Format] = &[
         .text()
         .sharing(&["txt"]),
     f("mgf", Family::Sci, "text/plain", "Mascot peak list", &["mgf"]).text().sharing(&["txt"]),
+    f("rxn", Family::Sci, "chemical/x-mdl-rxnfile", "MDL reaction", &["rxn"]).text().sharing(&["txt"]),
+    f("cdxml", Family::Sci, "chemical/x-cdxml", "ChemDraw XML sketch", &["cdxml"]).kind_of("xml").sharing(&["xml"]),
+    f("ket", Family::Sci, "chemical/x-indigo-ket", "Indigo KET sketch", &["ket"]).kind_of("json").sharing(&["json"]),
+    f("mae", Family::Sci, "chemical/x-maestro", "Maestro structure", &["mae", "maegz"]).text().sharing(&["gz"]),
     // ---- medicine ----
     f("dcm", Family::Sci, "application/dicom", "DICOM image", &["dcm", "dicom"]),
     f("nifti", Family::Sci, "application/x-nifti", "NIfTI volume", &["nii"]).sharing(&["hdr", "gz"]),
@@ -94,12 +126,19 @@ pub const FORMATS: &[Format] = &[
     f("metaimage", Family::Sci, "application/x-metaimage", "MetaImage volume", &["mha", "mhd"]),
     f("edf", Family::Sci, "application/x-edf", "EDF biosignal recording", &["edf"]),
     f("bdf", Family::Sci, "application/x-bdf", "BDF biosignal recording", &["bdf"]),
+    f("mgh", Family::Sci, "application/x-mgh", "FreeSurfer volume", &["mgh", "mgz"]).sharing(&["gz"]),
+    f("parrec", Family::Sci, "text/plain", "Philips PAR/REC volume", &["par"]).text(),
+    f("afni", Family::Sci, "text/plain", "AFNI volume", &["head"]).text(),
+    f("trk", Family::Sci, "application/x-trackvis", "TrackVis streamlines", &["trk"]),
+    f("tck", Family::Sci, "application/x-mrtrix-tracks", "MRtrix streamlines", &["tck"]),
+    f("gifti", Family::Sci, "application/x-gifti+xml", "GIFTI surface", &["gii"]).kind_of("xml"),
     // ---- astronomy and physics ----
     f("fits", Family::Sci, "application/fits", "FITS data", &["fits", "fts"]).sharing(&["fit", "gz"]),
     f("votable", Family::Sci, "application/x-votable+xml", "VOTable", &["vot", "votable"])
         .kind_of("xml")
         .sharing(&["xml"]),
     f("root", Family::Sci, "application/x-root", "ROOT file", &["root"]),
+    f("ecsv", Family::Sci, "text/x-ecsv", "ECSV table", &["ecsv"]).text().sharing(&["txt", "csv"]),
     f("tle", Family::Sci, "text/plain", "Orbital elements (TLE)", &["tle"]).text().sharing(&["txt"]),
 ];
 

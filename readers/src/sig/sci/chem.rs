@@ -14,14 +14,19 @@ pub fn xml(root: &str, text: &str) -> Option<Hit> {
     let cml = text.contains("xml-cml.org");
     match root {
         "cml" => Some(("cml", "a CML document")),
+        "CDXML" => Some(("cdxml", "a CDXML root element")),
         "molecule" | "list" if cml => Some(("cml", "a CML document")),
         _ => None,
     }
 }
 
 /// A JSON document's first 64 KB.
-pub fn json(_text: &str) -> Option<Hit> {
-    None
+pub fn json(text: &str) -> Option<Hit> {
+    // Indigo KET: a root of nodes that refer to molecules.
+    (text.contains("\"root\"")
+        && text.contains("\"nodes\"")
+        && (text.contains("\"$ref\"") || text.contains("\"molecule\"")))
+    .then_some(("ket", "a KET root of nodes"))
 }
 
 /// A ZIP, by its members' names.
@@ -42,6 +47,12 @@ fn xyz_atom(line: &str) -> bool {
 pub fn text(text: &str) -> Option<(Hit, bool)> {
     let mut lines = text.lines();
     let first = lines.next()?.trim_end();
+    if first.starts_with("$RXN") {
+        return Some((("rxn", "its $RXN line"), false));
+    }
+    if first.starts_with('{') && text.get(..text.len().min(200)).is_some_and(|t| t.contains("s_m_m2io_version")) {
+        return Some((("mae", "a Maestro version block"), false));
+    }
     // A Molfile's fourth line counts its atoms and bonds and names its
     // version (the three lines before it may be empty, and trimmed away).
     if text.lines().take(4).any(|l| (l.ends_with("V2000") || l.ends_with("V3000")) && crate::chem::counts(l).is_some())

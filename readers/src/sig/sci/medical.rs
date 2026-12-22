@@ -13,6 +13,26 @@ pub fn magic(head: &[u8]) -> Option<Hit> {
     if starts(head, 0, b"ObjectType") || starts(head, 0, b"NDims") {
         return metaimage(&String::from_utf8_lossy(&head[..head.len().min(4096)]));
     }
+    if starts(head, 0, b"mrtrix tracks") {
+        return Some(("tck", "MRtrix tracks header"));
+    }
+    // TrackVis: its name, and its header's size at the header's end.
+    if starts(head, 0, b"TRACK\0")
+        && (rd::u32(head, 996, true) == Some(1000) || rd::u32(head, 996, false) == Some(1000))
+    {
+        return Some(("trk", "TrackVis header"));
+    }
+    // FreeSurfer MGH: version 1, three sizes and a frame count that fit
+    // in 16 bits, a known type, a flag that is 0 or 1 — big-endian.
+    let be = |i: usize| rd::u32(head, 4 * i, false);
+    if be(0) == Some(1)
+        && (1..=4).all(|i| be(i).is_some_and(|n| (1..=65_535).contains(&n)))
+        && be(5).is_some_and(|t| matches!(t, 0 | 1 | 3 | 4))
+        && rd::u16(head, 28, false).is_some_and(|f| f <= 1)
+        && head.len() >= 284
+    {
+        return Some(("mgh", "FreeSurfer MGH header"));
+    }
     if starts(head, 0, b"\xffBIOSEMI") {
         return Some(("bdf", "BioSemi header"));
     }
@@ -51,8 +71,8 @@ pub fn magic(head: &[u8]) -> Option<Hit> {
 }
 
 /// An XML document, by its root element's local name.
-pub fn xml(_root: &str, _text: &str) -> Option<Hit> {
-    None
+pub fn xml(root: &str, _text: &str) -> Option<Hit> {
+    (root == "GIFTI").then_some(("gifti", "a GIFTI root element"))
 }
 
 /// A JSON document's first 64 KB.
@@ -68,6 +88,22 @@ pub fn zip(_names: &[&str]) -> Option<Hit> {
 /// Plain text (its first 64 KB, leading white space trimmed). `true`
 /// marks a weak lead, one a named text format outranks.
 pub fn text(text: &str) -> Option<(Hit, bool)> {
+    if text.starts_with("# === DATA DESCRIPTION FILE") {
+        return Some((("parrec", "Philips data description header"), false));
+    }
+    if text.starts_with("mrtrix tracks") {
+        return Some((("tck", "MRtrix tracks header"), false));
+    }
+    // AFNI: attributes of a type, a name and a count.
+    let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
+    if let (Some(a), Some(b), Some(c)) = (lines.next(), lines.next(), lines.next())
+        && a.starts_with("type")
+        && a.ends_with("-attribute")
+        && b.starts_with("name")
+        && c.starts_with("count")
+    {
+        return Some((("afni", "AFNI attributes: type, name, count"), false));
+    }
     if text.starts_with("NRRD000") {
         return Some((("nrrd", "NRRD magic"), false));
     }

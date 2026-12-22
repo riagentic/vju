@@ -140,8 +140,14 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         Some(match id {
             id if crate::astro::IDS.contains(&id) => crate::astro::view(id, doc, src),
             id if crate::bio::IDS.contains(&id) => crate::bio::view(id, doc, src),
+            id if crate::bio_msa::IDS.contains(&id) => crate::bio_msa::view(id, doc, src),
+            id if crate::bio_more::IDS.contains(&id) => crate::bio_more::view(id, doc, src),
+            id if crate::bio_tab::IDS.contains(&id) => crate::bio_tab::view(id, doc, src),
+            id if crate::bio_trace::IDS.contains(&id) => crate::bio_trace::view(id, doc, src),
             id if crate::chem::IDS.contains(&id) => crate::chem::view(id, doc, src),
+            id if crate::chem_more::IDS.contains(&id) => crate::chem_more::view(id, doc, src),
             id if crate::medical::IDS.contains(&id) => crate::medical::view(id, doc, src),
+            id if crate::medical_more::IDS.contains(&id) => crate::medical_more::view(id, doc, src),
             _ => return None,
         })
     })

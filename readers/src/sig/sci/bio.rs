@@ -13,6 +13,16 @@ pub fn magic(head: &[u8]) -> Option<Hit> {
         Some(("cram", "CRAM header"))
     } else if starts(head, 0, b"ABIF") && head.len() >= 34 {
         Some(("ab1", "ABIF header"))
+    } else if starts(head, 0, b"BAI\x01") {
+        Some(("bai", "BAM index header"))
+    } else if starts(head, 0, b"CSI\x01") {
+        Some(("csi", "CSI index header"))
+    } else if starts(head, 0, b"TBI\x01") {
+        Some(("tbi", "tabix index header"))
+    } else if starts(head, 0, b".sff\0\0\0\x01") {
+        Some(("sff", "SFF header"))
+    } else if starts(head, 0, b"\x3a\x3d\xe9\x6b") || starts(head, 0, b"\x6b\xe9\x3d\x3a") {
+        Some(("nib", "nib signature"))
     } else if starts(head, 0, b".scf") && head.len() >= 128 {
         Some(("scf", "SCF header"))
     } else if (starts(head, 0, b"\x43\x27\x41\x1a") || starts(head, 0, b"\x1a\x41\x27\x43")) && starts(head, 4, &[0; 4])
@@ -81,8 +91,52 @@ pub fn text(text: &str) -> Option<(Hit, bool)> {
     if first.starts_with("# STOCKHOLM 1.") {
         return hit("stockholm", "its # STOCKHOLM line");
     }
-    if first.starts_with("CLUSTAL") || first.starts_with("MUSCLE") && lower.contains("multiple sequence alignment") {
+    if ["CLUSTAL", "PROBCONS", "MSAPROBS", "Kalign"].iter().any(|p| first.starts_with(p))
+        || lower.contains("multiple sequence alignment")
+    {
         return hit("clustal", "its CLUSTAL line");
+    }
+    if first.starts_with("chain ")
+        && first.split_whitespace().count() >= 12
+        && first.split_whitespace().nth(1).is_some_and(|s| int(s).is_some())
+    {
+        return hit("chain", "a chain header line");
+    }
+    if first.starts_with("Query  ") && text.contains("\nMatch_columns ") {
+        return hit("hhr", "HHsuite's Query and Match_columns lines");
+    }
+    if first.starts_with("==== Secondary Structure Definition") {
+        return hit("dssp", "DSSP's first line");
+    }
+    if first.starts_with("!gaf-version") || first.starts_with("!gpa-version") || first.starts_with("!gpad-version") {
+        return hit("gaf", "its version line");
+    }
+    if first.starts_with("psLayout version") {
+        return hit("psl", "its psLayout line");
+    }
+    if first.starts_with("##maf") || first.starts_with("a score=") {
+        return hit("maf", "its ##maf line or an alignment block");
+    }
+    // XMFA: `> 1:1-5670 + file`, or Mauve's own first line.
+    let place = |l: &str| {
+        let mut t = l.trim_start_matches('>').split_whitespace();
+        let spot = t.next().and_then(|p| p.split_once(':')).and_then(|(n, r)| Some((int(n)?, r.split_once('-')?)));
+        spot.is_some_and(|(_, (a, b))| int(a).is_some() && int(b).is_some()) && matches!(t.next(), Some("+" | "-"))
+    };
+    if first.starts_with("#FormatVersion Mauve") || (first.starts_with('>') && place(first)) {
+        return hit("xmfa", "Mauve's header or a stretch's place");
+    }
+    // NBRF/PIR: `>P1;name`, two letters of kind before the name.
+    if first.as_bytes().first() == Some(&b'>')
+        && first.as_bytes().get(3) == Some(&b';')
+        && matches!(first.get(1..3), Some("P1" | "F1" | "DL" | "DC" | "RL" | "RC" | "N1" | "N3" | "XX"))
+    {
+        return hit("pir", "a >P1; line");
+    }
+    // GCG MSF: a header that says `MSF:` and `Check:`, closed by `//`.
+    let lead = text.get(..text.len().min(4096)).unwrap_or(text);
+    if lead.contains("MSF:") && lead.contains("Check:") && lead.contains("..") {
+        return hit("msf", "its MSF: header line");
     }
     if first.starts_with("LOCUS   ")
         && ["\nDEFINITION", "\nORIGIN", "\nFEATURES", "\nACCESSION"].iter().any(|k| text.contains(k))
@@ -177,6 +231,16 @@ pub fn text(text: &str) -> Option<(Hit, bool)> {
         if (1..=2).contains(&width.wrapping_sub(bases)) {
             return hit("fai", "five columns of a FASTA index");
         }
+    }
+    // PSL with no header: 21 columns, counts first, a strand ninth,
+    // comma-ended lists last.
+    if f.len() >= 21
+        && f[..8].iter().all(|v| int(v).is_some())
+        && f[8].len() <= 2
+        && f[8].starts_with(['+', '-'])
+        && f[18].ends_with(',')
+    {
+        return hit("psl", "21 columns of a BLAT alignment");
     }
     // A VCF with no header: position, bases, and `key=value` info.
     if f.len() >= 8
@@ -278,6 +342,11 @@ mod tests {
             ("#NEXUS\nbegin taxa;\n", Some("nexus")),
             ("# STOCKHOLM 1.0\n", Some("stockholm")),
             ("CLUSTAL W (1.83) multiple sequence alignment\n", Some("clustal")),
+            ("MUSCLE (3.8) multiple sequence alignment\n", Some("clustal")),
+            ("##maf version=1\n", Some("maf")),
+            ("> 1:1-5670 + mm9.fa\nACGT\n", Some("xmfa")),
+            (">P1;CRAB_ANAPL\nALPHA CRYSTALLIN B CHAIN\nMDITIHNPLI*\n", Some("pir")),
+            (" x.msf  MSF: 8  Type: P  Check: 1 ..\n", Some("msf")),
             ("LOCUS       AB000263  368 bp  mRNA linear PRI 05-FEB-1999\nDEFINITION  x\n", Some("genbank")),
             ("ID   X56734; SV 1; linear; mRNA; STD; PLN; 1859 BP.\nXX\n", Some("embl")),
             ("(A:0.1,(B:0.2,C:0.3):0.4);\n", Some("newick")),

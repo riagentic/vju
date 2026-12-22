@@ -36,6 +36,9 @@ pub fn zip(_names: &[&str]) -> Option<Hit> {
 /// Plain text (its first 64 KB, leading white space trimmed). `true`
 /// marks a weak lead, one a named text format outranks.
 pub fn text(text: &str) -> Option<(Hit, bool)> {
+    if text.starts_with("# %ECSV ") {
+        return Some((("ecsv", "its %ECSV line"), false));
+    }
     // Orbital elements: a line `1 …` and a line `2 …` of 69 columns
     // whose last digits are their checksums, among the first lines.
     let lines: Vec<&str> = text.lines().take(6).map(str::trim_end).collect();

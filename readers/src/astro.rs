@@ -12,7 +12,7 @@ use crate::sci::{self, Src};
 use crate::scixml::{self, Ev};
 
 /// The formats this module reads.
-pub(crate) const IDS: &[&str] = &["fits", "votable", "root", "tle"];
+pub(crate) const IDS: &[&str] = &["fits", "votable", "root", "tle", "ecsv"];
 
 /// The view of a file of format `id`.
 pub(crate) fn view(id: &str, doc: Doc, src: &Src) -> Doc {
@@ -20,6 +20,7 @@ pub(crate) fn view(id: &str, doc: Doc, src: &Src) -> Doc {
         "fits" => fits(doc, src),
         "votable" => votable(doc, &src.text()),
         "root" => root(doc, src),
+        "ecsv" => ecsv(doc, &src.text()),
         _ => tle(doc, &src.text()),
     }
 }
@@ -657,6 +658,113 @@ fn votable(mut doc: Doc, xml: &str) -> Doc {
     sci::table(doc.summary(format!("VOTable · {total} rows")), &names, rows, total, "rows")
 }
 
+// ---- ECSV ----
+
+/// One delimited line's cells: a cell in double quotes may hold the
+/// delimiter, and a doubled quote is one.
+fn ecsv_cells(line: &str, delimiter: char) -> Vec<String> {
+    let (mut cells, mut cell, mut quoted) = (Vec::new(), String::new(), false);
+    let mut chars = line.chars().peekable();
+    while let Some(c) = chars.next() {
+        match c {
+            '"' if quoted && chars.peek() == Some(&'"') => {
+                cell.push('"');
+                chars.next();
+            }
+            '"' => quoted = !quoted,
+            c if c == delimiter && !quoted => cells.push(std::mem::take(&mut cell)),
+            c => cell.push(c),
+        }
+    }
+    cells.push(cell);
+    // Columns set apart by spaces may be padded with more of them.
+    if delimiter == ' ' {
+        cells.retain(|c| !c.is_empty());
+    }
+    cells
+}
+
+/// ECSV: a YAML header in comment lines that names each column's type
+/// and unit, then the table as delimited text.
+fn ecsv(mut doc: Doc, text: &str) -> Doc {
+    let mut delimiter = ' ';
+    // Each column's unit and type, by its name.
+    let mut columns: Vec<(String, String, String)> = Vec::new();
+    let (mut in_types, mut version) = (false, String::new());
+    let mut lines = text.lines();
+    let mut names: Vec<String> = Vec::new();
+    for l in lines.by_ref() {
+        let Some(h) = l.strip_prefix('#') else {
+            if !l.trim().is_empty() {
+                names = ecsv_cells(l, delimiter);
+                break;
+            }
+            continue;
+        };
+        let h = h.strip_prefix(' ').unwrap_or(h);
+        let t = h.trim();
+        let unquote = |v: &str| v.trim().trim_matches(['\'', '"']).to_string();
+        if let Some(v) = t.strip_prefix("%ECSV") {
+            version = v.trim().to_string();
+        } else if let Some(v) = t.strip_prefix("delimiter:") {
+            delimiter = unquote(v).chars().next().unwrap_or(' ');
+        } else if !h.starts_with([' ', '-']) {
+            // A key at the left margin opens a section.
+            in_types = t.starts_with("datatype:");
+            if in_types {
+                // The flow form: `datatype: [{name: a, unit: m}, …]` on lines below.
+                continue;
+            }
+        } else if in_types {
+            // `- {name: a, unit: m, datatype: float64}` or the same over lines.
+            for part in t.trim_start_matches('-').trim().trim_matches(['{', '}']).split(',') {
+                let Some((k, v)) = part.split_once(':') else { continue };
+                match k.trim() {
+                    "name" => columns.push((unquote(v), String::new(), String::new())),
+                    "unit" => {
+                        if let Some(c) = columns.last_mut() {
+                            c.1 = unquote(v);
+                        }
+                    }
+                    "datatype" => {
+                        if let Some(c) = columns.last_mut() {
+                            c.2 = unquote(v);
+                        }
+                    }
+                    _ => {}
+                }
+            }
+        }
+    }
+    if names.is_empty() {
+        return doc.note("it has no row of column names").body(Body::None);
+    }
+    let mut rows = Vec::new();
+    let mut total = 0usize;
+    for l in lines.filter(|l| !l.trim().is_empty() && !l.starts_with('#')) {
+        total += 1;
+        if rows.len() < ROW_CAP {
+            let mut cells = ecsv_cells(l, delimiter);
+            cells.resize(names.len(), String::new());
+            rows.push(cells);
+        }
+    }
+    // A column's heading says its unit.
+    let unit = |name: &str| columns.iter().find(|c| c.0 == name).map(|c| c.1.as_str()).filter(|u| !u.is_empty());
+    let headings: Vec<String> = names.iter().map(|n| unit(n).map_or(n.clone(), |u| format!("{n} ({u})"))).collect();
+    let types: Vec<String> =
+        columns.iter().filter(|c| !c.2.is_empty()).take(40).map(|c| format!("{} {}", c.0, c.2)).collect();
+    if !version.is_empty() {
+        doc = doc.meta("ECSV version", version);
+    }
+    doc = doc.meta("columns", names.len().to_string()).meta("rows", total.to_string());
+    if !types.is_empty() {
+        doc = doc.meta("types", types.join(", "));
+    }
+    let headings: Vec<&str> = headings.iter().map(String::as_str).collect();
+    sci::table(doc.summary(format!("ECSV table · {total} rows")), &headings, rows, total, "rows")
+}
+
 // ---- ROOT ----
 
 /// The most keys of a directory that are read.
@@ -1287,6 +1395,25 @@ mod tests {
     const ISS: &str = "ISS (ZARYA)\n\
         1 25544U 98067A   08264.51782528 -.00002182  00000-0 -11606-4 0  2927\n\
         2 25544  51.6416 247.4627 0006703 130.5360 325.0288 15.72125391563537\n";
+
+    #[test]
+    fn an_ecsv_is_its_table_with_units() {
+        let text = "# %ECSV 1.0\n# ---\n# datatype:\n# - {name: name, datatype: string}\n# - {name: flux, unit: mJy, datatype: float64}\n\
+            # -\n#   name: z\n#   datatype: float32\n# meta: !!omap\n# - {note: x}\n# schema: astropy-2.0\nname flux z\n\"M 31\" 1.5 0.001\nNGC1 2.5 0.02\n";
+        let doc = lab::open("sources.ecsv", text);
+        assert_eq!(doc.format, "ecsv");
+        assert_eq!(
+            (lab::meta(&doc, "ECSV version"), lab::meta(&doc, "columns"), lab::meta(&doc, "rows")),
+            ("1.0", "3", "2")
+        );
+        assert_eq!(lab::meta(&doc, "types"), "name string, flux float64, z float32");
+        let (columns, rows, _) = lab::table(&doc);
+        assert_eq!(columns, ["name", "flux (mJy)", "z"]);
+        assert_eq!(rows[0], ["M 31", "1.5", "0.001"]);
+        let comma = "# %ECSV 0.9\n# ---\n# delimiter: ','\n# datatype:\n# - {name: a, datatype: int64}\n# - {name: b, datatype: string}\na,b\n1,\"x, y\"\n";
+        assert_eq!(lab::table(&lab::open("comma.ecsv", comma)).1[0], ["1", "x, y"]);
+        assert_eq!(lab::id("table.txt", text), "ecsv");
+    }
 
     #[test]
     fn a_tle_is_one_row_a_satellite_with_its_orbit() {

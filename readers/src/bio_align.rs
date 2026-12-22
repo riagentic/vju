@@ -42,7 +42,7 @@ impl Tally {
 // ---- SAM and BAM ----
 
 /// What a SAM header's `@` lines say, as facts.
-fn sam_header(mut doc: Doc, header: &str) -> Doc {
+pub(crate) fn sam_header(mut doc: Doc, header: &str) -> Doc {
     let tag = |line: &str, key: &str| {
         line.split('\t').find_map(|f| f.strip_prefix(key).and_then(|v| v.strip_prefix(':'))).map(str::to_string)
     };
