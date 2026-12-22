@@ -33,6 +33,10 @@ SemVer tags that match the version the built app reports.
   old name stood there instead.
 - The source view shows UTF-16 text as text, not as a hexdump, and a text
   over 2 MB no longer turns to garbled letters when the cut splits one.
+- A file that crashes or hangs its reader no longer takes the window with
+  it: its own bytes are shown, with the reason.
+- A DOS program whose header overstates its last page shows its load size.
+- A crafted JSON file could overflow its reader's stack.
 
 ## [0.1.249] - 2026-12-13
 

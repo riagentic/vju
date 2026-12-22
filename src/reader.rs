@@ -78,8 +78,10 @@ pub fn tool(bin: &str) -> Result<PathBuf, String> {
 ///
 /// Nothing dead-ends: a detector or util that fails (or is missing) hands
 /// the file to the same readers in this process; a refusal there shows the
-/// file's own bytes, text or hexdump, with the reason beside them. Only a
-/// file that cannot be read at all is an error.
+/// file's own bytes, text or hexdump, with the reason beside them. So does
+/// one that crashed or never ended: in this process the same code would take
+/// the window down with it. Only a file that cannot be read at all is an
+/// error.
 #[cfg(not(target_os = "android"))]
 pub async fn read(path: String) -> Result<Read, String> {
     // On the blocking pool, so the read does not hold the runtime's thread.
@@ -105,7 +107,10 @@ pub async fn read(path: String) -> Result<Read, String> {
         Err(e) => return fallback(path, format!("cannot run view-detect: {e}"), None).await,
     };
     if out.timed_out {
-        return fallback(path, "the detector took too long (20 s)".into(), None).await;
+        return refused(path, "the detector took too long (20 s)".into(), None).await;
+    }
+    if crashed(out.status) {
+        return refused(path, format!("the detector crashed ({})", out.status), None).await;
     }
     let said = out.stdout.trim();
     if !out.status.success() || said.is_empty() {
@@ -129,7 +134,10 @@ pub async fn read(path: String) -> Result<Read, String> {
         Err(e) => return fallback(path, format!("cannot run {}: {e}", detected.bin), Some(detected)).await,
     };
     if out.timed_out {
-        return fallback(path, format!("{} took too long (60 s)", detected.bin), Some(detected)).await;
+        return refused(path, format!("{} took too long (60 s)", detected.bin), Some(detected)).await;
+    }
+    if crashed(out.status) {
+        return refused(path, format!("{} crashed ({})", detected.bin, out.status), Some(detected)).await;
     }
     let said = out.stdout.trim();
     if !out.status.success() || said.is_empty() {
@@ -151,9 +159,16 @@ pub async fn read(path: String) -> Result<Read, String> {
     Ok(Read { doc })
 }
 
-/// A file whose reader refused it: the same readers in this process when
-/// the utils are missing (a fresh `ax dev` builds the window alone) or one
-/// failed; failing that, what the name says it is, why, and its own bytes.
+/// Whether a util was ended by the system (out of stack or memory, a bad
+/// access), not by its own word: a signal, or Windows' code for one.
+#[cfg(not(target_os = "android"))]
+fn crashed(status: std::process::ExitStatus) -> bool {
+    status.code().is_none_or(|c| !(0..=255).contains(&c))
+}
+
+/// A file no util read: the same readers in this process when the utils
+/// are missing (a fresh `ax dev` builds the window alone) or one failed;
+/// failing that, [`refused`].
 #[cfg(not(target_os = "android"))]
 async fn fallback(path: String, why: String, detected: Option<Detected>) -> Result<Read, String> {
     // The readers' own code, in this process: no util means no reason not
@@ -164,6 +179,13 @@ async fn fallback(path: String, why: String, detected: Option<Detected>) -> Resu
         let _ = with_preview(&mut doc, &path).await;
         return Ok(Read { doc });
     }
+    refused(path, why, detected).await
+}
+
+/// A file whose reader refused it: what its name says it is, why, and its
+/// own bytes.
+#[cfg(not(target_os = "android"))]
+async fn refused(path: String, why: String, detected: Option<Detected>) -> Result<Read, String> {
     // No bytes either: the file's own open-or-read failure is the reason —
     // the true one, not a util's confusion framed around it.
     let body = own_bytes(&path).await?;
@@ -334,6 +356,23 @@ mod tests {
         assert!(matches!(read.doc.body, view_doc::Body::Image { .. }), "{:?}", read.doc.body);
         assert!(read.doc.notes.iter().any(|n| n.contains("read in this process")), "{:?}", read.doc.notes);
         _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A util the system ended is not run again in this process: the file's
+    /// own bytes are shown, with the reason.
+    #[cfg(unix)]
+    #[test]
+    fn a_crashed_util_shows_the_files_own_bytes() {
+        use std::os::unix::process::ExitStatusExt;
+        use std::process::ExitStatus;
+        assert!(crashed(ExitStatus::from_raw(11)), "SIGSEGV");
+        assert!(!crashed(ExitStatus::from_raw(1 << 8)), "a refusal is exit 1");
+        let p = std::env::temp_dir().join(format!("view-crashed-{}.json", std::process::id()));
+        std::fs::write(&p, "{}").unwrap();
+        let read = aio::rt().block_on(refused(p.to_string_lossy().into_owned(), "it crashed".into(), None)).unwrap();
+        _ = std::fs::remove_file(&p);
+        let view_doc::Body::Unsupported { why, preview: Some(preview) } = read.doc.body else { panic!("no preview") };
+        assert!(why == "it crashed" && matches!(*preview, view_doc::Body::Text { ref text, .. } if text == "{}"));
     }
 
     /// A pipe, a device or a socket never opens — and never waits: the

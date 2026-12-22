@@ -168,7 +168,7 @@ fn mz(b: &[u8], size: u64, o: &mut Out) -> Option<()> {
     o.kv("type", "DOS executable (MZ)");
     let n = |at: usize| le(b, at, 2).unwrap_or(0);
     let (last, pages) = (n(2), n(4));
-    let image = (pages * 512).saturating_sub(if last == 0 { 0 } else { 512 - last });
+    let image = (pages * 512).saturating_sub(if last == 0 { 0 } else { 512u64.saturating_sub(last) });
     o.kv("load image", util::size(image.saturating_sub(n(8) * 16)));
     o.kv("header", util::size(n(8) * 16));
     o.kv("relocations", n(6).to_string());
@@ -1111,5 +1111,14 @@ mod tests {
         for cut in 0..b.len() {
             read(&Src::mem(&b[..cut]), "a.exe");
         }
+    }
+
+    /// A header whose last page holds more than a page counts it whole.
+    #[test]
+    fn a_dos_header_that_lies_of_its_last_page_is_read() {
+        let mut b = vec![0u8; 0x200];
+        b[..6].copy_from_slice(b"MZ\xff\xff\x02\0");
+        let o = read(&Src::mem(&b), "a.exe").unwrap();
+        assert_eq!(o.get("load image"), Some("1.0 KB"));
     }
 }
