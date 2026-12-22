@@ -3,6 +3,8 @@ name = "vju-readers"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
 # The utils' binaries are the launcher's (app/Cargo.toml): this is their
 # library. Its src/bin/ files are their mains, built from there.
 autobins = false

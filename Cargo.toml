@@ -5,12 +5,17 @@ members = [".", "app", "doc", "readers"]
 [workspace.package]
 edition = "2024"
 publish = false
+license = "MIT"
+repository = "https://github.com/riagentic/vju"
 
 [package]
 name = "vju"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
+license.workspace = true
+repository.workspace = true
+description = "One window that opens any file: over 1,100 formats"
 
 # aio-rs from git: a clone builds anywhere, Cargo.lock pins the commit.
 # `ax pin` says which; `ax pin <version>` moves it.

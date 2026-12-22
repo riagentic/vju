@@ -2,6 +2,8 @@
 /.cargo/local.toml
 /.data
 /dist
+# The maintainer's own work list
+/todo.md
 # ax shot's pictures, named vju-<time>.png where it runs
 /vju-*.png
 
