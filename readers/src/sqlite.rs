@@ -211,6 +211,12 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         let mut rows: Vec<Vec<String>> = Vec::new();
         let walked = db.walk(o.root, &mut |rowid, values| {
             if rows.len() < wanted {
+                // A row older than a column (`ALTER TABLE … ADD COLUMN`)
+                // holds nothing for it: its value is the column's default.
+                let later = order.iter().skip(values.len()).map(|c| {
+                    let kind = columns.iter().find(|(name, _)| name == c).map_or("", |(_, kind)| kind);
+                    default(kind).unwrap_or_else(|| "NULL".into())
+                });
                 rows.push(
                     values
                         .iter()
@@ -219,6 +225,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
                             (Value::Null, Some(id)) if Some(i) == alias => id.to_string(),
                             _ => v.shown(),
                         })
+                        .chain(later)
                         .collect(),
                 );
             }
@@ -646,6 +653,17 @@ fn named(part: &str) -> Option<(&str, &str)> {
     })
 }
 
+/// The constant a column's definition gives as its default.
+fn default(kind: &str) -> Option<String> {
+    let at = kind.to_ascii_uppercase().find("DEFAULT ")?;
+    let value = kind[at + "DEFAULT ".len()..].trim_start();
+    Some(match value.strip_prefix('\'') {
+        // A quote inside is doubled.
+        Some(text) => text.replace("''", "\0").split('\'').next()?.replace('\0', "'"),
+        None => value.split_whitespace().next()?.to_string(),
+    })
+}
+
 const CONSTRAINTS: [&str; 5] = ["PRIMARY", "UNIQUE", "CHECK", "FOREIGN", "CONSTRAINT"];
 
 /// A table's columns from its `CREATE TABLE`: each one's name and what
@@ -806,6 +824,22 @@ mod tests {
                 (1, "row 2", "id: 2 · name: Bob · age: -2"),
             ]
         );
+    }
+
+    /// A column added later: the rows before it hold its default.
+    #[test]
+    fn a_column_added_later_shows_its_default_in_older_rows() {
+        let mut db = database();
+        let sql = "CREATE TABLE people(id INTEGER PRIMARY KEY, name TEXT, age INT, city TEXT DEFAULT 'Ústí', x INT)";
+        let one = leaf(100, &[record(&[text("table"), text("people"), text("people"), (1, &[2]), text(sql)])]);
+        db[100..512].copy_from_slice(&one[100..512]);
+        let doc = read(&crate::scratch::file("a.sqlite", db), Some("sqlite")).unwrap();
+        let Body::Tree { nodes } = &doc.body else { panic!("not a tree") };
+        let row = nodes.iter().find(|n| n.label == "row 1").unwrap();
+        assert_eq!(row.value, "id: 1 · name: Ada · age: 36 · city: Ústí · x: NULL");
+        assert_eq!(default("INT DEFAULT -7 NOT NULL").as_deref(), Some("-7"));
+        assert_eq!(default("TEXT default 'it''s'").as_deref(), Some("it's"));
+        assert_eq!(default("TEXT"), None);
     }
 
     /// A root that points past the file, at itself, or at a page that is

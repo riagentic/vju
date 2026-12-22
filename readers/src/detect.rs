@@ -674,8 +674,19 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
     // A whole name that is a format (`Makefile`, `CMakeLists.txt`) says
     // more than its extension.
     let named = registry::of_name(name).filter(|n| !refuted(n.id, ext.as_deref().unwrap_or(""), head));
+    let signed = magic(head);
+    // A byte order mark says how a text is written, not what it is: what
+    // follows it is told as the same text without one would be.
+    if signed.is_some_and(|(id, ..)| matches!(id, "txt" | "csv" | "tsv"))
+        && let Some(text) = crate::util::unmarked(head)
+    {
+        let g = guess_named(&text, ext.as_deref(), name);
+        if g.format.id != "txt" || signed.is_some_and(|(id, ..)| id == "txt") {
+            return g;
+        }
+    }
     // 1. Magic bytes decide: a PNG named .txt is a PNG.
-    if let Some((id, mime, why)) = magic(head) {
+    if let Some((id, mime, why)) = signed {
         // Every OLE2 file opens the same way; when its streams did not say
         // which (an old `Book` instead of `Workbook`), its name still does.
         if id == "doc"
@@ -872,6 +883,8 @@ fn refuted(id: &str, ext: &str, head: &[u8]) -> bool {
     let says = |what: &[u8]| head[..head.len().min(2048)].to_ascii_uppercase().windows(what.len()).any(|w| w == what);
     match id {
         "gpl" => says(b"LICENSE"),
+        // Many programs name their own databases `.db`.
+        "sqlite" => !head.is_empty() && !head.starts_with(b"SQLite format 3\0"),
         // A signed JAR's digests are `.SF`; GIMP's tool presets `.gtp`;
         // `COPYING.MPL` a licence; a thesaurus' index `.idx`.
         "gds" => is_text(head),
@@ -1300,6 +1313,44 @@ mod tests {
                 assert_eq!(g.mismatch().is_some(), want != f.id && f.id != "bin", ".{ext}");
             }
         }
+    }
+
+    /// A byte order mark (Excel and Windows editors write one) changes
+    /// how a text is written, not what it is.
+    #[test]
+    fn a_byte_order_mark_hides_no_format() {
+        for (name, text) in [
+            ("a.csv", "id,val\n1,ab\n"),
+            ("a.tsv", "id\tval\n1\tab\n"),
+            ("a.json", "{\"a\":1,\"b\":2}\n"),
+            ("a.jsonl", "{\"a\":1,\"b\":2}\n{\"a\":1,\"b\":2}\n{\"a\":1,\"b\":2}\n"),
+            ("a.xml", "<?xml version=\"1.0\"?><r/>\n"),
+            ("a.ini", "[a]\nk=v\n"),
+            ("a.vcf", "BEGIN:VCARD\nFN:A\nEND:VCARD\n"),
+            ("a.md", "# T\n"),
+            ("a.txt", "words\n"),
+            ("a.png", "words\n"),
+        ] {
+            let plain = detect_name(text.as_bytes(), name).format.id;
+            let utf8 = [b"\xef\xbb\xbf", text.as_bytes()].concat();
+            let le: Vec<u8> = [0xfeff].into_iter().chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect();
+            let be: Vec<u8> = [0xfeff].into_iter().chain(text.encode_utf16()).flat_map(u16::to_be_bytes).collect();
+            for marked in [utf8, le, be] {
+                let g = detect_name(&marked, name);
+                assert_eq!(g.format.id, plain, "{name}: {}", g.why);
+            }
+        }
+        // A mark and nothing after it, or bytes that are no text.
+        assert_eq!(detect_name(b"\xef\xbb\xbf", "a.json").format.id, "txt");
+        _ = detect_name(b"\xff\xfe\0\0\x01", "a.json");
+    }
+
+    /// `.db` is many programs' name for their own files.
+    #[test]
+    fn a_db_file_is_sqlite_by_its_header_alone() {
+        assert_eq!(detect_name(b"SQLite format 3\0", "a.db").format.id, "sqlite");
+        assert_eq!(detect_name(b"RGDB\0\0\0\x14\0\0", "regulatory.db").format.id, "bin");
+        assert_eq!(detect_name(b"plain words\n", "a.db").format.id, "txt");
     }
 
     /// A file named by its whole name, not an extension.

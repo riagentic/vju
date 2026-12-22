@@ -2,6 +2,7 @@
 //! and the head of a file a reader will not load whole.
 
 use std::path::Path;
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use std::time::{Duration, Instant};
 pub use view_doc::source::{cap_text, decode, hexdump, lf};
 
@@ -39,6 +40,18 @@ pub fn file_url(abs: &str) -> String {
         }
     }
     out
+}
+
+/// The text behind a byte order mark, as UTF-8 without one; `None` when
+/// there is no mark, or no text behind it.
+pub fn unmarked(bytes: &[u8]) -> Option<Vec<u8>> {
+    let text = match bytes {
+        [0xef, 0xbb, 0xbf, rest @ ..] => rest.to_vec(),
+        // Whole code units: a head may be cut inside one.
+        [0xff, 0xfe, ..] | [0xfe, 0xff, ..] => decode(&bytes[..bytes.len() & !1]).0.into_bytes(),
+        _ => return None,
+    };
+    (!text.is_empty() && !text.starts_with(b"\xef\xbb\xbf") && view_doc::source::is_text(&text)).then_some(text)
 }
 
 /// What a person types after a `data:` URL of `mime`.

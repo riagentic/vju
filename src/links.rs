@@ -85,9 +85,19 @@ pub fn launch_startup() -> Vec<String> {
     let args: Vec<String> = std::env::args().collect();
     aio::paths::Ask::app_args(&args)
         .into_iter()
-        .filter(|a| !a.starts_with('-') && !a.contains("://") && Some(a) != me.as_ref())
-        .map(|a| absolute(&cwd, &a))
+        .filter(|a| Some(a) != me.as_ref())
+        .filter_map(|a| launched(&cwd, &a))
         .collect()
+}
+
+/// The file a launch's argument names, from the folder it was typed in: a
+/// path, or the `file://` URL a file manager's "Open with" hands over. A
+/// flag or any other URL names none.
+pub fn launched(cwd: &std::path::Path, arg: &str) -> Option<String> {
+    if arg.starts_with("file://") {
+        return dropped(arg);
+    }
+    (!arg.starts_with('-') && !arg.contains("://")).then(|| absolute(cwd, arg))
 }
 
 /// `arg` from the folder it was typed in: `view a.png` names `<cwd>/a.png`
@@ -114,6 +124,16 @@ mod tests {
         let cwd = std::path::Path::new("/home/u");
         assert_eq!(absolute(cwd, "a.png"), "/home/u/a.png");
         assert_eq!(absolute(cwd, "/srv/b.png"), "/srv/b.png");
+    }
+
+    /// "Open with" in a file manager hands over a URL, a terminal a path.
+    #[test]
+    fn a_launch_opens_a_path_and_a_file_url() {
+        let cwd = std::path::Path::new("/srv");
+        assert_eq!(launched(cwd, "file:///srv/a%20b.png").as_deref(), Some("/srv/a b.png"));
+        assert_eq!(launched(cwd, "a.png").as_deref(), Some("/srv/a.png"));
+        assert_eq!(launched(cwd, "--flag"), None);
+        assert_eq!(launched(cwd, "https://example.org/a.png"), None);
     }
 
     /// A dragged `~/x` is the home folder's file, not a folder called `~`

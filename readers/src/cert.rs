@@ -80,7 +80,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     crate::file(path)?;
     let id = crate::format_of(path, format);
     let fmt = registry::by_id(&id).unwrap_or_else(|| registry::by_id("pem").unwrap());
-    let bytes = crate::read_file(path)?;
+    let bytes = crate::read_unmarked(path)?;
     let doc = fmt.doc(path).meta("size", util::size(bytes.len() as u64));
     let now = seckit::now();
     // What a format of the keys' or the containers' readers is, they read

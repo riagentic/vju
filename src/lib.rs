@@ -131,8 +131,8 @@ pub fn App() -> View {
         let mut later = aio_shell::launches();
         spawn_forever(async move {
             while let Ok(l) = later.recv().await {
-                for a in l.args.iter().filter(|a| !a.starts_with('-') && !a.contains("://")) {
-                    act!(open(l.path(a)));
+                for path in l.args.iter().filter_map(|a| links::launched(&l.cwd, a)) {
+                    act!(open(path));
                 }
                 aio_shell::page::show();
             }

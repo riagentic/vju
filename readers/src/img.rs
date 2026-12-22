@@ -30,7 +30,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     // The formats decoded here, bytes to pixels: the picture is kept as
     // a PNG beside the other decoded copies.
     if let Some(decode) = decoder(&id) {
-        let bytes = crate::read_file(path)?;
+        let bytes = crate::read_unmarked(path)?;
         let put = |tag: &str, ext: &str, _: &str, make: &dyn Fn() -> Result<Vec<u8>, String>| {
             cache_file(path, tag, ext, make).map(|p| aio_local(&p))
         };
@@ -82,8 +82,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
         } else {
             (bytes, false)
         };
-        let text = String::from_utf8_lossy(&svg);
-        let (w, h) = svg_size(&text).unwrap_or((0, 0));
+        let (w, h) = svg_size(&util::decode(&svg).0).unwrap_or((0, 0));
         let src = if gzipped { util::data_url("image/svg+xml", &svg) } else { aio_local(path) };
         let mut summary = fmt.label().to_string();
         if w > 0 && h > 0 {

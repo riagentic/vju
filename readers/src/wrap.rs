@@ -59,7 +59,7 @@ pub fn text(text: &str) -> Option<(Hit, bool)> {
 /// Read `id` from `src`; `None` when `id` is not this module's.
 pub fn read(id: &str, src: &Src) -> Option<Result<Found, String>> {
     Some(match id {
-        "sums" | "sfv" => src.all().map(|b| sums(id, &String::from_utf8_lossy(&b), &src.ext())),
+        "sums" | "sfv" => src.all().map(|b| sums(id, &crate::util::decode(&b).0, &src.ext())),
         "uue" => src.all().and_then(|b| uue(&String::from_utf8_lossy(&b))),
         "b64" => src.all().and_then(|b| b64(&b, src.name)),
         "yenc" => src.all().and_then(|b| yenc(&b)),

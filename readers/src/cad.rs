@@ -29,7 +29,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let Some((_, reader)) = readers.iter().find(|(ids, _)| ids.contains(&id)) else {
         return Err(format!("no drawing reader for {id}"));
     };
-    let bytes = crate::read_file(path)?;
+    let bytes = crate::read_unmarked(path)?;
     let doc = fmt.doc(path).meta("size", util::size(bytes.len() as u64));
     Ok(reader(id, doc, &bytes, path))
 }

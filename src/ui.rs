@@ -757,16 +757,16 @@ mod document {
 
     fn diff_view(hunks: Vec<view_doc::Hunk>) -> View {
         let mut lines = Vec::new();
-        for h in hunks {
+        for (i, h) in hunks.into_iter().enumerate() {
             let head = h.header.clone();
-            lines.push(rsx! { span { key: "head", class: "hunk-head", "{head}\n" } });
+            lines.push(rsx! { span { key: "{i}", class: "hunk-head", "{head}\n" } });
             for (j, l) in h.lines.into_iter().enumerate() {
                 let class = match l.sign.as_str() {
                     "+" => "add",
                     "-" => "del",
                     _ => "same",
                 };
-                lines.push(rsx! { span { key: "{j}", class: "{class}", "{l.sign}{l.text}\n" } });
+                lines.push(rsx! { span { key: "{i}-{j}", class: "{class}", "{l.sign}{l.text}\n" } });
             }
         }
         rsx! { div { class: "diff-body scroll", "data-t": "diff", pre { class: "pre", {lines} } } }

@@ -14,22 +14,22 @@ pub mod astro;
 pub mod astro_tile;
 pub mod avro;
 pub mod bin;
+pub mod binfmt;
+pub mod binkit;
 pub mod bio;
 pub mod bio_align;
 pub mod bio_struct;
 pub mod bio_tree;
-pub mod binfmt;
 pub mod bundle;
-pub mod cab;
-pub mod binkit;
 pub mod bytecode;
+pub mod cab;
 pub mod cad;
 pub mod cert;
+pub mod charset;
 pub mod chem;
 pub mod chem_data;
 pub mod chem_draw;
 pub mod chiptune;
-pub mod charset;
 pub mod cloud;
 pub mod cnc;
 pub mod codec;
@@ -41,25 +41,25 @@ pub mod data;
 pub mod detect;
 pub mod diff;
 pub mod disk;
-pub mod film;
 pub mod dkit;
 pub mod dmg;
-pub mod ebook;
-pub mod ebook_mobi;
 pub mod draw2d;
 pub mod drawing;
+pub mod ebook;
+pub mod ebook_mobi;
 pub mod eda;
 pub mod elf;
+pub mod film;
 pub mod firmware;
 pub mod font;
 pub mod found;
-pub mod fwimg;
 pub mod fsimg;
+pub mod fwimg;
 pub mod game;
 pub mod geo;
 pub mod geo_bin;
-pub mod geo_map;
 pub mod geo_grid;
+pub mod geo_map;
 pub mod geo_vec;
 pub mod geo_vec_json;
 pub mod geo_vec_text;
@@ -78,22 +78,26 @@ pub mod img_tool;
 pub mod img_xcf;
 pub mod inline;
 pub mod kinds;
+pub mod lake;
 pub mod letter;
 pub mod macho;
 pub mod mail;
 pub mod media;
+pub mod medical;
+pub mod medical_dicom;
+pub mod medical_edf;
+pub mod medical_vol;
+pub mod mesh;
 pub mod metafile;
-pub mod mxml;
+pub mod mime;
 pub mod mlmodel;
 pub mod money;
 pub mod msg;
 pub mod msi;
-pub mod mime;
-pub mod lake;
-pub mod mesh;
+pub mod mxml;
 pub mod native;
-pub mod objfile;
 pub mod netcdf;
+pub mod objfile;
 pub mod office;
 pub mod office_biff;
 pub mod office_chart;
@@ -110,34 +114,30 @@ pub mod office_ppt97;
 pub mod office_pptx;
 pub mod office_rtf;
 pub mod office_xlsb;
-pub mod office_xps;
 pub mod office_xlsx;
 pub mod office_xml;
-pub mod ole;
+pub mod office_xps;
 pub mod oldarc;
+pub mod ole;
 pub mod optical;
 pub mod orc;
 pub mod osart;
 pub mod parquet;
 pub mod pdf;
 pub mod pe;
-pub mod pkg;
 pub mod pimxml;
+pub mod pkg;
 pub mod playlist;
-pub mod medical;
-pub mod medical_dicom;
-pub mod medical_edf;
-pub mod medical_vol;
 pub mod plot;
 pub mod probe;
 pub mod rar;
 pub mod records;
 pub mod render3d;
 pub mod sci;
+pub mod scixml;
 pub mod score;
 pub mod serial;
 pub mod sevenz;
-pub mod scixml;
 pub mod sig;
 pub mod sound;
 pub mod sqfs;
@@ -357,6 +357,13 @@ pub fn read_file(path: &Path) -> Result<Vec<u8>, String> {
     std::fs::read(path).map_err(|e| format!("cannot read {}: {e}", path.display()))
 }
 
+/// [`read_file`] for a reader that takes its text byte by byte: a byte
+/// order mark is taken off, and UTF-16 made UTF-8.
+pub fn read_unmarked(path: &Path) -> Result<Vec<u8>, String> {
+    let bytes = read_file(path)?;
+    Ok(util::unmarked(&bytes).unwrap_or(bytes))
+}
+
 /// The format asked for, else detection's.
 pub fn format_of(path: &Path, asked: Option<&str>) -> String {
     asked
@@ -385,6 +392,34 @@ mod tests {
             assert!(err.contains("not a regular file"), "{err}");
         }
         std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// A key, a palette, a list of digests saved by a Windows editor reads
+    /// as the same text without its byte order mark.
+    #[test]
+    fn a_byte_order_mark_is_no_part_of_a_file() {
+        let key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAABAgMEBQYHCAkKCwwNDg8QERITFBUWFxgZGhscHR4f a\n";
+        let sums = "d41d8cd98f00b204e9800998ecf8427e  a.txt\n";
+        for (name, text) in [
+            ("a.pub", key),
+            ("a.md5sum", sums),
+            ("a.smi", "CCO ethanol\nc1ccccc1 benzene\n"),
+            ("a.gpl", "GIMP Palette\nName: a\n#\n255 0 0 red\n0 0 255 blue\n"),
+            (
+                "a.afm",
+                "StartFontMetrics 3.0\nFontName A\nStartCharMetrics 1\nC 32 ; WX 278 ; N space ; B 0 0 0 0 ;\nEndCharMetrics\nEndFontMetrics\n",
+            ),
+            ("a.svg", "<svg xmlns=\"http://www.w3.org/2000/svg\" width=\"40\" height=\"30\"/>"),
+        ] {
+            let read = |bytes: &[u8]| {
+                let doc = inline::read_path(&scratch::file(name, bytes).to_string_lossy()).unwrap();
+                (doc.format, doc.summary)
+            };
+            let plain = read(text.as_bytes());
+            let utf16: Vec<u8> = [0xfeff].into_iter().chain(text.encode_utf16()).flat_map(u16::to_le_bytes).collect();
+            assert_eq!(read(&[b"\xef\xbb\xbf", text.as_bytes()].concat()), plain, "{name}, UTF-8");
+            assert_eq!(read(&utf16), plain, "{name}, UTF-16");
+        }
     }
 
     /// A file past the parse cap is refused by its size alone: a sparse

@@ -97,7 +97,7 @@ pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     let id = crate::format_of(path, format);
     let fmt = registry::by_id(&id).unwrap_or_else(|| registry::by_id("ttf").unwrap());
     let size = std::fs::metadata(path).map(|m| m.len()).unwrap_or(0);
-    let bytes = crate::read_file(path)?;
+    let bytes = crate::read_unmarked(path)?;
     // A bitmap font or a font's description is read by its own module.
     if let Some(doc) = crate::bitmapfont::read(fmt, path, &bytes) {
         return Ok(doc);

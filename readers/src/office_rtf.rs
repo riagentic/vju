@@ -449,6 +449,8 @@ impl Rtf {
 /// Read an RTF document.
 pub fn read(doc: Doc, _id: &str, bytes: &[u8]) -> Result<Doc, String> {
     let label = doc.summary.clone();
+    let text = crate::util::unmarked(bytes);
+    let bytes = text.as_deref().unwrap_or(bytes);
     if !bytes.starts_with(b"{\\rtf") {
         return Err(format!("{label}: it does not start with {{\\rtf: the file is not RTF"));
     }

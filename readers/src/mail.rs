@@ -72,6 +72,7 @@ fn message(path: &Path, fmt: &Format) -> Result<Doc, String> {
         doc =
             doc.note(format!("a {} message: its first {} are read", util::size(size), util::size(bytes.len() as u64)));
     }
+    let bytes = util::unmarked(&bytes).unwrap_or(bytes);
     // Apple Mail: a byte count, the message, then a property list.
     let (bytes, apple) = match emlx(&bytes) {
         Some((message, plist)) => (message, Some(plist)),

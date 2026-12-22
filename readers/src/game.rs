@@ -128,7 +128,11 @@ impl<'a> Src<'a> {
     pub fn open(path: &'a Path) -> Result<Self, String> {
         let size = std::fs::metadata(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?.len();
         let head = if size <= WHOLE { crate::read_file(path)? } else { crate::detect::read_head(path, LONG_HEAD)? };
-        Ok(Self { path, size, head })
+        // A game's notation saved with a byte order mark: its text alone.
+        match crate::util::unmarked(&head).filter(|_| size <= WHOLE) {
+            Some(text) => Ok(Self { path, size: text.len() as u64, head: text }),
+            None => Ok(Self { path, size, head }),
+        }
     }
 
     /// Whether `head` is the whole file.

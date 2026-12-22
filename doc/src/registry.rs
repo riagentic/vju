@@ -163,7 +163,7 @@ impl Family {
             ),
             Family::Font => (
                 "Fonts",
-"A sample set in the font itself (TTF, OTF, WOFF, WOFF2, collections), with its names, measures, \
+                "A sample set in the font itself (TTF, OTF, WOFF, WOFF2, collections), with its names, measures, \
                  licence, axes and instances, features, scripts and the Unicode blocks it covers. What the \
                  window's engine cannot set — a PostScript Type 1 font, a bare CFF, a bitmap font — or would \
                  set in another font (a font of symbols, of a script without Latin letters) is drawn from \
@@ -171,7 +171,7 @@ impl Family {
             ),
             Family::Cert => (
                 "Certificates and keys",
-"Field by field, with fingerprints and expiry said plainly: certificates (every extension in \
+                "Field by field, with fingerprints and expiry said plainly: certificates (every extension in \
                  words, a chain's links by name), requests, revocation lists, PKCS#7/CMS, PKCS#12; OpenPGP \
                  keys, signatures and messages; SSH keys, certificates, known_hosts and authorized_keys; \
                  JSON Web Keys and Tokens; the headers of encrypted containers (LUKS, KeePass, age). \
@@ -688,15 +688,9 @@ const CORE: &[Format] = &[
     f("caf", Family::Media, "audio/x-caf", "Core Audio", &["caf"]),
     f("tracker", Family::Media, "audio/x-mod", "ProTracker module", &["mod"]),
     // ---- archives ----
-    f(
-        "zip",
-        Family::Archive,
-        "application/zip",
-        "ZIP archive",
-        &["zip", "zipx", "sb3", "pk3", "usdz", "npz", "oxt"],
-    )
-    // A self-extracting archive is a program by name, an archive by content.
-    .sharing(&["exe"]),
+    f("zip", Family::Archive, "application/zip", "ZIP archive", &["zip", "zipx", "sb3", "pk3", "usdz", "npz", "oxt"])
+        // A self-extracting archive is a program by name, an archive by content.
+        .sharing(&["exe"]),
     f("tar", Family::Archive, "application/x-tar", "TAR archive", &["tar", "ova", "gem", "pax", "gtar", "ustar"]),
     f("gzip", Family::Archive, "application/gzip", "gzip archive", &["gz", "tgz", "unitypackage", "crate", "emz"]),
     f("bzip2", Family::Archive, "application/x-bzip2", "bzip2 archive", &["bz2", "tbz2", "tbz"]),
@@ -728,7 +722,13 @@ const CORE: &[Format] = &[
     // Taken over from the binary containers: read through its block map here.
     f("vhd", Family::Archive, "application/x-vhd", "Virtual disk", &["vhd", "vhdx", "vmdk", "vdi", "qcow", "qcow2"]),
     f("snap", Family::Archive, "application/vnd.squashfs", "SquashFS image", &["snap", "squashfs", "sqfs", "sfs"]),
-    f("pkg", Family::Archive, "application/x-newton-compatible-pkg", "macOS package", &["pkg", "mpkg", "xar", "safariextz"]),
+    f(
+        "pkg",
+        Family::Archive,
+        "application/x-newton-compatible-pkg",
+        "macOS package",
+        &["pkg", "mpkg", "xar", "safariextz"],
+    ),
     f("wim", Family::Archive, "application/x-ms-wim", "Windows image", &["wim", "swm", "esd"]),
     // ---- office documents ----
     f(
@@ -823,13 +823,7 @@ const CORE: &[Format] = &[
     // Most images open with their first zlib chunk: the name says which zlib stream this is.
     f("dmg", Family::Bin, "application/x-apple-diskimage", "macOS disk image", &["dmg"]).kind_of("zlib"),
     f("appimage", Family::Bin, "application/x-executable", "AppImage", &["appimage"]),
-    f(
-        "bin",
-        Family::Bin,
-        "application/octet-stream",
-        "Binary data",
-        &["bin", "dat", "img", "raw", "dump", "mem"],
-    ),
+    f("bin", Family::Bin, "application/octet-stream", "Binary data", &["bin", "dat", "img", "raw", "dump", "mem"]),
     f("blend", Family::Cad, "application/x-blender", "Blender scene", &["blend"]),
     f("fbx", Family::Cad, "application/x-fbx", "FBX model", &["fbx"]),
     f("glb", Family::Cad, "model/gltf-binary", "glTF binary model", &["glb"]),

@@ -63,13 +63,14 @@ impl<'a> Src<'a> {
 }
 
 /// The first `cap` bytes of the file at `path`, and whether it is longer.
+/// A text's byte order mark is taken off.
 pub fn head(path: &Path, cap: usize) -> Result<(Vec<u8>, bool), String> {
     use std::io::Read as _;
     let f = std::fs::File::open(path).map_err(|e| format!("cannot open {}: {e}", path.display()))?;
     let size = f.metadata().map(|m| m.len()).unwrap_or(0);
     let mut out = Vec::with_capacity(size.min(cap as u64) as usize);
     f.take(cap as u64).read_to_end(&mut out).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    Ok((out, size > cap as u64))
+    Ok((crate::util::unmarked(&out).unwrap_or(out), size > cap as u64))
 }
 
 /// A gzip stream (every member of it: BGZF is many) inflated to at most
