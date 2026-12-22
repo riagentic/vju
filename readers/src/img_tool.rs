@@ -352,12 +352,17 @@ fn tools(id: &str) -> Vec<&'static [&'static str]> {
     const FFMPEG: &[&str] = &["ffmpeg", "-v", "error", "-nostdin", "-y", "-i", "{in}", "-frames:v", "1", "{out}"];
     const MAGICK: &[&str] = &["magick", "{in}[0]", "{out}"];
     const CONVERT: &[&str] = &["convert", "{in}[0]", "{out}"];
-    match id {
+    let mut tools: Vec<&[&str]> = match id {
         "heic" => vec![&["heif-dec", "{in}", "{out}"], &["heif-convert", "{in}", "{out}"], FFMPEG, MAGICK, CONVERT],
         "jxl" => vec![&["djxl", "{in}", "{out}"], FFMPEG, MAGICK, CONVERT],
         "jp2" => vec![&["opj_decompress", "-i", "{in}", "-o", "{out}"], FFMPEG, MAGICK, CONVERT],
         _ => vec![FFMPEG, MAGICK, CONVERT],
+    };
+    // Windows' own `convert` changes a disk's file system.
+    if cfg!(windows) {
+        tools.retain(|t| t[0] != CONVERT[0]);
     }
+    tools
 }
 
 /// `path` as a PNG, by the first installed tool that decodes it: each
@@ -371,7 +376,7 @@ pub fn convert(path: &std::path::Path, id: &str) -> Result<Vec<u8>, String> {
     let out = dir.join(format!("tool-{}.png", std::process::id()));
     let (mut tried, mut failed) = (Vec::new(), Vec::new());
     for tool in tools(id) {
-        let mut cmd = std::process::Command::new(tool[0]);
+        let mut cmd = crate::util::tool(&tool[..1]);
         for arg in &tool[1..] {
             cmd.arg(arg.replace("{in}", &input.to_string_lossy()).replace("{out}", &out.to_string_lossy()));
         }

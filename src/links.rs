@@ -11,14 +11,27 @@ pub fn dropped(text: &str) -> Option<String> {
     if let Some(rest) = t.strip_prefix("file://") {
         // `file:///a/b` → `/a/b`; percent-escapes decode.
         let path = rest.strip_prefix("localhost").unwrap_or(rest);
-        return Some(decode(path));
+        return Some(url_path(&decode(path), cfg!(windows)));
     }
     // A browser drags text as well as files: only a path looks like one.
     // Plain text stands literal — a terminal or an editor drags the name
     // as it is, and a file named `100%41.md` must stay reachable; only a
     // URL's escapes are guaranteed, and only those are decoded.
-    let looks = t.starts_with('/') || t.starts_with("~/") || (t.len() > 2 && t.as_bytes()[1] == b':');
+    let looks =
+        t.starts_with('/') || t.starts_with("~/") || t.starts_with(r"\\") || (t.len() > 2 && t.as_bytes()[1] == b':');
     looks.then(|| home(t))
+}
+
+/// The path a `file://` URL's own names: on Windows `/C:/a` is `C:\a`, and
+/// a host before the path (`server/share/a`) is a network share's.
+fn url_path(path: &str, windows: bool) -> String {
+    if !windows {
+        return path.to_string();
+    }
+    let local = path.strip_prefix('/').filter(|p| p.as_bytes().get(1) == Some(&b':'));
+    let path = local
+        .map_or_else(|| if path.starts_with('/') { path.to_string() } else { format!("//{path}") }, str::to_string);
+    path.replace('/', "\\")
 }
 
 /// `~/x` is the home folder's `x`: a dragged `~` names the person's home,
@@ -99,25 +112,44 @@ pub fn absolute(cwd: &std::path::Path, arg: &str) -> String {
 mod tests {
     use super::*;
 
+    /// An absolute folder on this system.
+    const SRV: &str = if cfg!(windows) { "C:/srv" } else { "/srv" };
+
+    fn own(path: &str) -> String {
+        if cfg!(windows) { path.replace('/', "\\") } else { path.to_string() }
+    }
+
     #[test]
     fn a_file_url_or_a_plain_path_is_a_file() {
-        assert_eq!(dropped("file:///srv/a%20b.png").as_deref(), Some("/srv/a b.png"));
+        assert_eq!(dropped("file:///srv/a%20b.png"), Some(own("/srv/a b.png")));
         assert_eq!(dropped(" /srv/x.md ").as_deref(), Some("/srv/x.md"));
-        assert_eq!(dropped("file:///tmp/é.md").as_deref(), Some("/tmp/é.md"));
+        assert_eq!(dropped("file:///tmp/é.md"), Some(own("/tmp/é.md")));
+        assert_eq!(dropped(r"C:\a b.png").as_deref(), Some(r"C:\a b.png"));
+        assert_eq!(dropped(r"\\server\share\a.png").as_deref(), Some(r"\\server\share\a.png"));
         assert_eq!(dropped("some words a browser dragged"), None);
+    }
+
+    /// Windows writes a drive or a server into the URL; elsewhere `/C:/a`
+    /// is a path like any other.
+    #[test]
+    fn a_file_url_names_a_windows_drive_or_a_share() {
+        assert_eq!(url_path("/C:/Users/u/a b.png", true), r"C:\Users\u\a b.png");
+        assert_eq!(url_path("server/share/a.png", true), r"\\server\share\a.png");
+        assert_eq!(url_path("/C:/a.png", false), "/C:/a.png");
     }
 
     #[test]
     fn a_relative_launch_path_becomes_absolute() {
         let cwd = std::path::Path::new("/home/u");
-        assert_eq!(absolute(cwd, "a.png"), "/home/u/a.png");
+        assert_eq!(absolute(cwd, "a.png"), cwd.join("a.png").to_string_lossy());
         assert_eq!(absolute(cwd, "/srv/b.png"), "/srv/b.png");
     }
 
     #[test]
     fn a_picture_is_found_beside_its_page() {
-        assert_eq!(beside("/srv/a.md", "img/b%20c.png?raw=1").as_deref(), Some("aio://app/file/srv/img/b%20c.png"));
-        assert_eq!(beside("/srv/a.md", "#x"), None);
+        let (page, folder) = (format!("{SRV}/a.md"), vju_readers::util::file_url(SRV));
+        assert_eq!(beside(&page, "img/b%20c.png?raw=1"), Some(format!("{folder}/img/b%20c.png")));
+        assert_eq!(beside(&page, "#x"), None);
         assert_eq!(beside("a.md", "b.png"), None, "a tab holds a name, no folder");
     }
 
@@ -125,8 +157,8 @@ mod tests {
     #[test]
     fn a_launch_opens_a_path_and_a_file_url() {
         let cwd = std::path::Path::new("/srv");
-        assert_eq!(launched(cwd, "file:///srv/a%20b.png").as_deref(), Some("/srv/a b.png"));
-        assert_eq!(launched(cwd, "a.png").as_deref(), Some("/srv/a.png"));
+        assert_eq!(launched(cwd, "file:///srv/a%20b.png"), Some(own("/srv/a b.png")));
+        assert_eq!(launched(cwd, "a.png"), Some(absolute(cwd, "a.png")));
         assert_eq!(launched(cwd, "--flag"), None);
         assert_eq!(launched(cwd, "https://example.org/a.png"), None);
     }

@@ -39,7 +39,7 @@ a damaged file, opens as its own text or a hexdump, with the reason.
 | `←` `→` | previous · next file in the folder |
 | `Enter` | next file (in the content) |
 | `f` | fullscreen |
-| `Ctrl+O` | open dialog |
+| `Ctrl+O` (`Cmd+O` on a Mac) | open dialog |
 | `Esc` | hide to the tray; the next `vju <file>` shows at once |
 
 ## Private and safe
@@ -54,8 +54,8 @@ a damaged file, opens as its own text or a hexdump, with the reason.
 ## Install
 
 vju is built from source, with Rust and
-[aio-rs](https://github.com/riagentic/aio-rs)'s `ax` tool. Linux is what it is
-tested on; the code also targets Windows, macOS, Android and the browser.
+[aio-rs](https://github.com/riagentic/aio-rs)'s `ax` tool, on Linux, Windows or
+macOS. The code also targets Android and the browser.
 
 ```sh
 cargo install --locked aio-rs-cli --version 0.8.2
@@ -63,10 +63,18 @@ ax setup                          # once per machine
 
 git clone https://github.com/riagentic/vju
 cd vju
-ax build vju                      # makes dist/vju-<version>-linux-<arch>.tar.gz
+ax build vju                      # makes this system's package in dist/
 ```
 
-Unpack the archive and run its install script, or start `vju` from the folder.
+| system | in `dist/` | then |
+|---|---|---|
+| Linux | `.tar.gz` | unpack it and run `install.sh`, or start `vju` from the folder |
+| Windows | `.exe` | run it: it installs itself |
+| macOS | `.zip` | unpack it and drag vju to Applications |
+
+The packages are not signed by a paid certificate, so Windows and macOS may ask
+before they open one the first time. On macOS, open files from vju's own window
+(`Cmd+O`, or drop them): the Finder's "Open with" does not reach it yet.
 
 Some formats use a tool when it is installed, and say so when it is not:
 

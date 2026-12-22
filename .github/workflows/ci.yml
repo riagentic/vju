@@ -1,0 +1,61 @@
+name: ci
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+permissions:
+  contents: read
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+jobs:
+  # On each desktop system's own machine, side by side: the tests, and the
+  # package a person would install, started once.
+  desktop:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, windows-latest, macos-26, macos-15-intel]
+        part: [test, package]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 60
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0 # the version counts the commits
+      - if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends xvfb
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+      - run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.part }}
+          cache-on-failure: true
+      - run: ax --version || cargo install --locked aio-rs-cli --version 0.8.2
+      - run: ax setup
+      - if: matrix.part == 'test' && runner.os == 'Linux'
+        run: |
+          rustup component add rustfmt clippy
+          cargo fmt --all --check
+          cargo clippy --locked --workspace --all-targets -- -D warnings
+      - if: matrix.part == 'test'
+        run: cargo test --locked --workspace --no-fail-fast
+      # The app as its own reader, the way a package runs it.
+      - if: matrix.part == 'test'
+        run: cargo run --locked -p vju-app --bin vju -- --as-util vju-read-text README.md | grep '"format":"markdown"'
+      # Fails when the started app does. The Windows installer is not started
+      # (it would install itself): the same exe from its zip is.
+      - if: matrix.part == 'package'
+        run: ax build vju --smoke --text
+      - if: matrix.part == 'package'
+        uses: actions/upload-artifact@v4
+        with:
+          name: vju-${{ matrix.os }}
+          path: |
+            dist/vju-*
+          if-no-files-found: error

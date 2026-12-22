@@ -482,9 +482,9 @@ impl Bounds {
 
     pub fn add(&mut self, p: [f32; 3]) {
         if p.iter().all(|v| v.is_finite()) {
-            for i in 0..3 {
-                self.lo[i] = self.lo[i].min(p[i]);
-                self.hi[i] = self.hi[i].max(p[i]);
+            for (i, v) in p.into_iter().enumerate() {
+                self.lo[i] = self.lo[i].min(v);
+                self.hi[i] = self.hi[i].max(v);
             }
         }
     }

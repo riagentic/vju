@@ -42,6 +42,36 @@ pub fn file_url(abs: &str) -> String {
     out
 }
 
+/// An outside tool, by the first of its `names` that is installed; with
+/// none, its first name, which then says it cannot be run.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+pub fn tool(names: &[&str]) -> std::process::Command {
+    find_tool(names).map_or_else(|| std::process::Command::new(names[0]), std::process::Command::new)
+}
+
+/// Where the first installed of `names` is: on `PATH`, or where its
+/// installer puts it without a word to `PATH`. A Mac app opened in the
+/// Finder is not told of Homebrew's folders; on Windows 7-Zip and
+/// Ghostscript stay in their own.
+#[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+pub fn find_tool(names: &[&str]) -> Option<std::path::PathBuf> {
+    let path = std::env::var_os("PATH").unwrap_or_default();
+    let mut dirs: Vec<_> = std::env::split_paths(&path).filter(|d| d.is_absolute()).collect();
+    if cfg!(target_os = "macos") {
+        dirs.extend(["/opt/homebrew/bin", "/usr/local/bin"].map(Into::into));
+    }
+    if cfg!(windows)
+        && let Some(programs) = std::env::var_os("ProgramFiles").map(std::path::PathBuf::from)
+    {
+        dirs.push(programs.join("7-Zip"));
+        // One folder a version (`gs\gs10.04.0\bin`).
+        let versions = std::fs::read_dir(programs.join("gs")).into_iter().flatten().flatten();
+        dirs.extend(versions.map(|v| v.path().join("bin")));
+    }
+    let file = |n: &&str| format!("{n}{}", std::env::consts::EXE_SUFFIX);
+    names.iter().map(file).find_map(|f| dirs.iter().map(|d| d.join(&f)).find(|p| p.is_file()))
+}
+
 /// The text behind a byte order mark, as UTF-8 without one; `None` when
 /// there is no mark, or no text behind it.
 pub fn unmarked(bytes: &[u8]) -> Option<Vec<u8>> {
@@ -389,15 +419,34 @@ mod tests {
         assert_eq!(out, b"12345678");
     }
 
+    /// A line of this system's own shell.
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    fn shell(unix: &str, windows: &str) -> std::process::Command {
+        let (program, flag, line) = if cfg!(windows) { ("cmd", "/C", windows) } else { ("sh", "-c", unix) };
+        let mut cmd = std::process::Command::new(program);
+        cmd.args([flag, line]);
+        cmd
+    }
+
+    #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
+    #[test]
+    fn a_tool_is_found_by_the_first_name_installed() {
+        let name = if cfg!(windows) { "cmd" } else { "sh" };
+        let at = find_tool(&["vju-no-such-tool", name]).unwrap();
+        assert!(at.is_absolute() && at.file_stem().is_some_and(|s| s == name), "{}", at.display());
+        assert_eq!(find_tool(&["vju-no-such-tool"]), None);
+        assert_eq!(tool(&["vju-no-such-tool"]).get_program(), "vju-no-such-tool");
+    }
+
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     #[test]
     fn run_with_timeout_stops_a_hanging_tool() {
         use std::time::{Duration, Instant};
-        // `sleep 10` would hang; a 1 s deadline should stop it.
+        // A tool that takes 10 s; a 1 s deadline should stop it.
         let deadline = Instant::now() + Duration::from_secs(1);
         let budget = Duration::from_secs(1);
-        let mut cmd = std::process::Command::new("sleep");
-        cmd.args(["10"]).stdin(std::process::Stdio::null());
+        let mut cmd = shell("sleep 10", "ping -n 11 127.0.0.1");
+        cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null());
         let result = run_with_timeout(cmd, deadline, budget, "sleep");
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("took longer than"));
@@ -407,10 +456,10 @@ mod tests {
     #[test]
     fn run_with_timeout_lets_a_quick_tool_finish() {
         use std::time::{Duration, Instant};
-        // `true` exits immediately; a 5 s deadline should let it finish.
+        // One that exits at once; a 5 s deadline should let it finish.
         let deadline = Instant::now() + Duration::from_secs(5);
         let budget = Duration::from_secs(5);
-        let mut cmd = std::process::Command::new("true");
+        let mut cmd = shell("exit 0", "exit 0");
         cmd.stdin(std::process::Stdio::null());
         let result = run_with_timeout(cmd, deadline, budget, "true");
         assert!(result.is_ok());
@@ -430,7 +479,9 @@ mod tests {
     fn aged(path: &std::path::Path, bytes: usize, age: std::time::Duration) {
         std::fs::write(path, vec![7u8; bytes]).unwrap();
         let t = std::time::SystemTime::now().checked_sub(age).unwrap();
-        std::fs::File::open(path).unwrap().set_times(std::fs::FileTimes::new().set_modified(t)).unwrap();
+        // Windows changes a file's times only through a handle that may write.
+        let file = std::fs::File::options().append(true).open(path).unwrap();
+        file.set_times(std::fs::FileTimes::new().set_modified(t)).unwrap();
     }
 
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
@@ -502,16 +553,17 @@ mod tests {
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     #[test]
     fn run_logged_hears_only_its_share_and_leaves_no_log() {
-        // `seq 1 100` says 201 bytes; an 11-byte share is whole lines only.
+        // 100 numbered lines; an 11-byte share is whole lines only.
         let dir = logged_dir("cap");
         let log = dir.join("tool.log");
-        let mut cmd = std::process::Command::new("seq");
-        cmd.args(["1", "100"]).stdin(std::process::Stdio::null());
+        let mut cmd = shell("seq 1 100", "for /L %i in (1,1,100) do @echo %i");
+        cmd.stdin(std::process::Stdio::null());
         cmd.stdout(std::fs::File::create(&log).unwrap());
         cmd.stderr(std::process::Stdio::null());
         let text =
             run_logged(cmd, Instant::now() + Duration::from_secs(5), Duration::from_secs(5), "seq", &log, 11).unwrap();
-        assert_eq!(text, "1\n2\n3\n4\n5\n");
+        // Windows ends a line in two bytes.
+        assert_eq!(text, if cfg!(windows) { "1\r\n2\r\n3\r\n" } else { "1\n2\n3\n4\n5\n" });
         assert!(!log.exists(), "the log is removed once read");
         std::fs::remove_dir_all(&dir).ok();
     }
@@ -521,8 +573,14 @@ mod tests {
     fn a_tool_stopped_at_its_deadline_leaves_no_log() {
         let dir = logged_dir("timeout");
         let log = dir.join("tool.log");
-        let mut cmd = std::process::Command::new("sh");
-        cmd.args(["-c", "echo half-written; sleep 5"]).stdin(std::process::Stdio::null());
+        // On Windows the tool itself, as every real one is started: a shell's
+        // own child would outlive it, holding the log.
+        let mut cmd = shell("echo half-written; sleep 5", "");
+        if cfg!(windows) {
+            cmd = std::process::Command::new("ping");
+            cmd.args(["-n", "6", "127.0.0.1"]);
+        }
+        cmd.stdin(std::process::Stdio::null());
         cmd.stdout(std::fs::File::create(&log).unwrap());
         cmd.stderr(std::process::Stdio::null());
         let err =
@@ -538,8 +596,8 @@ mod tests {
     fn a_tool_that_fails_is_answered_with_its_exit_and_no_log() {
         let dir = logged_dir("fail");
         let log = dir.join("tool.log");
-        let mut cmd = std::process::Command::new("sh");
-        cmd.args(["-c", "exit 3"]).stdin(std::process::Stdio::null());
+        let mut cmd = shell("exit 3", "exit 3");
+        cmd.stdin(std::process::Stdio::null());
         cmd.stdout(std::fs::File::create(&log).unwrap());
         cmd.stderr(std::process::Stdio::null());
         let err = run_logged(cmd, Instant::now() + Duration::from_secs(5), Duration::from_secs(5), "no", &log, 1024)

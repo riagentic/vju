@@ -168,7 +168,7 @@ fn rendered(path: &Path, pages: usize) -> Option<Vec<(Option<String>, String)>> 
         let prefix = dir.join("page");
         let deadline = Instant::now() + Duration::from_secs(20);
         let budget = Duration::from_secs(20);
-        let mut cmd = std::process::Command::new("pdftoppm");
+        let mut cmd = util::tool(&["pdftoppm"]);
         cmd.args(["-png", "-r", "80", "-f", "1", "-l", &count.to_string()])
             .arg(path)
             .arg(&prefix)
@@ -227,7 +227,7 @@ fn pdftotext(path: &Path) -> Option<Vec<String>> {
     let deadline = Instant::now() + Duration::from_secs(10);
     let budget = Duration::from_secs(10);
     let log = util::cache_dir("tool").join(format!("pdftotext-{}.log", std::process::id()));
-    let mut cmd = std::process::Command::new("pdftotext");
+    let mut cmd = util::tool(&["pdftotext"]);
     cmd.args(["-layout", "-enc", "UTF-8"]).arg(path).arg("-").stdin(std::process::Stdio::null());
     if let Ok(file) = std::fs::File::create(&log) {
         cmd.stdout(file);

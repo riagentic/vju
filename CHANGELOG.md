@@ -6,6 +6,10 @@ SemVer tags that match the version the built app reports.
 
 ## [Unreleased]
 
+### Added
+
+- Windows and macOS: tested and packaged there on every push, as on Linux.
+
 ### Changed
 
 - The app is one file: it starts itself as the detector and the readers. The
@@ -13,6 +17,10 @@ SemVer tags that match the version the built app reports.
 
 ### Fixed
 
+- On Windows a `file://` link to a drive or a network share opens.
+- 7-Zip and Ghostscript are found where Windows installs them, and
+  Homebrew's tools when a Mac app is opened from the Finder.
+- On Windows `convert`, a disk tool there, is never run for a picture.
 - A release holds none of the folder names of the machine that built it.
 
 ## [0.2.37] - 2026-12-22

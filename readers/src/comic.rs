@@ -150,7 +150,7 @@ fn unpacked(path: &Path) -> Option<(Vec<PathBuf>, usize)> {
     if !dir.join("done").is_file() {
         fresh(&dir)?;
         let raw = dir.join("raw");
-        let mut cmd = std::process::Command::new("7z");
+        let mut cmd = util::tool(&["7z", "7zz"]);
         cmd.arg("x").arg("-y").arg("-bd").arg(format!("-o{}", raw.display())).arg("--").arg(path);
         cmd.stdin(std::process::Stdio::null()).stdout(std::process::Stdio::null()).stderr(std::process::Stdio::null());
         let budget = Duration::from_secs(60);
@@ -333,7 +333,10 @@ mod tests {
 
     /// The file a page's URL names.
     fn file_of(page: &Page) -> PathBuf {
-        PathBuf::from(page.image.split_once("/file").map_or(page.image.as_str(), |(_, p)| p))
+        let path = page.image.split_once("/file").map_or(page.image.as_str(), |(_, p)| p);
+        let path = vju_doc::source::percent_decode(path);
+        // `/C:/a` in the URL is Windows' `C:/a`.
+        PathBuf::from(if cfg!(windows) { path.trim_start_matches('/') } else { &path })
     }
 
     /// Pages are the archive's pictures in the natural order of their

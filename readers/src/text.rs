@@ -76,7 +76,7 @@ fn postscript_page(path: &Path, head: &[u8]) -> Option<Body> {
         }
         let deadline = Instant::now() + Duration::from_secs(15);
         let budget = Duration::from_secs(15);
-        let mut cmd = std::process::Command::new("gs");
+        let mut cmd = util::tool(&["gs", "gswin64c", "gswin32c"]);
         cmd.args(["-q", "-dNOPAUSE", "-dBATCH", "-dSAFER", "-dEPSCrop", "-sDEVICE=png16m", "-r96"])
             .args(["-dFirstPage=1", "-dLastPage=1"])
             .arg(format!("-sOutputFile={}", part.display()))

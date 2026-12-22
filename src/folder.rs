@@ -217,8 +217,9 @@ mod tests {
     }
 
     /// A name no UTF-8 can hold is not in the walk: it neither opens as
-    /// a step nor breaks the order of the names beside it.
-    #[cfg(unix)]
+    /// a step nor breaks the order of the names beside it. (A Mac's file
+    /// system takes no such name.)
+    #[cfg(all(unix, not(target_os = "macos")))]
     #[test]
     fn a_name_that_is_not_utf8_is_not_walked() {
         let f = Folder::new(&["a.md", "b.md"]);

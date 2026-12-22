@@ -651,7 +651,7 @@ fn seven_entries(path: &Path) -> Option<Listing> {
     let deadline = Instant::now() + Duration::from_secs(10);
     let budget = Duration::from_secs(10);
     let log = util::cache_dir("tool").join(format!("7z-{}.log", std::process::id()));
-    let mut cmd = std::process::Command::new("7z");
+    let mut cmd = util::tool(&["7z", "7zz"]);
     cmd.args(["l", "-slt", "-p", "--"]).arg(path).stdin(std::process::Stdio::null());
     if let Ok(file) = std::fs::File::create(&log) {
         cmd.stdout(file);
