@@ -10,11 +10,15 @@ pub const HEX_LINES: usize = 4096;
 /// [`TEXT_CAP`] of them) and whose size is `total`: its text when it reads
 /// as text, else a hexdump of its start.
 pub fn source(head: &[u8], total: u64) -> Body {
-    if !is_text(head) {
+    let kept = if (head.len() as u64) < total { whole(head) } else { head };
+    let text = decode(kept).0;
+    // UTF-16 is full of NULs: what it says is told by its text.
+    let wide = head.starts_with(b"\xff\xfe") || head.starts_with(b"\xfe\xff");
+    if !is_text(if wide { text.as_bytes() } else { head }) {
         let lines = hexdump(head, 0, HEX_LINES);
         return Body::Hex { lines, start: 0, total };
     }
-    let (text, _) = cap_text(&lf(&decode(head).0));
+    let (text, _) = cap_text(&lf(&text));
     let lines = text.lines().count();
     Body::Text { text, lang: None, mono: true, lines }
 }
@@ -66,6 +70,20 @@ pub fn decode(bytes: &[u8]) -> (String, &'static str) {
     }
 }
 
+/// A cut file's head without the character the cut split: whole UTF-16
+/// code units, or the longest whole UTF-8 prefix. An 8-bit file's bytes are
+/// each a character, so they are left as they are.
+pub fn whole(head: &[u8]) -> &[u8] {
+    if head.starts_with(b"\xff\xfe") || head.starts_with(b"\xfe\xff") {
+        return &head[..head.len() & !1];
+    }
+    match std::str::from_utf8(head) {
+        // A cut at the very end is an incomplete sequence.
+        Err(e) if e.error_len().is_none() => &head[..e.valid_up_to()],
+        _ => head,
+    }
+}
+
 /// `%20` and its kin, byte by byte (a path keeps its UTF-8 whole).
 pub fn percent_decode(s: &str) -> String {
     let bytes = s.as_bytes();
@@ -87,11 +105,17 @@ pub fn cap_text(text: &str) -> (String, bool) {
     if text.len() <= TEXT_CAP {
         return (text.to_string(), false);
     }
-    let mut at = TEXT_CAP;
-    while !text.is_char_boundary(at) {
-        at -= 1;
+    (fit(text, TEXT_CAP).to_string(), true)
+}
+
+/// At most `room` bytes of `text`, cut on a character boundary: a running
+/// budget's share of a long text, where [`cap_text`]'s one cap fits.
+pub fn fit(text: &str, room: usize) -> &str {
+    let mut end = text.len().min(room);
+    while end > 0 && !text.is_char_boundary(end) {
+        end -= 1;
     }
-    (text[..at].to_string(), true)
+    &text[..end]
 }
 
 /// Line endings made `\n`, so a reader and its tests agree everywhere.
@@ -149,6 +173,28 @@ mod tests {
         assert_eq!(total, 6);
     }
 
+    /// UTF-16 is text though half its bytes are NUL; bytes that only open
+    /// like it are not.
+    #[test]
+    fn utf16_shows_as_text() {
+        for unit in [u16::to_le_bytes, u16::to_be_bytes] {
+            let b: Vec<u8> = [0xfeff].into_iter().chain("héllo\r\n".encode_utf16()).flat_map(unit).collect();
+            let Body::Text { text, .. } = source(&b, b.len() as u64) else { panic!("a hexdump") };
+            assert_eq!(text, "héllo\n");
+        }
+        assert!(matches!(source(b"\xff\xfe\0\0\x01\0\0\0", 8), Body::Hex { .. }));
+    }
+
+    /// A big file's head, cut inside a character, keeps every other one.
+    #[test]
+    fn a_cut_character_garbles_no_text() {
+        let head = &"né".as_bytes()[..2];
+        let Body::Text { text, .. } = source(&[b"\xc3\xa9 ", head].concat(), 100) else { panic!("a hexdump") };
+        assert_eq!(text, "é n");
+        assert_eq!(whole(b"\xff\xfeh\0i"), b"\xff\xfeh\0");
+        assert_eq!(whole(b"caf\xe9 x"), b"caf\xe9 x", "8-bit text is left alone");
+    }
+
     #[test]
     fn a_character_cut_at_the_end_is_still_text() {
         let mut b = "x".repeat((1 << 20) - 1).into_bytes();
@@ -172,6 +218,15 @@ mod tests {
         assert!(was);
         assert!(cut.len() <= TEXT_CAP);
         assert!(cut.chars().all(|c| c == 'é'));
+    }
+
+    #[test]
+    fn fit_takes_at_most_its_room_on_a_boundary() {
+        assert_eq!(fit(&"é".repeat(TEXT_CAP), 10), "é".repeat(5));
+        assert_eq!(fit("abc", 10), "abc");
+        assert_eq!(fit("abc", 0), "");
+        // A room that lands inside a character backs up to its start.
+        assert_eq!(fit("aé", 2), "a");
     }
 
     #[test]

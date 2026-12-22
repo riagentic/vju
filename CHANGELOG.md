@@ -23,9 +23,16 @@ SemVer tags that match the version the built app reports.
 - A diff lost each changed line that began with `-- ` or `++ `, and
   counted a mailed patch's signature as a removed line. A diff without
   git's headers names its files too.
+- A huge diff no longer floods the window: its first hunks and lines are
+  shown, its true counts stand, and a note says there is more.
 - A table's heads keep the letters the file has: they were all capitals.
 - A SQLite row older than one of its table's columns shows the column's
   default. A `.db` file that is no SQLite database opens as what it is.
+- A diff's files are named as they are: git's quotes around a name with
+  accents, its double name without `a/` and `b/`, and a renamed file's
+  old name stood there instead.
+- The source view shows UTF-16 text as text, not as a hexdump, and a text
+  over 2 MB no longer turns to garbled letters when the cut splits one.
 
 ## [0.1.249] - 2026-12-13
 

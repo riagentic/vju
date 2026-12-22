@@ -4,7 +4,7 @@
 use std::path::Path;
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use std::time::{Duration, Instant};
-pub use view_doc::source::{cap_text, decode, hexdump, lf};
+pub use view_doc::source::{cap_text, decode, fit, hexdump, lf, whole};
 
 /// `n` bytes as a person reads them: `512 B`, `3.4 KB`, `1.2 MB`.
 pub fn size(n: u64) -> String {
@@ -84,27 +84,8 @@ pub fn head(path: &Path, size: u64, cap: usize) -> Result<Vec<u8>, String> {
     let f = std::fs::File::open(path).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
     let mut buf = Vec::with_capacity(cap);
     f.take(cap as u64).read_to_end(&mut buf).map_err(|e| format!("cannot read {}: {e}", path.display()))?;
-    trim_tail(&mut buf);
+    buf.truncate(whole(&buf).len());
     Ok(buf)
-}
-
-/// Drop a trailing partial character: whole UTF-16 code units, or the
-/// longest whole UTF-8 prefix. An 8-bit file's bytes are each a character,
-/// so they are left as they are.
-fn trim_tail(head: &mut Vec<u8>) {
-    if head.starts_with(b"\xff\xfe") || head.starts_with(b"\xfe\xff") {
-        // UTF-16: the body after the 2-byte BOM is whole 2-byte code units.
-        if head.len() >= 2 && !(head.len() - 2).is_multiple_of(2) {
-            head.pop();
-        }
-        return;
-    }
-    if let Err(e) = std::str::from_utf8(head) {
-        // A cut at the very end is an incomplete sequence: keep the whole prefix.
-        if e.error_len().is_none() {
-            head.truncate(e.valid_up_to());
-        }
-    }
 }
 
 /// The most one in-process decompression may produce: a bomb — a few KB
