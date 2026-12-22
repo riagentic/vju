@@ -16,6 +16,9 @@ pub mod links;
 mod reader;
 mod ui;
 
+#[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+pub use reader::as_util;
+
 /// A file read: everything the window shows about it.
 #[derive(Clone, Debug)]
 pub struct Read {

@@ -34,36 +34,9 @@ pub fn read_path(path: &str) -> Result<Doc, String> {
     let p = std::path::Path::new(path);
     let guess = crate::detect::detect(p)?;
     let fmt = guess.format;
-    let read = || -> Result<Doc, String> {
-        Ok(match fmt.family {
-            registry::Family::Text => crate::text::read(p, Some(fmt.id))?,
-            registry::Family::Img => crate::img::read(p, Some(fmt.id))?,
-            registry::Family::Cad => crate::cad::read(p, Some(fmt.id))?,
-            registry::Family::Media => crate::media::read(p, Some(fmt.id))?,
-            registry::Family::Data => crate::data::read(p, Some(fmt.id))?,
-            registry::Family::Table => crate::table::read(p, Some(fmt.id))?,
-            registry::Family::Archive => crate::archive::read(p, Some(fmt.id))?,
-            registry::Family::Office => crate::office::read(p, Some(fmt.id))?,
-            registry::Family::Font => crate::font::read(p, Some(fmt.id))?,
-            registry::Family::Cert => crate::cert::read(p, Some(fmt.id))?,
-            registry::Family::Sqlite => crate::sqlite::read(p, Some(fmt.id))?,
-            registry::Family::Sub => crate::sub::read(p, Some(fmt.id))?,
-            registry::Family::Bin => crate::bin::read(p, Some(fmt.id))?,
-            registry::Family::Wasm => crate::wasm::read(p, Some(fmt.id))?,
-            registry::Family::Torrent => crate::torrent::read(p, Some(fmt.id))?,
-            registry::Family::Diff => crate::diff::read(p, Some(fmt.id))?,
-            registry::Family::Ical => crate::ical::read(p, Some(fmt.id))?,
-            registry::Family::Vcard => crate::vcard::read(p, Some(fmt.id))?,
-            registry::Family::Pdf => crate::pdf::read(p, Some(fmt.id))?,
-            registry::Family::Geo => crate::geo::read(p, Some(fmt.id))?,
-            registry::Family::Sci => crate::sci::read(p, Some(fmt.id))?,
-            registry::Family::Game => crate::game::read(p, Some(fmt.id))?,
-            registry::Family::Mail => crate::mail::read(p, Some(fmt.id))?,
-        })
-    };
     // Nothing dead-ends: a reader's refusal still opens the file, its text
     // or hexdump under the reason.
-    let mut doc = match read() {
+    let mut doc = match crate::reader(fmt.family)(p, Some(fmt.id)) {
         Ok(doc) => doc,
         Err(why) => {
             // The preview is the file's own first bytes — never the whole

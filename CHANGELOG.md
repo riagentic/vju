@@ -6,6 +6,15 @@ SemVer tags that match the version the built app reports.
 
 ## [Unreleased]
 
+### Changed
+
+- The app is one file: it starts itself as the detector and the readers. The
+  Linux package is 7.6 MB, was 30 MB; `ax build vju` makes it, not `pack.sh`.
+
+### Fixed
+
+- A release holds none of the folder names of the machine that built it.
+
 ## [0.2.37] - 2026-12-22
 
 The first release on GitHub.

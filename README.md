@@ -63,7 +63,7 @@ ax setup                          # once per machine
 
 git clone https://github.com/riagentic/vju
 cd vju
-sh pack.sh                        # makes dist/vju-<version>-linux-<arch>.tar.gz
+ax build vju                      # makes dist/vju-<version>-linux-<arch>.tar.gz
 ```
 
 Unpack the archive and run its install script, or start `vju` from the folder.
@@ -87,8 +87,10 @@ vju <file>
       └─ the window draws it: one view per kind of content
 ```
 
-The window parses nothing itself. Only when a reader is missing does the same
-code run in the window; Android and a browser tab always work that way.
+The window parses nothing itself. The app is one file: it starts itself again as
+the detector or the reader, unless their own programs lie beside it, as a
+development build has them. Android and a browser tab start no processes, so
+there the same code runs in the window.
 
 | folder | holds |
 |---|---|
@@ -98,7 +100,7 @@ code run in the window; Android and a browser tab always work that way.
 
 | variable | sets |
 |---|---|
-| `VJU_READERS` | the folder of the reader programs (default: beside `vju`) |
+| `VJU_READERS` | the folder of the reader programs (default: beside `vju`, else `vju` itself) |
 | `VJU_FFMPEG` | the ffmpeg to use |
 | `VJU_MEDIA_CACHE` | where converted media is kept |
 

@@ -233,15 +233,65 @@ pub(crate) mod scratch {
     }
 }
 
+use std::ffi::OsString;
 use std::path::Path;
+
+/// A family's reader: a file and its format's id → its document.
+pub type Reader = fn(&Path, Option<&str>) -> Result<schema::Doc, String>;
+
+/// The reader of `family`.
+pub fn reader(family: registry::Family) -> Reader {
+    use registry::Family;
+    match family {
+        Family::Text => text::read,
+        Family::Img => img::read,
+        Family::Cad => cad::read,
+        Family::Media => media::read,
+        Family::Data => data::read,
+        Family::Table => table::read,
+        Family::Archive => archive::read,
+        Family::Office => office::read,
+        Family::Font => font::read,
+        Family::Cert => cert::read,
+        Family::Sqlite => sqlite::read,
+        Family::Sub => sub::read,
+        Family::Bin => bin::read,
+        Family::Wasm => wasm::read,
+        Family::Torrent => torrent::read,
+        Family::Diff => diff::read,
+        Family::Ical => ical::read,
+        Family::Vcard => vcard::read,
+        Family::Pdf => pdf::read,
+        Family::Geo => geo::read,
+        Family::Sci => sci::read,
+        Family::Game => game::read,
+        Family::Mail => mail::read,
+    }
+}
+
+/// Be the util `bin` (`vju-detect`, `vju-read-img`…) with its arguments:
+/// the window's own program stands in for every util, so an app that ships
+/// as one file still reads each file in a process of its own.
+pub fn util_main(bin: &str, args: impl Iterator<Item = OsString>) -> std::process::ExitCode {
+    if bin == "vju-detect" {
+        return detect_args(args);
+    }
+    match registry::Family::ALL.into_iter().find(|f| f.bin() == bin) {
+        Some(family) => run_args(reader(family), args),
+        None => refuse(&format!("no util is named {bin}")),
+    }
+}
 
 /// The detector util's `main`: `<path>` → one JSON guess on stdout (its
 /// format, family, MIME, certainty and whether the name lied).
 pub fn detect_main() -> std::process::ExitCode {
-    let Some(arg) = std::env::args_os().nth(1) else {
+    detect_args(std::env::args_os().skip(1))
+}
+
+fn detect_args(mut args: impl Iterator<Item = OsString>) -> std::process::ExitCode {
+    let Some(path) = args.next().map(std::path::PathBuf::from) else {
         return refuse("usage: vju-detect <file>");
     };
-    let path = std::path::PathBuf::from(arg);
     match detect::detect(&path) {
         Ok(g) => {
             let out = serde_json::json!({
@@ -265,9 +315,12 @@ pub fn detect_main() -> std::process::ExitCode {
 
 /// Run one family's reader from a binary's `main`: `<path> [format]`,
 /// one JSON document on stdout; a refusal is `{"error": …}`, exit 1.
-pub fn run(reader: fn(&Path, Option<&str>) -> Result<schema::Doc, String>) -> std::process::ExitCode {
-    let mut args = std::env::args_os().skip(1).map(std::path::PathBuf::from);
-    let Some(path) = args.next() else {
+pub fn run(reader: Reader) -> std::process::ExitCode {
+    run_args(reader, std::env::args_os().skip(1))
+}
+
+fn run_args(reader: Reader, mut args: impl Iterator<Item = OsString>) -> std::process::ExitCode {
+    let Some(path) = args.next().map(std::path::PathBuf::from) else {
         return refuse("usage: <reader> <file> [format]");
     };
     let format = args.next().map(|f| f.to_string_lossy().into_owned());

@@ -8,7 +8,20 @@ use aio_shell::desktop::{Item, Tray};
 /// next `vju <file>` shows at once. Quit is the tray's own last item.
 static MENU: [Item; 1] = [Item::run("Open…", app::open_dialog)];
 
-fn main() -> std::io::Result<()> {
+fn main() -> std::process::ExitCode {
+    if let Some(code) = app::as_util() {
+        return code;
+    }
+    match window() {
+        Ok(()) => std::process::ExitCode::SUCCESS,
+        Err(e) => {
+            eprintln!("Error: {e:?}");
+            std::process::ExitCode::FAILURE
+        }
+    }
+}
+
+fn window() -> std::io::Result<()> {
     let cfg = aio::config!();
     let Start::Run(dirs) = aio_shell::start(&cfg, aio::app_version!())? else { return Ok(()) };
     _ = app::SOURCE.set(aio::Source::for_app(&cfg, &dirs)?);

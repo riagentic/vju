@@ -54,7 +54,43 @@ fn has_tools(dir: &Path) -> bool {
     dir.join(name).is_file()
 }
 
-/// The util `bin`'s path, or why it is missing.
+/// The argument that makes the app's own program a util: its name follows,
+/// then the util's arguments.
+#[cfg(not(target_os = "android"))]
+const AS_UTIL: &str = "--as-util";
+
+/// The app's own program, once its launcher said it answers [`AS_UTIL`] (a
+/// test's never does: it would run the tests again).
+#[cfg(not(target_os = "android"))]
+static MYSELF: std::sync::OnceLock<PathBuf> = std::sync::OnceLock::new();
+
+/// The launcher's first call. Started as a util, this process is one, and
+/// its exit code comes back; else it may be started as one from now on.
+#[cfg(not(target_os = "android"))]
+pub fn as_util() -> Option<std::process::ExitCode> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().is_some_and(|a| a == AS_UTIL) {
+        let bin = args.next().unwrap_or_default();
+        return Some(vju_readers::util_main(&bin.to_string_lossy(), args));
+    }
+    if let Ok(me) = std::env::current_exe() {
+        _ = MYSELF.set(me);
+    }
+    None
+}
+
+/// How the util `bin` is started: its own program beside the app, else the
+/// app itself as one, so a crash stays out of the window either way.
+#[cfg(not(target_os = "android"))]
+fn util(bin: &str) -> Result<aio::process::Command, String> {
+    match (tool(bin), MYSELF.get()) {
+        (Ok(own), _) => Ok(aio::process::Command::new(own)),
+        (Err(_), Some(me)) => Ok(aio::process::Command::new(me).arg(AS_UTIL).arg(bin)),
+        (Err(why), None) => Err(why),
+    }
+}
+
+/// The util `bin`'s own program, or why it is missing.
 #[cfg(not(target_os = "android"))]
 pub fn tool(bin: &str) -> Result<PathBuf, String> {
     let dir = tools_dir().ok_or_else(|| {
@@ -99,10 +135,10 @@ pub async fn read(path: String) -> Result<Read, String> {
         // read a device forever, and the in-process readers refuse too.
         return Err(format!("{shown} is not a regular file: a pipe, device or socket holds no bytes"));
     }
-    let Ok(detect) = tool("vju-detect") else {
+    let Ok(detect) = util("vju-detect") else {
         return fallback(path, "the detector util is not installed".into(), None).await;
     };
-    let out = match aio::process::Command::new(&detect).arg(&path).run(Some(Duration::from_secs(20))).await {
+    let out = match detect.arg(&path).run(Some(Duration::from_secs(20))).await {
         Ok(out) => out,
         Err(e) => return fallback(path, format!("cannot run vju-detect: {e}"), None).await,
     };
@@ -121,15 +157,10 @@ pub async fn read(path: String) -> Result<Read, String> {
         Ok(d) => d,
         Err(e) => return fallback(path, format!("the detector answered something odd: {e}"), None).await,
     };
-    let Ok(util) = tool(&detected.bin) else {
+    let Ok(util) = util(&detected.bin) else {
         return fallback(path, format!("the {} util is not installed", detected.bin), Some(detected)).await;
     };
-    let out = match aio::process::Command::new(&util)
-        .arg(&path)
-        .arg(&detected.format)
-        .run(Some(Duration::from_secs(60)))
-        .await
-    {
+    let out = match util.arg(&path).arg(&detected.format).run(Some(Duration::from_secs(60))).await {
         Ok(out) => out,
         Err(e) => return fallback(path, format!("cannot run {}: {e}", detected.bin), Some(detected)).await,
     };
