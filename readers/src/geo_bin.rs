@@ -476,7 +476,7 @@ fn fit(mut doc: Doc, b: &[u8]) -> Doc {
         );
     }
     if let Some(t) = id(4) {
-        doc = doc.meta("created", view_doc::utc(t + FIT_EPOCH as i64));
+        doc = doc.meta("created", vju_doc::utc(t + FIT_EPOCH as i64));
     }
     if !f.sports.is_empty() {
         f.sports.dedup();
@@ -924,7 +924,7 @@ fn osmpbf(mut doc: Doc, src: &Src) -> Doc {
                 (5, V::Bytes(s)) => features.1.push(String::from_utf8_lossy(s).into_owned()),
                 (16, V::Bytes(s)) => doc = doc.meta("written by", String::from_utf8_lossy(s)),
                 (17, V::Bytes(s)) => doc = doc.meta("source", String::from_utf8_lossy(s)),
-                (32, V::Int(t)) => doc = doc.meta("data as of", view_doc::utc(t as i64)),
+                (32, V::Int(t)) => doc = doc.meta("data as of", vju_doc::utc(t as i64)),
                 (33, V::Int(n)) => doc = doc.meta("replication sequence", n.to_string()),
                 (34, V::Bytes(s)) => doc = doc.meta("replication from", String::from_utf8_lossy(s)),
                 _ => {}

@@ -22,7 +22,7 @@ const TIMES: [&str; 5] = ["exp", "nbf", "iat", "auth_time", "updated_at"];
 
 /// A time claim as a date and how far it is from now.
 fn when(now: i64, at: i64) -> String {
-    format!("{} ({})", view_doc::utc(at), relative(now, at))
+    format!("{} ({})", vju_doc::utc(at), relative(now, at))
 }
 
 /// A JSON value as fields of `f`, `depth` deep under it: an object's
@@ -306,11 +306,11 @@ fn signed(head: &Map<String, Value>, payload: &[u8], signature: usize, now: i64)
     match (exp, nbf) {
         (Some(exp), _) if now > exp => {
             f = f.field("validity", format!("expired {}", relative(now, exp)));
-            f.notes.push(format!("expired on {}", view_doc::utc(exp)));
+            f.notes.push(format!("expired on {}", vju_doc::utc(exp)));
         }
         (_, Some(nbf)) if now < nbf => {
             f = f.field("validity", format!("not valid yet: valid {}", relative(now, nbf)));
-            f.notes.push(format!("not valid before {}", view_doc::utc(nbf)));
+            f.notes.push(format!("not valid before {}", vju_doc::utc(nbf)));
         }
         (Some(exp), _) => f = f.field("validity", format!("in its dates: expires {}", relative(now, exp))),
         _ => {}
@@ -431,7 +431,7 @@ pub(crate) fn paseto(text: &str, now: i64) -> Option<Vec<Found>> {
                 match (at("exp"), at("nbf")) {
                     (Some(exp), _) if now > exp => {
                         f = f.field("validity", format!("expired {}", relative(now, exp)));
-                        f.notes.push(format!("expired on {}", view_doc::utc(exp)));
+                        f.notes.push(format!("expired on {}", vju_doc::utc(exp)));
                     }
                     (_, Some(nbf)) if now < nbf => {
                         f = f.field("validity", format!("not valid yet: valid {}", relative(now, nbf)));

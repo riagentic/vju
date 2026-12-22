@@ -186,9 +186,9 @@ pub(crate) mod lab {
         .unwrap();
         assert_eq!(doc.format, g.format.id);
         let doc = doc.bounded();
-        // To look at what a test drew: `VIEW_LAB_DUMP=<folder>` keeps each
+        // To look at what a test drew: `VJU_LAB_DUMP=<folder>` keeps each
         // document as `<file name>.json` there.
-        if let Some(dir) = std::env::var_os("VIEW_LAB_DUMP") {
+        if let Some(dir) = std::env::var_os("VJU_LAB_DUMP") {
             let name = format!("{}.json", path.file_name().unwrap().to_string_lossy());
             std::fs::write(std::path::Path::new(&dir).join(name), serde_json::to_string(&doc).unwrap()).unwrap();
         }

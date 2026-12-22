@@ -280,7 +280,7 @@ fn outline(mut f: Found, t: Tlv<'_>, depth: u8) -> Found {
         0x05 => ("NULL".into(), String::new()),
         0x01 => ("BOOLEAN".into(), String::new()),
         0x0c | 0x13 | 0x14 | 0x16 | 0x1e => ("string".into(), size),
-        0x17 | 0x18 => ("time".into(), time(t).map(view_doc::utc).unwrap_or_default()),
+        0x17 | 0x18 => ("time".into(), time(t).map(vju_doc::utc).unwrap_or_default()),
         tag if tag & 0xc0 == 0x80 => (format!("[{}]", tag & 0x1f), size),
         tag => (format!("tag 0x{tag:02x}"), size),
     };
@@ -754,7 +754,7 @@ pub(crate) fn days_of(year: i64, month: i64, day: i64) -> Option<i64> {
 
 /// A moment as its date and how far it is: `2030-01-01 00:00:00 UTC (in 4 years)`.
 pub(crate) fn when(now: i64, at: i64) -> String {
-    format!("{} ({})", view_doc::utc(at), relative(now, at))
+    format!("{} ({})", vju_doc::utc(at), relative(now, at))
 }
 
 /// How many bits a DER INTEGER's magnitude has (a modulus's size).
@@ -1000,7 +1000,7 @@ pub(crate) fn scts(b: &[u8]) -> Vec<String> {
         at += 2 + len;
         // Version, the log's id (32 bytes), the time in milliseconds.
         let (Some(log), Some(ms)) = (sct.get(1..33), be(sct, 33, 8)) else { continue };
-        out.push(format!("log {} at {}", seckit::b64(log), view_doc::utc((ms / 1000) as i64)));
+        out.push(format!("log {} at {}", seckit::b64(log), vju_doc::utc((ms / 1000) as i64)));
     }
     out
 }
@@ -1149,7 +1149,7 @@ fn extension(id: &str, v: Tlv<'_>, value: &[u8]) -> (String, Vec<(String, String
             one(small(v).map_or_else(|| hex(v.body, ""), |n| n.to_string()))
         }
         "2.5.29.21" => one(small(v).map_or("unknown", reason).to_string()),
-        "2.5.29.24" => one(time(v).map(view_doc::utc).unwrap_or_default()),
+        "2.5.29.24" => one(time(v).map(vju_doc::utc).unwrap_or_default()),
         "2.5.29.28" => {
             // [0] the point's name, then flags: only user, only CA, …
             let names: Vec<String> = kids
@@ -1251,9 +1251,9 @@ fn certificate(top: Tlv<'_>, f: &[Tlv<'_>], now: i64) -> Option<Found> {
         found.notes.push("self-signed: its issuer is its own subject".into());
     }
     if now > to {
-        found.notes.push(format!("expired {} (on {})", relative(now, to), view_doc::utc(to)));
+        found.notes.push(format!("expired {} (on {})", relative(now, to), vju_doc::utc(to)));
     } else if now < from {
-        found.notes.push(format!("not valid before {} ({})", view_doc::utc(from), relative(now, from)));
+        found.notes.push(format!("not valid before {} ({})", vju_doc::utc(from), relative(now, from)));
     }
     Some(found)
 }
@@ -1267,7 +1267,7 @@ fn revocation_list(top: Tlv<'_>, f: &[Tlv<'_>], signature: Tlv<'_>, now: i64) ->
     if let Some(next) = f.get(3).and_then(|t| time(*t)) {
         found = found.field("next update", when(now, next));
         if now > next {
-            found.notes.push(format!("out of date since {} ({})", view_doc::utc(next), relative(now, next)));
+            found.notes.push(format!("out of date since {} ({})", vju_doc::utc(next), relative(now, next)));
         }
     }
     // The revoked: serial, when, and — in an entry extension — why.
@@ -1292,7 +1292,7 @@ fn revocation_list(top: Tlv<'_>, f: &[Tlv<'_>], signature: Tlv<'_>, now: i64) ->
             }
         }
         if let ([number, at, ..], true) = (parts.as_slice(), i < 20) {
-            let at = time(*at).map(view_doc::utc).unwrap_or_default();
+            let at = time(*at).map(vju_doc::utc).unwrap_or_default();
             found =
                 found.sub(serial(*number), format!("revoked {at}{}", why.map_or(String::new(), |w| format!(" · {w}"))));
         }

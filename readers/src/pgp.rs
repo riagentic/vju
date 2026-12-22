@@ -5,7 +5,7 @@
 //! material is never read: the walk stops where it begins.
 
 use crate::seckit::{Found, hex, relative, sha1, sha256};
-use view_doc::utc;
+use vju_doc::utc;
 
 /// The most keys (or messages, or armour blocks) one file sends, the
 /// most fields one of them holds, and the most packets one walk reads.

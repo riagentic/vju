@@ -499,11 +499,11 @@ fn cache_dir() -> PathBuf {
     test_cache_dir()
 }
 
-/// `$XDG_CACHE_HOME/view-media` (`%LOCALAPPDATA%` on Windows): somewhere a
-/// converted film can live between opens. `VIEW_MEDIA_CACHE` overrides it.
+/// `$XDG_CACHE_HOME/vju-media` (`%LOCALAPPDATA%` on Windows): somewhere a
+/// converted film can live between opens. `VJU_MEDIA_CACHE` overrides it.
 #[cfg(all(not(test), not(target_arch = "wasm32"), not(target_os = "android")))]
 fn cache_dir() -> PathBuf {
-    if let Some(dir) = std::env::var_os("VIEW_MEDIA_CACHE") {
+    if let Some(dir) = std::env::var_os("VJU_MEDIA_CACHE") {
         return PathBuf::from(dir);
     }
     let base = if cfg!(windows) {
@@ -514,19 +514,19 @@ fn cache_dir() -> PathBuf {
         // aio-ok(paths): the same; readers links no aio runtime to ask for a home.
         xdg.or_else(|| std::env::var_os("HOME").map(|h| PathBuf::from(h).join(".cache")))
     };
-    base.unwrap_or_else(std::env::temp_dir).join("view-media")
+    base.unwrap_or_else(std::env::temp_dir).join("vju-media")
 }
 
 /// The folder test builds convert into; removed once the audit is done.
 #[cfg(test)]
 pub(crate) fn test_cache_dir() -> PathBuf {
-    std::env::temp_dir().join(format!("view-media-test-{}", std::process::id()))
+    std::env::temp_dir().join(format!("vju-media-test-{}", std::process::id()))
 }
 
-/// ffmpeg: `VIEW_FFMPEG` when set, else beside the app or on `PATH`.
+/// ffmpeg: `VJU_FFMPEG` when set, else beside the app or on `PATH`.
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 fn ffmpeg() -> Option<PathBuf> {
-    if let Some(path) = std::env::var_os("VIEW_FFMPEG") {
+    if let Some(path) = std::env::var_os("VJU_FFMPEG") {
         let path = PathBuf::from(path);
         return path.is_file().then_some(path);
     }
@@ -671,7 +671,7 @@ mod tests {
         use super::*;
 
         fn test_dir(tag: &str) -> PathBuf {
-            let dir = std::env::temp_dir().join(format!("view-media-{tag}-{}", std::process::id()));
+            let dir = std::env::temp_dir().join(format!("vju-media-{tag}-{}", std::process::id()));
             let _ = std::fs::remove_dir_all(&dir);
             std::fs::create_dir_all(&dir).unwrap();
             dir

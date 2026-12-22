@@ -455,10 +455,10 @@ pub(crate) mod probe {
         }
     }
 
-    /// The picture of a drawn body written to `VIEW_GAME_PNG_DIR/<name>.png`
+    /// The picture of a drawn body written to `VJU_GAME_PNG_DIR/<name>.png`
     /// when that is set: how a person looks at what a test drew.
     pub fn keep_png(doc: &Doc, name: &str) {
-        let (Some(dir), crate::schema::Body::Image { src, .. }) = (std::env::var_os("VIEW_GAME_PNG_DIR"), &doc.body)
+        let (Some(dir), crate::schema::Body::Image { src, .. }) = (std::env::var_os("VJU_GAME_PNG_DIR"), &doc.body)
         else {
             return;
         };

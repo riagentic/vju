@@ -132,7 +132,7 @@ fn plain(b: &[u8]) -> bool {
 
 /// A moment: seconds since 1970 and the nanoseconds past them.
 fn date(secs: i64, nanos: u32) -> Val {
-    let at = view_doc::utc(secs);
+    let at = vju_doc::utc(secs);
     Val::tag("date", Val::Raw(if nanos == 0 { at } else { format!("{at} +{:.9} s", f64::from(nanos) / 1e9) }))
 }
 
@@ -665,7 +665,7 @@ mod bson {
             0x07 => {
                 let id = d.take(12).need()?;
                 let made = u32::from_be_bytes([id[0], id[1], id[2], id[3]]);
-                Val::tag("ObjectId", Val::Raw(format!("{} · made {}", hex(id), view_doc::utc(made.into()))))
+                Val::tag("ObjectId", Val::Raw(format!("{} · made {}", hex(id), vju_doc::utc(made.into()))))
             }
             0x08 => Val::Bool(d.u8().need()? != 0),
             0x09 => {
@@ -693,7 +693,7 @@ mod bson {
             0x10 => Val::Int((d.le32().need()? as i32).into()),
             0x11 => {
                 let v = d.le64().need()?;
-                Val::tag("timestamp", Val::Raw(format!("{} · increment {}", view_doc::utc((v >> 32) as i64), v as u32)))
+                Val::tag("timestamp", Val::Raw(format!("{} · increment {}", vju_doc::utc((v >> 32) as i64), v as u32)))
             }
             0x12 => Val::Int((d.le64().need()? as i64).into()),
             0x13 => {

@@ -7,7 +7,7 @@ edition = "2024"
 publish = false
 
 [package]
-name = "view"
+name = "vju"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
@@ -19,14 +19,14 @@ aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "
 
 # What the window and its readers share: one document shape, one format list.
 # `aio` brings serde and serde_json (no dependency of their own to add).
-view-doc = { path = "doc" }
+vju-doc = { path = "doc" }
 
 # The readers' detection and family cores (the same code their utils run).
 # The window starts one small util per file when they are beside it; when
 # they are not (a fresh `ax dev` builds the app alone) or a util fails, the
 # same readers run in this process, so a file never dead-ends. A browser tab
 # and Android have no utils at all and always read this way.
-view-readers = { path = "readers" }
+vju-readers = { path = "readers" }
 
 # The system's open dialog, and the launches "Open with" hands over. Native
 # only: a browser tab has neither.

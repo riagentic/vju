@@ -138,8 +138,8 @@ impl Dtype {
                     _ => None,
                 };
                 match secs {
-                    Some(s) if self.unit == "D" => view_doc::utc(s).chars().take(10).collect(),
-                    Some(s) => view_doc::utc(s),
+                    Some(s) if self.unit == "D" => vju_doc::utc(s).chars().take(10).collect(),
+                    Some(s) => vju_doc::utc(s),
                     None => format!("{v} {}", self.unit),
                 }
             }

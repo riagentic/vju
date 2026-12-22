@@ -367,7 +367,7 @@ fn tools(id: &str) -> Vec<&'static [&'static str]> {
 pub fn convert(path: &std::path::Path, id: &str) -> Result<Vec<u8>, String> {
     use std::time::{Duration, Instant};
     let input = std::path::absolute(path).map_err(|e| e.to_string())?;
-    let dir = std::env::temp_dir().join("view-img");
+    let dir = std::env::temp_dir().join("vju-img");
     let out = dir.join(format!("tool-{}.png", std::process::id()));
     let (mut tried, mut failed) = (Vec::new(), Vec::new());
     for tool in tools(id) {

@@ -830,7 +830,7 @@ fn tle_row(name: &str, l1: &str, l2: &str) -> Option<Vec<String>> {
         name.to_string(),
         f(l1, 3, 7)?,
         f(l1, 10, 17)?,
-        view_doc::utc(epoch as i64),
+        vju_doc::utc(epoch as i64),
         format!("{incl:.4}"),
         format!("{raan:.4}"),
         format!("{ecc:.7}"),

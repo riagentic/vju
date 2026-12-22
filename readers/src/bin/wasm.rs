@@ -1,3 +1,3 @@
 fn main() -> std::process::ExitCode {
-    view_readers::run(view_readers::wasm::read)
+    vju_readers::run(vju_readers::wasm::read)
 }

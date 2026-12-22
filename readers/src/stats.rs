@@ -152,7 +152,7 @@ fn julian(day: u32, ms: u32) -> String {
     if day == 0 {
         return String::new();
     }
-    view_doc::utc((i64::from(day) - 2_440_588) * 86_400 + i64::from(ms / 1000)).trim_end_matches(" UTC").to_string()
+    vju_doc::utc((i64::from(day) - 2_440_588) * 86_400 + i64::from(ms / 1000)).trim_end_matches(" UTC").to_string()
 }
 
 fn dbf_cell(f: &DbfField, b: &[u8]) -> String {

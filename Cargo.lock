@@ -1339,28 +1339,28 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "0b928f33d975fc6ad9f86c8f283853ad26bdd5b10b7f1542aa2fa15e2289105a"
 
 [[package]]
-name = "view"
+name = "vju"
 version = "0.1.0"
 dependencies = [
  "aio-rs",
  "aio-rs-shell",
- "view-doc",
- "view-readers",
+ "vju-doc",
+ "vju-readers",
  "wasm-bindgen",
 ]
 
 [[package]]
-name = "view-app"
+name = "vju-app"
 version = "0.1.0"
 dependencies = [
  "aio-rs",
  "aio-rs-shell",
- "view",
- "view-readers",
+ "vju",
+ "vju-readers",
 ]
 
 [[package]]
-name = "view-doc"
+name = "vju-doc"
 version = "0.1.0"
 dependencies = [
  "pulldown-cmark",
@@ -1368,7 +1368,7 @@ dependencies = [
 ]
 
 [[package]]
-name = "view-readers"
+name = "vju-readers"
 version = "0.1.0"
 dependencies = [
  "brotli-decompressor",
@@ -1379,7 +1379,7 @@ dependencies = [
  "ruzstd",
  "serde",
  "serde_json",
- "view-doc",
+ "vju-doc",
 ]
 
 [[package]]

@@ -1,12 +1,12 @@
 //! The readers' shared core: the format registry, detection, and the
 //! helpers each family's binary uses.
 //!
-//! One binary per family (`view-read-text`, `view-read-img`, …): the view
+//! One binary per family (`vju-read-text`, `vju-read-img`, …): the view
 //! starts only the one a file needs, so a 2 MB reader never pays for a PDF
 //! parser, and a file no reader knows costs one small process. Every
 //! reader writes one [`Doc`] as JSON and exits; the view only draws it.
 
-pub use view_doc::{registry, schema};
+pub use vju_doc::{registry, schema};
 
 pub mod appimage;
 pub mod archive;
@@ -212,7 +212,7 @@ pub(crate) mod scratch {
     pub fn file(name: &str, bytes: impl AsRef<[u8]>) -> File {
         static N: AtomicU32 = AtomicU32::new(0);
         let n = N.fetch_add(1, Ordering::Relaxed);
-        let dir = std::env::temp_dir().join(format!("view-test-{}-{n}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-test-{}-{n}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join(name);
         std::fs::write(&p, bytes).unwrap();
@@ -239,7 +239,7 @@ use std::path::Path;
 /// format, family, MIME, certainty and whether the name lied).
 pub fn detect_main() -> std::process::ExitCode {
     let Some(arg) = std::env::args_os().nth(1) else {
-        return refuse("usage: view-detect <file>");
+        return refuse("usage: vju-detect <file>");
     };
     let path = std::path::PathBuf::from(arg);
     match detect::detect(&path) {
@@ -305,7 +305,7 @@ pub fn fs_meta(path: &Path) -> Vec<schema::Meta> {
             Ok(d) => d.as_secs() as i64,
             Err(e) => -(e.duration().as_secs() as i64),
         };
-        Some(view_doc::utc(s))
+        Some(vju_doc::utc(s))
     };
     let mut out = vec![Meta::new("path", std::path::absolute(path).unwrap_or(path.into()).to_string_lossy())];
     out.extend(when(md.modified()).map(|t| Meta::new("modified", t)));
@@ -379,7 +379,7 @@ mod tests {
     /// each names why instead of waiting or reading forever.
     #[test]
     fn only_regular_files_are_files() {
-        let dir = std::env::temp_dir().join(format!("view-file-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-file-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let err = file(&dir).unwrap_err();
         assert!(err.contains("folder"), "{err}");
@@ -426,7 +426,7 @@ mod tests {
     /// giant costs one stat, never a gigabyte of memory.
     #[test]
     fn a_huge_file_is_refused_by_its_size() {
-        let dir = std::env::temp_dir().join(format!("view-huge-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-huge-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("big.bin");
         std::fs::File::create(&p).unwrap().set_len(PARSE_CAP + 1).unwrap();

@@ -1,4 +1,4 @@
 //! The mail util: mail.
 fn main() -> std::process::ExitCode {
-    view_readers::run(view_readers::mail::read)
+    vju_readers::run(vju_readers::mail::read)
 }

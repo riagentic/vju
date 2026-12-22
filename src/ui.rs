@@ -4,8 +4,8 @@
 
 use crate::prelude::*;
 use crate::{Mode, Read};
-use view_doc::schema::Sheet;
-use view_doc::{Body, Doc, Entry, Node};
+use vju_doc::schema::Sheet;
+use vju_doc::{Body, Doc, Entry, Node};
 
 /// The window's keys. Under `GlobalKeys` (the app root), so they live as
 /// long as the window does.
@@ -50,7 +50,7 @@ pub fn Shortcuts() -> View {
                 fullscreen(on);
             }),
         ),
-        // Out of sight, still running: the next `view <file>` shows at once.
+        // Out of sight, still running: the next `vju <file>` shows at once.
         #[cfg(not(target_arch = "wasm32"))]
         ("Escape", Box::new(|_| aio_shell::page::close())),
         #[cfg(not(target_arch = "wasm32"))]
@@ -91,7 +91,7 @@ pub fn Window() -> View {
     aio::head::use_head(move || {
         let name = current.with(|p| file_name(p));
         let title = match mode.get() {
-            _ if name.is_empty() => "view".to_string(),
+            _ if name.is_empty() => "vju".to_string(),
             Mode::Content => name,
             Mode::Source => format!("{name} · source"),
             Mode::Meta => format!("{name} · metadata"),
@@ -197,8 +197,8 @@ async fn read_file(path: String) -> Result<Read, String> {
     }
     #[cfg(target_arch = "wasm32")]
     {
-        match view_readers::inline::held(&path) {
-            Some(bytes) => view_readers::inline::read_bytes(&path, &bytes).map(|doc| Read { doc }),
+        match vju_readers::inline::held(&path) {
+            Some(bytes) => vju_readers::inline::read_bytes(&path, &bytes).map(|doc| Read { doc }),
             None => Err(format!("{path} was picked in another tab: pick it again")),
         }
     }
@@ -215,7 +215,7 @@ fn Waiting() -> View {
 #[component]
 fn Source(path: String) -> View {
     // The name says which language the text is coloured as.
-    let lang = view_doc::registry::of_name(&file_name(&path)).map(|f| f.id).unwrap_or_default();
+    let lang = vju_doc::registry::of_name(&file_name(&path)).map(|f| f.id).unwrap_or_default();
     let read = resource(move || {
         let path = path.clone();
         async move {
@@ -225,8 +225,8 @@ fn Source(path: String) -> View {
             }
             #[cfg(target_arch = "wasm32")]
             {
-                view_readers::inline::held(&path)
-                    .map(|b| view_doc::source::source(&b[..b.len().min(view_doc::schema::TEXT_CAP)], b.len() as u64))
+                vju_readers::inline::held(&path)
+                    .map(|b| vju_doc::source::source(&b[..b.len().min(vju_doc::schema::TEXT_CAP)], b.len() as u64))
                     .ok_or_else(|| format!("{path} was picked in another tab: pick it again"))
             }
         }
@@ -257,12 +257,12 @@ fn Loading(read: Prop<Resource<Result<Read, String>>>, meta: bool) -> View {
 }
 
 /// Text as code: every line numbered, its tokens coloured as `lang`
-/// reads them (`view_doc::highlight`). The page is made of the text
+/// reads them (`vju_doc::highlight`). The page is made of the text
 /// escaped, so nothing a file holds is markup; `--digits` is the width
 /// the line numbers take.
 fn code(t: &'static str, text: &str, lang: &str) -> View {
     let digits = text.lines().count().max(1).to_string().len();
-    let html = view_doc::highlight::page(text, lang);
+    let html = vju_doc::highlight::page(text, lang);
     rsx! { pre { class: "pre code", "data-t": t, style: "--digits: {digits}", dangerous_inner_html: html } }
 }
 
@@ -278,15 +278,15 @@ fn problem(why: String) -> View {
 /// the file system said, then what the reader noticed.
 #[component]
 fn Metadata(doc: Doc) -> View {
-    let label = view_doc::registry::by_id(&doc.format).map(|f| f.label()).unwrap_or(doc.mime.as_str()).to_string();
+    let label = vju_doc::registry::by_id(&doc.format).map(|f| f.label()).unwrap_or(doc.mime.as_str()).to_string();
     let mut rows = vec![
-        view_doc::Meta::new("name", doc.name.clone()),
-        view_doc::Meta::new("format", format!("{label} ({})", doc.format)),
-        view_doc::Meta::new("mime", doc.mime.clone()),
-        view_doc::Meta::new("reader", doc.family.clone()),
+        vju_doc::Meta::new("name", doc.name.clone()),
+        vju_doc::Meta::new("format", format!("{label} ({})", doc.format)),
+        vju_doc::Meta::new("mime", doc.mime.clone()),
+        vju_doc::Meta::new("reader", doc.family.clone()),
     ];
     if !doc.summary.is_empty() {
-        rows.push(view_doc::Meta::new("summary", doc.summary.clone()));
+        rows.push(vju_doc::Meta::new("summary", doc.summary.clone()));
     }
     rows.extend(doc.meta.iter().cloned());
     rsx! {
@@ -342,7 +342,7 @@ fn file_name(path: &str) -> String {
         .file_name()
         .map(|n| n.to_string_lossy().into_owned())
         .unwrap_or_else(|| path.to_string());
-    view_doc::clip(&name, 120)
+    vju_doc::clip(&name, 120)
 }
 
 /// A page in its frame, once clicked, has the keyboard: its keys are handed
@@ -352,8 +352,8 @@ fn file_name(path: &str) -> String {
 const FRAME: &str = r#"for (const f of document.querySelectorAll('iframe.html')) {
   const hook = () => {
     const d = f.contentDocument;
-    if (!d || d.viewHooked) return;
-    d.viewHooked = true;
+    if (!d || d.vjuHooked) return;
+    d.vjuHooked = true;
     d.addEventListener('keydown', (e) => {
       if (e.target.closest?.('input, textarea, select') || (e.key === 'Enter' && e.target.closest?.('a, button, summary'))) return;
       const { key, code, ctrlKey, shiftKey, altKey, metaKey, repeat } = e;
@@ -440,11 +440,11 @@ mod document {
         }
     }
 
-    /// Markdown as a page (`view_doc::markdown`): what the file holds is
+    /// Markdown as a page (`vju_doc::markdown`): what the file holds is
     /// escaped there, so nothing in it is markup but what the page made. A
     /// picture it names by path is the one beside `file`.
     fn markdown(source: &str, file: &str) -> View {
-        let html = view_doc::markdown::page(source, |picture| crate::links::beside(file, picture));
+        let html = vju_doc::markdown::page(source, |picture| crate::links::beside(file, picture));
         rsx! { div { class: "aio-md md", "data-t": "md", dangerous_inner_html: html } }
     }
 
@@ -676,7 +676,7 @@ mod document {
         rsx! { div { class: "tree-body", "data-t": "tree", {rows} } }
     }
 
-    fn archive_view(entries: Vec<Entry>, peek: Option<view_doc::Peek>) -> View {
+    fn archive_view(entries: Vec<Entry>, peek: Option<vju_doc::Peek>) -> View {
         // What else the archive says of a member (its date, its rights)
         // gets a column when one does.
         let noted = entries.iter().any(|e| !e.note.is_empty());
@@ -684,8 +684,8 @@ mod document {
             .into_iter()
             .enumerate()
             .map(|(i, e)| {
-                let size = view_doc::human_size(e.size);
-                let packed = if e.packed > 0 { view_doc::human_size(e.packed) } else { String::new() };
+                let size = vju_doc::human_size(e.size);
+                let packed = if e.packed > 0 { vju_doc::human_size(e.packed) } else { String::new() };
                 rsx! {
                     tr { key: "{i}",
                         td { "{e.name}" }
@@ -715,7 +715,7 @@ mod document {
         }
     }
 
-    fn pages_view(pages: Vec<view_doc::Page>) -> View {
+    fn pages_view(pages: Vec<vju_doc::Page>) -> View {
         let rows = pages
             .into_iter()
             .map(|p| {
@@ -736,7 +736,7 @@ mod document {
         rsx! { div { class: "pages-body", "data-t": "pages", {rows} } }
     }
 
-    fn cues_view(cues: Vec<view_doc::Cue>) -> View {
+    fn cues_view(cues: Vec<vju_doc::Cue>) -> View {
         let rows = cues
             .into_iter()
             .enumerate()
@@ -755,7 +755,7 @@ mod document {
         rsx! { div { class: "cues-body scroll", "data-t": "cues", {rows} } }
     }
 
-    fn cards_view(cards: Vec<view_doc::Card>) -> View {
+    fn cards_view(cards: Vec<vju_doc::Card>) -> View {
         let rows = cards
             .into_iter()
             .enumerate()
@@ -779,7 +779,7 @@ mod document {
         rsx! { div { class: "cards-body", "data-t": "cards", {rows} } }
     }
 
-    fn diff_view(hunks: Vec<view_doc::Hunk>) -> View {
+    fn diff_view(hunks: Vec<vju_doc::Hunk>) -> View {
         let mut lines = Vec::new();
         for (i, h) in hunks.into_iter().enumerate() {
             let head = h.header.clone();
@@ -796,13 +796,13 @@ mod document {
         rsx! { div { class: "diff-body scroll", "data-t": "diff", pre { class: "pre", {lines} } } }
     }
 
-    fn sections_view(sections: Vec<view_doc::Section>) -> View {
+    fn sections_view(sections: Vec<vju_doc::Section>) -> View {
         let rows = sections
             .into_iter()
             .enumerate()
             .map(|(i, s)| {
                 let offset = format!("0x{:x}", s.offset);
-                let size = view_doc::human_size(s.size);
+                let size = vju_doc::human_size(s.size);
                 rsx! {
                     tr { key: "{i}",
                         td { "{s.name}" }
@@ -837,7 +837,7 @@ mod document {
         let src = if src.contains(['"', '\\', '\n']) { String::new() } else { src };
         let mut hash = std::collections::hash_map::DefaultHasher::new();
         src.hash(&mut hash);
-        let face = format!("view-font-{:x}", hash.finish());
+        let face = format!("vju-font-{:x}", hash.finish());
         // `None` while the engine loads it, then whether it took it.
         let drawn = signal(|| if src.is_empty() { Some(false) } else { None });
         let load = (!src.is_empty()).then(|| {
@@ -861,7 +861,7 @@ mod document {
                     style { "@font-face {{ font-family: \"{face}\"; src: url(\"{src}\"); }}" }
                 }
                 if drawn.get() == Some(true) {
-                    div { class: "font-sample drawn", "data-t": "font-sample", style: "--view-font: \"{face}\"",
+                    div { class: "font-sample drawn", "data-t": "font-sample", style: "--vju-font: \"{face}\"",
                         p { class: "font-title", "{title}" }
                         for px in [14, 20, 28, 40] {
                             p { key: "{px}", style: "font-size: {px}px", "The quick brown fox jumps over the lazy dog" }

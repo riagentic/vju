@@ -3,7 +3,7 @@
 //! Both end in one place, `act!(open(path))`; what differs is only how the
 //! path is spelled (a `file://` URL from a drag, an argument from the OS).
 
-use view_doc::source::percent_decode as decode;
+use vju_doc::source::percent_decode as decode;
 
 /// A path on this machine from a drag (a `file://` URL or a plain path).
 pub fn dropped(text: &str) -> Option<String> {
@@ -49,7 +49,7 @@ fn home(path: &str) -> String {
 pub fn beside(file: &str, name: &str) -> Option<String> {
     let folder = std::path::Path::new(file).parent().filter(|p| p.is_absolute())?;
     let name = decode(name.split(['?', '#']).next()?);
-    (!name.is_empty()).then(|| view_readers::util::file_url(&folder.join(name).to_string_lossy()))
+    (!name.is_empty()).then(|| vju_readers::util::file_url(&folder.join(name).to_string_lossy()))
 }
 
 /// The files this launch named, from its own arguments (the runtime took
@@ -88,7 +88,7 @@ pub fn launched(cwd: &std::path::Path, arg: &str) -> Option<String> {
     (!arg.starts_with('-') && !arg.contains("://")).then(|| absolute(cwd, arg))
 }
 
-/// `arg` from the folder it was typed in: `view a.png` names `<cwd>/a.png`
+/// `arg` from the folder it was typed in: `vju a.png` names `<cwd>/a.png`
 /// (the window serves and remembers absolute paths only).
 pub fn absolute(cwd: &std::path::Path, arg: &str) -> String {
     let p = std::path::Path::new(arg);

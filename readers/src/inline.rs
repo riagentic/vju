@@ -69,11 +69,11 @@ pub fn read_path(path: &str) -> Result<Doc, String> {
             // The preview is the file's own first bytes — never the whole
             // file, however big it is.
             let md = std::fs::metadata(p).map_err(|e| format!("cannot read {}: {e}", p.display()))?;
-            let head = crate::detect::read_head(p, view_doc::schema::TEXT_CAP)
+            let head = crate::detect::read_head(p, vju_doc::schema::TEXT_CAP)
                 .map_err(|e| format!("cannot read {}: {e}", p.display()))?;
             let mut doc = fmt.for_file(path.to_string(), name_of(p), md.len());
             doc.notes.push(format!("its reader could not show it: {why}"));
-            let preview = (!fmt.may_hold_secret()).then(|| Box::new(view_doc::source::source(&head, md.len())));
+            let preview = (!fmt.may_hold_secret()).then(|| Box::new(vju_doc::source::source(&head, md.len())));
             doc.body = Body::Unsupported { why, preview };
             doc
         }
@@ -121,7 +121,7 @@ pub fn read_bytes(name: &str, bytes: &[u8]) -> Result<Doc, String> {
             );
             let secret = fmt.may_hold_secret();
             let doc = if secret { core.note(registry::SECRET) } else { core };
-            let preview = (!secret).then(|| Box::new(view_doc::source::source(bytes, bytes.len() as u64)));
+            let preview = (!secret).then(|| Box::new(vju_doc::source::source(bytes, bytes.len() as u64)));
             doc.note(why.clone()).body(Body::Unsupported { why, preview })
         }
     };
@@ -145,8 +145,8 @@ fn source_preview(p: &std::path::Path) -> Option<Body> {
     let f = std::fs::File::open(p).ok()?;
     let total = f.metadata().ok().map(|m| m.len()).unwrap_or(0);
     let mut head = Vec::new();
-    f.take(view_doc::schema::TEXT_CAP as u64).read_to_end(&mut head).ok()?;
-    Some(view_doc::source::source(&head, total))
+    f.take(vju_doc::schema::TEXT_CAP as u64).read_to_end(&mut head).ok()?;
+    Some(vju_doc::source::source(&head, total))
 }
 
 /// The picture as a `data:` URL of its own bytes (no decode: the browser
@@ -258,7 +258,7 @@ mod tests {
     /// its first bytes — a refusal, never a dead-end and never a giant read.
     #[test]
     fn a_huge_file_opens_with_its_first_bytes() {
-        let dir = std::env::temp_dir().join(format!("view-huge-inline-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-huge-inline-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("big.txt");
         // A megabyte of text (so detection says text), then sparse air.
@@ -305,20 +305,20 @@ mod tests {
         let doc = read_path(&p.to_string_lossy()).unwrap();
         let Body::Table { rows, .. } = doc.body else { panic!("not a table") };
         let cell = &rows[0][0];
-        assert!(cell.chars().count() <= view_doc::schema::FIELD_CAP, "a cell is a field: {}", cell.chars().count());
+        assert!(cell.chars().count() <= vju_doc::schema::FIELD_CAP, "a cell is a field: {}", cell.chars().count());
         assert!(cell.starts_with('w') && cell.ends_with('w') && cell.contains('…'), "{cell}");
         // A ZIP member name: near the spec's own 64 KB limit.
         let zip = crate::zip::tests::stored_zip(&format!("{wall}.txt"), b"hi");
         let p = crate::scratch::file("named.zip", &zip);
         let doc = read_path(&p.to_string_lossy()).unwrap();
         let Body::Archive { entries, .. } = doc.body else { panic!("not an archive") };
-        assert!(entries[0].name.chars().count() <= view_doc::schema::FIELD_CAP, "a name is a field");
+        assert!(entries[0].name.chars().count() <= vju_doc::schema::FIELD_CAP, "a name is a field");
         assert!(entries[0].name.ends_with(".txt"), "the tail keeps the name's end: {}", entries[0].name);
         // A JSON key: a tree's label is a field too.
         let p = crate::scratch::file("key.json", format!("{{\"{wall}\":1}}").as_bytes());
         let doc = read_path(&p.to_string_lossy()).unwrap();
         let Body::Tree { nodes } = doc.body else { panic!("not a tree") };
-        assert!(nodes[0].label.chars().count() <= view_doc::schema::FIELD_CAP, "a key is a field");
+        assert!(nodes[0].label.chars().count() <= vju_doc::schema::FIELD_CAP, "a key is a field");
     }
 
     #[test]
@@ -331,7 +331,7 @@ mod tests {
     /// reader or the source fallback — no known format dead-ends.
     #[test]
     fn every_known_extension_opens() {
-        let dir = std::env::temp_dir().join(format!("view-audit-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-audit-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         for f in registry::formats() {

@@ -276,29 +276,29 @@ impl Family {
     /// only when a file needs it.
     pub fn bin(self) -> &'static str {
         match self {
-            Family::Text => "view-read-text",
-            Family::Img => "view-read-img",
-            Family::Cad => "view-read-cad",
-            Family::Media => "view-read-media",
-            Family::Data => "view-read-data",
-            Family::Table => "view-read-table",
-            Family::Archive => "view-read-archive",
-            Family::Office => "view-read-office",
-            Family::Font => "view-read-font",
-            Family::Cert => "view-read-cert",
-            Family::Sqlite => "view-read-sqlite",
-            Family::Sub => "view-read-sub",
-            Family::Bin => "view-read-bin",
-            Family::Wasm => "view-read-wasm",
-            Family::Torrent => "view-read-torrent",
-            Family::Diff => "view-read-diff",
-            Family::Ical => "view-read-ical",
-            Family::Vcard => "view-read-vcard",
-            Family::Pdf => "view-read-pdf",
-            Family::Geo => "view-read-geo",
-            Family::Sci => "view-read-sci",
-            Family::Game => "view-read-game",
-            Family::Mail => "view-read-mail",
+            Family::Text => "vju-read-text",
+            Family::Img => "vju-read-img",
+            Family::Cad => "vju-read-cad",
+            Family::Media => "vju-read-media",
+            Family::Data => "vju-read-data",
+            Family::Table => "vju-read-table",
+            Family::Archive => "vju-read-archive",
+            Family::Office => "vju-read-office",
+            Family::Font => "vju-read-font",
+            Family::Cert => "vju-read-cert",
+            Family::Sqlite => "vju-read-sqlite",
+            Family::Sub => "vju-read-sub",
+            Family::Bin => "vju-read-bin",
+            Family::Wasm => "vju-read-wasm",
+            Family::Torrent => "vju-read-torrent",
+            Family::Diff => "vju-read-diff",
+            Family::Ical => "vju-read-ical",
+            Family::Vcard => "vju-read-vcard",
+            Family::Pdf => "vju-read-pdf",
+            Family::Geo => "vju-read-geo",
+            Family::Sci => "vju-read-sci",
+            Family::Game => "vju-read-game",
+            Family::Mail => "vju-read-mail",
         }
     }
 }
@@ -943,11 +943,11 @@ pub fn formats_md() -> String {
     let families = Family::ALL.iter().filter(|family| formats().any(|f| f.family == **family)).count();
     let mut out = format!(
         "# Formats\n\n\
-         view opens **{} formats** ({extensions} extensions, {} file names) in {} families. A file is named by \
+         vju opens **{} formats** ({extensions} extensions, {} file names) in {} families. A file is named by \
          its content first — its signature, then its text — and by its name last, so a wrong extension \
          still opens as what the file is.\n\n\
          This file is generated from `doc/src/registry.rs`: after a change there, \
-         `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.\n",
+         `VJU_WRITE_FORMATS=1 cargo test -p vju-doc formats_md` rewrites it.\n",
         count(),
         names().count(),
         families,
@@ -1019,7 +1019,7 @@ mod tests {
         let mut ids = std::collections::HashSet::new();
         for f in formats() {
             assert!(ids.insert(f.id), "format id {} twice", f.id);
-            assert!(f.family.bin().starts_with("view-read-"), "{}", f.family.bin());
+            assert!(f.family.bin().starts_with("vju-read-"), "{}", f.family.bin());
         }
     }
 
@@ -1033,15 +1033,15 @@ mod tests {
     }
 
     /// `formats.md` is the registry, written out: a format added or
-    /// renamed without it fails here, and `VIEW_WRITE_FORMATS=1` rewrites it.
+    /// renamed without it fails here, and `VJU_WRITE_FORMATS=1` rewrites it.
     #[test]
     fn formats_md_is_the_registry_written_out() {
         let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("../formats.md");
-        if std::env::var_os("VIEW_WRITE_FORMATS").is_some() {
+        if std::env::var_os("VJU_WRITE_FORMATS").is_some() {
             std::fs::write(&path, formats_md()).unwrap();
         }
         let kept = std::fs::read_to_string(&path).unwrap_or_default();
-        assert!(kept == formats_md(), "formats.md is stale: VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md");
+        assert!(kept == formats_md(), "formats.md is stale: VJU_WRITE_FORMATS=1 cargo test -p vju-doc formats_md");
         // Every format has its family, and a whole name its format.
         assert!(formats().all(|f| Family::ALL.contains(&f.family)));
         for (name, id) in names() {
@@ -1086,7 +1086,7 @@ mod tests {
             assert!(f.mime.contains('/'), "{} has no MIME: {}", f.id, f.mime);
             assert!(!f.label().is_empty(), "{} has no label", f.id);
             assert_eq!(by_id(f.id).unwrap().id, f.id);
-            assert!(f.family.bin().starts_with("view-read-"));
+            assert!(f.family.bin().starts_with("vju-read-"));
             for e in f.exts {
                 assert_eq!(by_ext(e).unwrap().id, f.id, "extension .{e} does not find {}", f.id);
             }

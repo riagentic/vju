@@ -1078,11 +1078,11 @@ mod tests {
     #[test]
     fn a_malicious_pickle_is_flagged_and_never_run() {
         // The classic: cos\nsystem\n(S'echo owned'\ntR.
-        let evil = b"cos\nsystem\n(S'touch /tmp/view-pickle-ran'\ntR.";
+        let evil = b"cos\nsystem\n(S'touch /tmp/vju-pickle-ran'\ntR.";
         let v = see("pickle", evil);
         assert!(v.notes.iter().any(|n| n.contains("would run code") && n.contains("os.system")), "{:?}", v.notes);
         assert!(v.summary.contains("os.system"));
-        assert!(!std::path::Path::new("/tmp/view-pickle-ran").exists());
+        assert!(!std::path::Path::new("/tmp/vju-pickle-ran").exists());
         let v = see("pickle", b"\x80\x04\x8c\x08builtins\x8c\x04eval\x93\x8c\x031+1\x85R.");
         assert!(v.notes.iter().any(|n| n.contains("builtins.eval")), "{:?}", v.notes);
         assert!(dangerous("subprocess.Popen") && dangerous("posix.system") && !dangerous("collections.OrderedDict"));

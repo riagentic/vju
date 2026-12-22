@@ -351,7 +351,7 @@ mod tests {
     /// a text file so named.
     #[test]
     fn every_name_of_the_pack_finds_its_format() {
-        for f in view_doc::packs::text::FORMATS {
+        for f in vju_doc::packs::text::FORMATS {
             for ext in f.exts {
                 // A man page named by its section number shows a request.
                 let numbered = f.id == "roff" && ext.bytes().all(|c| c.is_ascii_digit());
@@ -359,7 +359,7 @@ mod tests {
                 assert_eq!(id(&format!("a.{ext}"), words), f.id, ".{ext}");
             }
         }
-        for (name, want) in view_doc::packs::text::NAMES {
+        for (name, want) in vju_doc::packs::text::NAMES {
             assert_eq!(id(name, "plain words\n"), *want, "{name}");
         }
     }

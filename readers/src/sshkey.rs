@@ -6,7 +6,7 @@
 
 use crate::seckit::{Found, WITHHELD, b64, relative, sha256};
 use crate::util;
-use view_doc::utc;
+use vju_doc::utc;
 
 /// The most keys one file sends as a tree; the most lines of a key list.
 const CAP: usize = 64;

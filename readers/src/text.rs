@@ -58,7 +58,7 @@ fn postscript_page(path: &Path, head: &[u8]) -> Option<Body> {
     let md = std::fs::metadata(path).ok()?;
     let mut h = std::collections::hash_map::DefaultHasher::new();
     (std::path::absolute(path).ok()?, md.len(), md.modified().ok()).hash(&mut h);
-    let dir = std::env::temp_dir().join("view-ps");
+    let dir = std::env::temp_dir().join("vju-ps");
     let out = dir.join(format!("{:016x}.png", h.finish()));
     // A regular file with data in it is a copy; anything else — a planted
     // symlink above all — is made afresh.
@@ -141,7 +141,7 @@ pub fn core(
     if bytes.is_empty() {
         doc = doc.note("the file is empty");
     }
-    if text.len() > view_doc::highlight::CAP && !matches!(id, "markdown" | "html") {
+    if text.len() > vju_doc::highlight::CAP && !matches!(id, "markdown" | "html") {
         doc = doc.note("only the first megabyte is coloured");
     }
     // A file whose name says one text format and whose content is another
@@ -163,7 +163,7 @@ pub fn core(
         "markdown" => Body::Markdown { source: text.clone() },
         "html" => Body::Html { html: text.clone() },
         // The format is the language the window colours the text as
-        // (`view_doc::highlight`).
+        // (`vju_doc::highlight`).
         _ => Body::Text { text: text.clone(), lang: Some(fmt.id.into()), mono: true, lines },
     };
     (doc.body(body), text)
@@ -337,7 +337,7 @@ mod tests {
     /// A file past the parse cap is still refused by its size, as before.
     #[test]
     fn a_file_past_the_parse_cap_is_still_refused() {
-        let dir = std::env::temp_dir().join(format!("view-text-huge-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-text-huge-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("big.txt");
         std::fs::write(&p, "a\n".repeat(512 * 1024)).unwrap();

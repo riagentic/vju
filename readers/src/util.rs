@@ -4,7 +4,7 @@
 use std::path::Path;
 #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
 use std::time::{Duration, Instant};
-pub use view_doc::source::{cap_text, decode, fit, hexdump, lf, whole};
+pub use vju_doc::source::{cap_text, decode, fit, hexdump, lf, whole};
 
 /// `n` bytes as a person reads them: `512 B`, `3.4 KB`, `1.2 MB`.
 pub fn size(n: u64) -> String {
@@ -51,7 +51,7 @@ pub fn unmarked(bytes: &[u8]) -> Option<Vec<u8>> {
         [0xff, 0xfe, ..] | [0xfe, 0xff, ..] => decode(&bytes[..bytes.len() & !1]).0.into_bytes(),
         _ => return None,
     };
-    (!text.is_empty() && !text.starts_with(b"\xef\xbb\xbf") && view_doc::source::is_text(&text)).then_some(text)
+    (!text.is_empty() && !text.starts_with(b"\xef\xbb\xbf") && vju_doc::source::is_text(&text)).then_some(text)
 }
 
 /// What a person types after a `data:` URL of `mime`.
@@ -398,7 +398,7 @@ mod tests {
 
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     fn prune_test_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("view-prune-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-prune-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
@@ -472,7 +472,7 @@ mod tests {
 
     #[cfg(all(not(target_arch = "wasm32"), not(target_os = "android")))]
     fn logged_dir(tag: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!("view-logged-{tag}-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-logged-{tag}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir

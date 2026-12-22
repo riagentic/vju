@@ -239,7 +239,7 @@ fn facts(mut view: View, pairs: &[(&str, String)]) -> View {
 /// A date as written, and — an RFC 822 one — as UTC beside it.
 fn when(s: &str) -> String {
     match rfc822(s) {
-        Some(secs) => format!("{s} ({})", view_doc::utc(secs)),
+        Some(secs) => format!("{s} ({})", vju_doc::utc(secs)),
         None => s.to_string(),
     }
 }

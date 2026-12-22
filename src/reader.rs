@@ -1,5 +1,5 @@
 //! Running the utils: where their binaries are, and how a file becomes a
-//! document. On a desktop every read is one `view-detect` process and one
+//! document. On a desktop every read is one `vju-detect` process and one
 //! reader process; nothing else is loaded, ever. Android has no utils to
 //! start (an APK holds the library): there the readers' own code reads.
 
@@ -11,16 +11,16 @@ use std::path::{Path, PathBuf};
 #[cfg(not(target_os = "android"))]
 use std::time::Duration;
 #[cfg(not(target_os = "android"))]
-use view_doc::Doc;
+use vju_doc::Doc;
 
-/// What `view-detect` answered.
+/// What `vju-detect` answered.
 #[cfg(not(target_os = "android"))]
 #[derive(Clone, Debug, Deserialize)]
 #[serde(crate = "aio::serde")]
 pub struct Detected {
     pub format: String,
     pub label: String,
-    /// The util that read it (`view-read-img`).
+    /// The util that read it (`vju-read-img`).
     pub bin: String,
     pub sure: String,
     pub why: String,
@@ -28,11 +28,11 @@ pub struct Detected {
     pub mismatch: Option<String>,
 }
 
-/// The folder util binaries are found in: `VIEW_READERS` when set (a
+/// The folder util binaries are found in: `VJU_READERS` when set (a
 /// release bundle's `readers/`), else beside this app's own executable.
 #[cfg(not(target_os = "android"))]
 pub fn tools_dir() -> Option<PathBuf> {
-    if let Some(dir) = std::env::var_os("VIEW_READERS") {
+    if let Some(dir) = std::env::var_os("VJU_READERS") {
         let dir = PathBuf::from(dir);
         if dir.is_dir() {
             return Some(dir);
@@ -50,7 +50,7 @@ fn beside(exe: &Path) -> Option<PathBuf> {
 
 #[cfg(not(target_os = "android"))]
 fn has_tools(dir: &Path) -> bool {
-    let name = if cfg!(windows) { "view-detect.exe" } else { "view-detect" };
+    let name = if cfg!(windows) { "vju-detect.exe" } else { "vju-detect" };
     dir.join(name).is_file()
 }
 
@@ -58,8 +58,8 @@ fn has_tools(dir: &Path) -> bool {
 #[cfg(not(target_os = "android"))]
 pub fn tool(bin: &str) -> Result<PathBuf, String> {
     let dir = tools_dir().ok_or_else(|| {
-        "the reader utils are not installed beside this app: build them with `cargo build -p view-app` \
-         (or set VIEW_READERS to the folder holding view-detect and view-read-*)"
+        "the reader utils are not installed beside this app: build them with `cargo build -p vju-app` \
+         (or set VJU_READERS to the folder holding vju-detect and vju-read-*)"
             .to_string()
     })?;
     let name = if cfg!(windows) { format!("{bin}.exe") } else { bin.to_string() };
@@ -86,8 +86,8 @@ pub fn tool(bin: &str) -> Result<PathBuf, String> {
 pub async fn read(path: String) -> Result<Read, String> {
     // On the blocking pool, so the read does not hold the runtime's thread.
     let probe = path.clone();
-    let shown = view_doc::clip(&path, 200);
-    let said = aio::effect::blocking("view: stat", move |_| std::fs::metadata(&probe))
+    let shown = vju_doc::clip(&path, 200);
+    let said = aio::effect::blocking("vju: stat", move |_| std::fs::metadata(&probe))
         .await
         .map_err(|e| format!("cannot open {shown}: {e}"))?;
     let meta = said.map_err(|e| format!("cannot open {shown}: {e}"))?;
@@ -99,12 +99,12 @@ pub async fn read(path: String) -> Result<Read, String> {
         // read a device forever, and the in-process readers refuse too.
         return Err(format!("{shown} is not a regular file: a pipe, device or socket holds no bytes"));
     }
-    let Ok(detect) = tool("view-detect") else {
+    let Ok(detect) = tool("vju-detect") else {
         return fallback(path, "the detector util is not installed".into(), None).await;
     };
     let out = match aio::process::Command::new(&detect).arg(&path).run(Some(Duration::from_secs(20))).await {
         Ok(out) => out,
-        Err(e) => return fallback(path, format!("cannot run view-detect: {e}"), None).await,
+        Err(e) => return fallback(path, format!("cannot run vju-detect: {e}"), None).await,
     };
     if out.timed_out {
         return refused(path, "the detector took too long (20 s)".into(), None).await;
@@ -153,8 +153,8 @@ pub async fn read(path: String) -> Result<Read, String> {
     if let Some(m) = &detected.mismatch {
         doc.notes.insert(0, m.clone());
     }
-    doc.meta.insert(0, view_doc::Meta::new("detected", format!("{} ({})", detected.label, detected.why)));
-    doc.meta.insert(1, view_doc::Meta::new("confidence", detected.sure.clone()));
+    doc.meta.insert(0, vju_doc::Meta::new("detected", format!("{} ({})", detected.label, detected.why)));
+    doc.meta.insert(1, vju_doc::Meta::new("confidence", detected.sure.clone()));
     let _ = with_preview(&mut doc, &path).await;
     Ok(Read { doc })
 }
@@ -174,7 +174,7 @@ async fn fallback(path: String, why: String, detected: Option<Detected>) -> Resu
     // The readers' own code, in this process: no util means no reason not
     // to read, and a util that crashed may still be proven wrong here.
     let p = path.clone();
-    if let Ok(Ok(mut doc)) = aio::effect::blocking("view: read", move |_| view_readers::inline::read_path(&p)).await {
+    if let Ok(Ok(mut doc)) = aio::effect::blocking("vju: read", move |_| vju_readers::inline::read_path(&p)).await {
         doc.notes.insert(0, format!("read in this process ({why})"));
         let _ = with_preview(&mut doc, &path).await;
         return Ok(Read { doc });
@@ -192,66 +192,66 @@ async fn refused(path: String, why: String, detected: Option<Detected>) -> Resul
     let secret = detected.as_ref().is_some_and(|d| may_hold_secret(&d.format));
     let fmt = detected
         .as_ref()
-        .and_then(|d| view_doc::registry::by_id(&d.format))
-        .or_else(|| Path::new(&path).extension().and_then(|e| view_doc::registry::by_ext(&e.to_string_lossy())));
+        .and_then(|d| vju_doc::registry::by_id(&d.format))
+        .or_else(|| Path::new(&path).extension().and_then(|e| vju_doc::registry::by_ext(&e.to_string_lossy())));
     let mut doc = match fmt {
         Some(f) => f.doc(Path::new(&path)),
         None => Doc::new(Path::new(&path), "bin", "bin", "application/octet-stream"),
     };
     doc.summary = format!("{} · not shown", fmt.map(|f| f.label()).unwrap_or("File"));
-    doc.meta.push(view_doc::Meta::new("size", view_doc::human_size(doc.size)));
+    doc.meta.push(vju_doc::Meta::new("size", vju_doc::human_size(doc.size)));
     if let Some(d) = detected {
-        doc.meta.push(view_doc::Meta::new("detected", format!("{} ({})", d.label, d.why)));
-        doc.meta.push(view_doc::Meta::new("confidence", d.sure));
+        doc.meta.push(vju_doc::Meta::new("detected", format!("{} ({})", d.label, d.why)));
+        doc.meta.push(vju_doc::Meta::new("confidence", d.sure));
     }
     doc.notes.push(format!("its reader could not show it: {why}"));
-    doc.body = view_doc::Body::Unsupported { why, preview: (!secret).then(|| Box::new(body)) };
+    doc.body = vju_doc::Body::Unsupported { why, preview: (!secret).then(|| Box::new(body)) };
     if secret {
-        doc.notes.push(view_doc::registry::SECRET.into());
+        doc.notes.push(vju_doc::registry::SECRET.into());
     }
     Ok(Read { doc })
 }
 
 /// Whether a file of `format` may be a private key.
 fn may_hold_secret(format: &str) -> bool {
-    view_doc::registry::by_id(format).is_some_and(|f| f.may_hold_secret())
+    vju_doc::registry::by_id(format).is_some_and(|f| f.may_hold_secret())
 }
 
 /// Fill a refusal's preview with the file's own bytes (text or hexdump):
 /// every file shows something, even when its reader has no picture of it.
 async fn with_preview(doc: &mut Doc, path: &str) -> Option<()> {
-    let needs = matches!(&doc.body, view_doc::Body::Unsupported { preview: None, .. });
+    let needs = matches!(&doc.body, vju_doc::Body::Unsupported { preview: None, .. });
     if !needs {
         return Some(());
     }
     if may_hold_secret(&doc.format) {
-        doc.notes.push(view_doc::registry::SECRET.into());
+        doc.notes.push(vju_doc::registry::SECRET.into());
         return Some(());
     }
     if let Ok(body) = own_bytes(path).await
-        && let view_doc::Body::Unsupported { preview, .. } = &mut doc.body
+        && let vju_doc::Body::Unsupported { preview, .. } = &mut doc.body
     {
         *preview = Some(Box::new(body));
     }
     Some(())
 }
 
-/// The file's first [`view_doc::schema::TEXT_CAP`] bytes as the source
+/// The file's first [`vju_doc::schema::TEXT_CAP`] bytes as the source
 /// view shows them: text, else a hexdump. The error is the file's own
 /// open-or-read failure: the true reason, in the window's words.
 #[cfg(not(target_os = "android"))]
-async fn own_bytes(path: &str) -> Result<view_doc::Body, String> {
+async fn own_bytes(path: &str) -> Result<vju_doc::Body, String> {
     let p = path.to_string();
-    aio::effect::blocking("view: source", move |_| {
+    aio::effect::blocking("vju: source", move |_| {
         use std::io::Read as _;
-        let shown = view_doc::clip(&Path::new(&p).display().to_string(), 200);
+        let shown = vju_doc::clip(&Path::new(&p).display().to_string(), 200);
         let f = std::fs::File::open(&p).map_err(|e| format!("cannot open {shown}: {e}"))?;
         let total = f.metadata().ok().map(|m| m.len()).unwrap_or(0);
         let mut head = Vec::new();
-        f.take(view_doc::schema::TEXT_CAP as u64)
+        f.take(vju_doc::schema::TEXT_CAP as u64)
             .read_to_end(&mut head)
             .map_err(|e| format!("cannot read {shown}: {e}"))?;
-        Ok(view_doc::source::source(&head, total))
+        Ok(vju_doc::source::source(&head, total))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -262,35 +262,35 @@ async fn own_bytes(path: &str) -> Result<view_doc::Body, String> {
 /// copies it into a real folder). Same document, same views.
 #[cfg(target_os = "android")]
 pub async fn read(path: String) -> Result<Read, String> {
-    aio::effect::blocking("view: read", move |_| view_readers::inline::read_path(&path).map(|doc| Read { doc }))
+    aio::effect::blocking("vju: read", move |_| vju_readers::inline::read_path(&path).map(|doc| Read { doc }))
         .await
         .map_err(|e| e.to_string())?
 }
 
 /// The file's own bytes as the source view shows them: its first
-/// [`view_doc::schema::TEXT_CAP`] bytes, read here (no util: reading bytes
+/// [`vju_doc::schema::TEXT_CAP`] bytes, read here (no util: reading bytes
 /// is not parsing them).
-pub async fn source(path: String) -> Result<view_doc::Body, String> {
+pub async fn source(path: String) -> Result<vju_doc::Body, String> {
     // The same guard as the content read: `s` on a pipe or a device must
     // say why, not wait for bytes that cannot come.
     let probe = path.clone();
-    let shown = view_doc::clip(&path, 200);
-    let meta = aio::effect::blocking("view: stat", move |_| std::fs::metadata(&probe))
+    let shown = vju_doc::clip(&path, 200);
+    let meta = aio::effect::blocking("vju: stat", move |_| std::fs::metadata(&probe))
         .await
         .map_err(|e| format!("cannot open {shown}: {e}"))?
         .map_err(|e| format!("cannot open {shown}: {e}"))?;
     if !meta.is_file() {
         return Err(format!("{shown} is not a regular file: a pipe, device or socket holds no bytes"));
     }
-    aio::effect::blocking("view: source", move |_| {
+    aio::effect::blocking("vju: source", move |_| {
         use std::io::Read as _;
         let f = std::fs::File::open(&path).map_err(|e| format!("cannot open {shown}: {e}"))?;
         let total = f.metadata().map(|m| m.len()).unwrap_or(0);
         let mut head = Vec::new();
-        f.take(view_doc::schema::TEXT_CAP as u64)
+        f.take(vju_doc::schema::TEXT_CAP as u64)
             .read_to_end(&mut head)
             .map_err(|e| format!("cannot read {shown}: {e}"))?;
-        Ok(view_doc::source::source(&head, total))
+        Ok(vju_doc::source::source(&head, total))
     })
     .await
     .map_err(|e| e.to_string())?
@@ -315,7 +315,7 @@ fn failure(stdout: &str, stderr: &str) -> String {
             stdout.to_string()
         }
     };
-    view_doc::clip(&why, view_doc::schema::FIELD_CAP)
+    vju_doc::clip(&why, vju_doc::schema::FIELD_CAP)
 }
 
 #[cfg(test)]
@@ -331,13 +331,13 @@ mod tests {
 
     #[test]
     fn the_utils_are_found_beside_the_app_or_above_a_test_binary() {
-        let dir = std::env::temp_dir().join(format!("view-beside-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-beside-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
-        assert_eq!(beside(&dir.join("view")), None);
-        std::fs::write(dir.join(if cfg!(windows) { "view-detect.exe" } else { "view-detect" }), "").unwrap();
-        assert_eq!(beside(&dir.join("view")), Some(dir.clone()));
-        assert_eq!(beside(&dir.join("build/view/0123/out/view-0123")), Some(dir.clone()));
+        assert_eq!(beside(&dir.join("vju")), None);
+        std::fs::write(dir.join(if cfg!(windows) { "vju-detect.exe" } else { "vju-detect" }), "").unwrap();
+        assert_eq!(beside(&dir.join("vju")), Some(dir.clone()));
+        assert_eq!(beside(&dir.join("build/vju/0123/out/view-0123")), Some(dir.clone()));
         _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -345,7 +345,7 @@ mod tests {
     /// readers read the file in this process: it still opens.
     #[test]
     fn a_failed_util_still_opens_in_process() {
-        let dir = std::env::temp_dir().join(format!("view-fallback-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-fallback-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("shape.dxf");
@@ -353,7 +353,7 @@ mod tests {
             .unwrap();
         let read = aio::rt().block_on(fallback(p.to_string_lossy().into_owned(), "no util".into(), None));
         let read = read.expect("the file opens in-process");
-        assert!(matches!(read.doc.body, view_doc::Body::Image { .. }), "{:?}", read.doc.body);
+        assert!(matches!(read.doc.body, vju_doc::Body::Image { .. }), "{:?}", read.doc.body);
         assert!(read.doc.notes.iter().any(|n| n.contains("read in this process")), "{:?}", read.doc.notes);
         _ = std::fs::remove_dir_all(&dir);
     }
@@ -367,12 +367,12 @@ mod tests {
         use std::process::ExitStatus;
         assert!(crashed(ExitStatus::from_raw(11)), "SIGSEGV");
         assert!(!crashed(ExitStatus::from_raw(1 << 8)), "a refusal is exit 1");
-        let p = std::env::temp_dir().join(format!("view-crashed-{}.json", std::process::id()));
+        let p = std::env::temp_dir().join(format!("vju-crashed-{}.json", std::process::id()));
         std::fs::write(&p, "{}").unwrap();
         let read = aio::rt().block_on(refused(p.to_string_lossy().into_owned(), "it crashed".into(), None)).unwrap();
         _ = std::fs::remove_file(&p);
-        let view_doc::Body::Unsupported { why, preview: Some(preview) } = read.doc.body else { panic!("no preview") };
-        assert!(why == "it crashed" && matches!(*preview, view_doc::Body::Text { ref text, .. } if text == "{}"));
+        let vju_doc::Body::Unsupported { why, preview: Some(preview) } = read.doc.body else { panic!("no preview") };
+        assert!(why == "it crashed" && matches!(*preview, vju_doc::Body::Text { ref text, .. } if text == "{}"));
     }
 
     /// A pipe, a device or a socket never opens — and never waits: the
@@ -392,7 +392,7 @@ mod tests {
     #[test]
     fn a_file_without_read_permission_says_why() {
         use std::os::unix::fs::PermissionsExt;
-        let dir = std::env::temp_dir().join(format!("view-noread-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-noread-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("secret.txt");
@@ -410,7 +410,7 @@ mod tests {
     #[cfg(unix)]
     #[test]
     fn a_symlink_loop_says_why() {
-        let dir = std::env::temp_dir().join(format!("view-loop-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-loop-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let p = dir.join("loop.md");

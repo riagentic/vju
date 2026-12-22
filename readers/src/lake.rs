@@ -37,7 +37,7 @@ pub fn lz4_block(b: &[u8]) -> Result<Vec<u8>, String> {
 pub fn day(days: i64) -> String {
     match days.checked_mul(86_400) {
         Some(secs) if days.abs() < 100_000_000 => {
-            view_doc::utc(secs)[..].split(' ').next().unwrap_or_default().to_string()
+            vju_doc::utc(secs)[..].split(' ').next().unwrap_or_default().to_string()
         }
         _ => format!("day {days}"),
     }
@@ -54,7 +54,7 @@ pub fn stamp(count: i64, per: i64, utc: bool) -> String {
     if secs.abs() > 4_000_000_000_000 {
         return count.to_string();
     }
-    let at = view_doc::utc(secs);
+    let at = vju_doc::utc(secs);
     let at = at.strip_suffix(" UTC").unwrap_or(&at);
     let digits = per.ilog10() as usize;
     let frac = if sub == 0 || digits == 0 { String::new() } else { format!(".{sub:0digits$}") };

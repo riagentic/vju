@@ -650,7 +650,7 @@ fn seven_entries(path: &Path) -> Option<Listing> {
     use std::time::{Duration, Instant};
     let deadline = Instant::now() + Duration::from_secs(10);
     let budget = Duration::from_secs(10);
-    let log = std::env::temp_dir().join(format!("view-7z-{}.log", std::process::id()));
+    let log = std::env::temp_dir().join(format!("vju-7z-{}.log", std::process::id()));
     let mut cmd = std::process::Command::new("7z");
     cmd.args(["l", "-slt", "-p", "--"]).arg(path).stdin(std::process::Stdio::null());
     if let Ok(file) = std::fs::File::create(&log) {

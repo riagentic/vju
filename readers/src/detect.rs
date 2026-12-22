@@ -4,7 +4,7 @@
 
 use crate::registry::{self, Family, Format};
 use std::path::Path;
-pub use view_doc::source::is_text;
+pub use vju_doc::source::is_text;
 
 /// How sure detection is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

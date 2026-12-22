@@ -1,9 +1,9 @@
 [package]
-name = "view-doc"
+name = "vju-doc"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
-description = "What view and its readers share: the document schema and the format registry"
+description = "What vju and its readers share: the document schema and the format registry"
 
 [dependencies]
 serde = { version = "1", features = ["derive"] }

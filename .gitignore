@@ -2,8 +2,8 @@
 /.cargo/local.toml
 /.data
 /dist
-# ax shot's pictures, named view-<time>.png where it runs
-/view-*.png
+# ax shot's pictures, named vju-<time>.png where it runs
+/vju-*.png
 
 # Secrets and release keys: never committed
 .env

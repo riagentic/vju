@@ -1,17 +1,17 @@
-# The launcher alone: the app is the `view` library, so `ax dev` can
+# The launcher alone: the app is the `vju` library, so `ax dev` can
 # hot-patch all of it (a patch recompiles library packages, not a binary's own).
 [package]
-name = "view-app"
+name = "vju-app"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 
 [[bin]]
-name = "view"
+name = "vju"
 path = "src/main.rs"
 
 [dependencies]
-app = { package = "view", path = ".." }
+app = { package = "vju", path = ".." }
 aio = { package = "aio-rs", git = "https://github.com/riagentic/aio-rs", tag = "v0.6.3" }
 # No updater until aio.toml has an `[updates] url`: then ax's builds turn
 # on aio-rs-shell's `updates` themselves.
@@ -20,100 +20,100 @@ aio-shell = { package = "aio-rs-shell", git = "https://github.com/riagentic/aio-
 # The readers ride along as binaries of this package, so `ax dev` and `ax
 # test` build them beside the app (one small process per family, started
 # only for a file that needs it).
-view-readers = { path = "../readers" }
+vju-readers = { path = "../readers" }
 
 [[bin]]
-name = "view-detect"
+name = "vju-detect"
 path = "../readers/src/bin/detect.rs"
 
 [[bin]]
-name = "view-read-text"
+name = "vju-read-text"
 path = "../readers/src/bin/text.rs"
 
 [[bin]]
-name = "view-read-img"
+name = "vju-read-img"
 path = "../readers/src/bin/img.rs"
 
 [[bin]]
-name = "view-read-cad"
+name = "vju-read-cad"
 path = "../readers/src/bin/cad.rs"
 
 [[bin]]
-name = "view-read-media"
+name = "vju-read-media"
 path = "../readers/src/bin/media.rs"
 
 [[bin]]
-name = "view-read-data"
+name = "vju-read-data"
 path = "../readers/src/bin/data.rs"
 
 [[bin]]
-name = "view-read-table"
+name = "vju-read-table"
 path = "../readers/src/bin/table.rs"
 
 [[bin]]
-name = "view-read-archive"
+name = "vju-read-archive"
 path = "../readers/src/bin/archive.rs"
 
 [[bin]]
-name = "view-read-office"
+name = "vju-read-office"
 path = "../readers/src/bin/office.rs"
 
 [[bin]]
-name = "view-read-font"
+name = "vju-read-font"
 path = "../readers/src/bin/font.rs"
 
 [[bin]]
-name = "view-read-cert"
+name = "vju-read-cert"
 path = "../readers/src/bin/cert.rs"
 
 [[bin]]
-name = "view-read-sqlite"
+name = "vju-read-sqlite"
 path = "../readers/src/bin/sqlite.rs"
 
 [[bin]]
-name = "view-read-sub"
+name = "vju-read-sub"
 path = "../readers/src/bin/sub.rs"
 
 [[bin]]
-name = "view-read-bin"
+name = "vju-read-bin"
 path = "../readers/src/bin/bin.rs"
 
 [[bin]]
-name = "view-read-wasm"
+name = "vju-read-wasm"
 path = "../readers/src/bin/wasm.rs"
 
 [[bin]]
-name = "view-read-torrent"
+name = "vju-read-torrent"
 path = "../readers/src/bin/torrent.rs"
 
 [[bin]]
-name = "view-read-diff"
+name = "vju-read-diff"
 path = "../readers/src/bin/diff.rs"
 
 [[bin]]
-name = "view-read-ical"
+name = "vju-read-ical"
 path = "../readers/src/bin/ical.rs"
 
 [[bin]]
-name = "view-read-vcard"
+name = "vju-read-vcard"
 path = "../readers/src/bin/vcard.rs"
 
 [[bin]]
-name = "view-read-pdf"
+name = "vju-read-pdf"
 path = "../readers/src/bin/pdf.rs"
 
 [[bin]]
-name = "view-read-geo"
+name = "vju-read-geo"
 path = "../readers/src/bin/geo.rs"
 
 [[bin]]
-name = "view-read-sci"
+name = "vju-read-sci"
 path = "../readers/src/bin/sci.rs"
 
 [[bin]]
-name = "view-read-game"
+name = "vju-read-game"
 path = "../readers/src/bin/game.rs"
 
 [[bin]]
-name = "view-read-mail"
+name = "vju-read-mail"
 path = "../readers/src/bin/mail.rs"

@@ -446,11 +446,11 @@ impl Journey {
                 .meta("climb", format!("{} m up, {} m down", num(self.gain.round()), num(self.loss.round())));
         }
         if let (Some(s), Some(e)) = (self.start, self.end) {
-            doc = doc.meta("start", view_doc::utc(s as i64));
+            doc = doc.meta("start", vju_doc::utc(s as i64));
             // Under a second apart there is no duration to speak of.
             if e - s >= 1.0 {
                 doc = doc
-                    .meta("end", view_doc::utc(e as i64))
+                    .meta("end", vju_doc::utc(e as i64))
                     .meta("duration", crate::util::duration(((e - s) * 1000.0) as u64))
                     .meta(
                         "average speed",

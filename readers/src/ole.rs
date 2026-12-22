@@ -233,7 +233,7 @@ fn property_set(b: &[u8]) -> Vec<(u32, String)> {
                 let ticks = u64::from_le_bytes([s[0], s[1], s[2], s[3], s[4], s[5], s[6], s[7]]);
                 // 100 ns since 1601; nothing was written before 1900.
                 match (ticks / 10_000_000).checked_sub(11_644_473_600) {
-                    Some(secs) if ticks > 0 => view_doc::utc(secs as i64),
+                    Some(secs) if ticks > 0 => vju_doc::utc(secs as i64),
                     _ => String::new(),
                 }
             }),

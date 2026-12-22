@@ -230,8 +230,8 @@ iframe.html { display: block; width: 100%; height: 100%; border: 0; background: 
 .font-body { display: grid; gap: 16px; }
 .font-sample { border: 1px solid var(--aio-border); border-radius: 10px; padding: 22px; background: var(--aio-surface-2); }
 .font-sample p { margin: 0 0 10px; overflow-wrap: anywhere; line-height: 1.3; }
-/* The opened font itself (`--view-font`: the face the view loaded it as). */
-.font-sample.drawn { font-family: var(--view-font), system-ui, sans-serif; font-size: 20px; }
+/* The opened font itself (`--vju-font`: the face the view loaded it as). */
+.font-sample.drawn { font-family: var(--vju-font), system-ui, sans-serif; font-size: 20px; }
 .font-sample .font-title { font-size: 44px; line-height: 1.2; }
 .font-sample .table-note { margin: 0; }
 

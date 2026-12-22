@@ -316,12 +316,12 @@ fn show(mut doc: Doc, label: &str, pic: Res, put: Put) -> Doc {
         Shown::Rgba { w, h, px } => put("", "png", "image/png", &|| png_of(*w, *h, px)),
         Shown::File { ext, mime, bytes, .. } => put("", ext, mime, &|| Ok(bytes.clone())),
         Shown::Pages(pages) => {
-            let made: Result<Vec<view_doc::schema::Page>, String> = pages
+            let made: Result<Vec<vju_doc::schema::Page>, String> = pages
                 .iter()
                 .enumerate()
                 .map(|(i, (w, h, px))| {
                     let image = put(&format!("page{i}"), "png", "image/png", &|| png_of(*w, *h, px))?;
-                    Ok(view_doc::schema::Page { index: i + 1, text: String::new(), image })
+                    Ok(vju_doc::schema::Page { index: i + 1, text: String::new(), image })
                 })
                 .collect();
             return match made {
@@ -404,7 +404,7 @@ fn cache_file(
     // A copy another build made is not this decoder's picture.
     let build = std::env::current_exe().and_then(std::fs::metadata).ok();
     build.map(|b| (b.len(), b.modified().ok())).hash(&mut h);
-    let dir = std::env::temp_dir().join("view-img");
+    let dir = std::env::temp_dir().join("vju-img");
     let out = dir.join(format!("{:016x}.{ext}", h.finish()));
     // A regular file with data in it is a copy; anything else — a planted
     // symlink above all — is made afresh.

@@ -1,13 +1,13 @@
 //! The view: a window that shows any file and nothing else, by handing the
 //! reading to a small util built for its format.
 //!
-//! The window never parses a file. One process (`view-detect`) says what the
-//! file really is; the util for its family (`view-read-text`, `view-read-img`,
+//! The window never parses a file. One process (`vju-detect`) says what the
+//! file really is; the util for its family (`vju-read-text`, `vju-read-img`,
 //! … one binary each) reads it and answers with one document as JSON; the
 //! views here draw exactly that. Only the util a file needs is ever started.
 use aio::ui::prelude::*;
 
-pub use view_doc;
+pub use vju_doc;
 
 #[cfg(not(target_arch = "wasm32"))]
 mod folder;
@@ -19,7 +19,7 @@ mod ui;
 /// A file read: everything the window shows about it.
 #[derive(Clone, Debug)]
 pub struct Read {
-    pub doc: view_doc::Doc,
+    pub doc: vju_doc::Doc,
 }
 
 /// What the window shows of the file: `c`, `s` and `m` switch.
@@ -77,7 +77,7 @@ impl Viewer {
             return;
         }
         #[cfg(target_arch = "wasm32")]
-        view_readers::inline::hold(&name, &bytes);
+        vju_readers::inline::hold(&name, &bytes);
         // A window never holds bytes: it passes the path to its util.
         #[cfg(not(target_arch = "wasm32"))]
         let _ = &bytes;
@@ -121,7 +121,7 @@ aio::client!(Viewer, viewer);
 pub fn App() -> View {
     use_live();
     let theme = aio::theme!();
-    // A later launch (`view a.png` while it runs) opens its file here and
+    // A later launch (`vju a.png` while it runs) opens its file here and
     // brings the window forward.
     #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
     aio_shell::desktop::use_asks(|_| false); // the tray's "Open…"; the app has no routes
@@ -152,7 +152,7 @@ pub fn App() -> View {
 #[cfg(not(target_arch = "wasm32"))]
 pub use ui::open_dialog;
 
-/// The browser build's entry (`ax dev view --web`, `ax build view --web`):
+/// The browser build's entry (`ax dev vju --web`, `ax build vju --web`):
 /// the cells run in the page, kept in its storage.
 #[cfg(target_arch = "wasm32")]
 #[wasm_bindgen::prelude::wasm_bindgen(start)]
@@ -206,7 +206,7 @@ mod tests {
     /// The next file in the folder, and the previous one: the mode stays.
     #[test]
     fn stepping_walks_the_folder_and_wraps() {
-        let dir = std::env::temp_dir().join(format!("view-step-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-step-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("a.md"), dir.join("b.md"));
@@ -245,7 +245,7 @@ mod tests {
     /// them, so a swapped arrow or a stray Enter cannot ship unseen.)
     #[test]
     fn the_keys_walk_the_folder_and_switch_the_view() {
-        let dir = std::env::temp_dir().join(format!("view-keys-{}", std::process::id()));
+        let dir = std::env::temp_dir().join(format!("vju-keys-{}", std::process::id()));
         _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let (a, b) = (dir.join("a.md"), dir.join("b.md"));

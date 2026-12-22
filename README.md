@@ -26,7 +26,7 @@ A picture or a video sizes the window to itself: its own size, shrunk to
 keep the window as it is.
 
 Closing the window hides it to the tray (a desktop without a tray
-minimizes it): the app stays up, so the next `view <file>` hands its path
+minimizes it): the app stays up, so the next `vju <file>` hands its path
 to it and the file shows at once.
 
 Every known format opens: when its reader has no picture of it (a STEP
@@ -45,8 +45,8 @@ processes and draws their answers:
 
 ```
 view (aio-rs + Electron)
-  └─ view-detect <file>            what is it really?  (signature, not just the name)
-       └─ view-read-<family> <file> <format>   one util per family, reading it
+  └─ vju-detect <file>            what is it really?  (signature, not just the name)
+       └─ vju-read-<family> <file> <format>   one util per family, reading it
             └─ JSON: { meta, body: { kind, … } }
 ```
 
@@ -59,12 +59,12 @@ utils.
 | crate | what it is |
 |---|---|
 | `src/`, `app/` | the window: the file in one of three modes, one view per content kind; the tray |
-| `doc/` | `view-doc`: the one document shape (`Doc`, `Body`, …), the format registry (1107 formats, written out in `formats.md`; one file a family of them in `doc/src/packs/`) and the source view's text helpers. No I/O, no heavy dependency |
-| `readers/` | `view-readers`: the detector and 23 utils, one binary each |
+| `doc/` | `vju-doc`: the one document shape (`Doc`, `Body`, …), the format registry (1107 formats, written out in `formats.md`; one file a family of them in `doc/src/packs/`) and the source view's text helpers. No I/O, no heavy dependency |
+| `readers/` | `vju-readers`: the detector and 23 utils, one binary each |
 
 **Why one process per file.** A reader that linked every decoder would be
 large and slow to start, and 10 000 formats would make it enormous. Here
-`view-read-text` starts in a few milliseconds and holds no image codec;
+`vju-read-text` starts in a few milliseconds and holds no image codec;
 only the util for the file's family is ever run. The detector is a
 separate, tiny process so a wrong extension or a missing one costs one
 fork — not a mis-parse.
@@ -76,7 +76,7 @@ with metadata plus exactly one body kind: `text`, `markdown`, `html`,
 window has one view per kind (`src/ui.rs`) and paints what it is given —
 it never parses the file. The source view (`s`) is the one thing it reads
 itself, and only when asked: the file's first 2 MB, shown as text or as
-a hexdump (`view-doc`'s `source`). Every util's metadata ends with what
+a hexdump (`vju-doc`'s `source`). Every util's metadata ends with what
 the file system says (path, times, permissions, owner), added once in
 `run()`.
 
@@ -119,9 +119,9 @@ a container (AVI, WMV/WMA, FLV, 3GP, MPEG, M2TS, AIFF, AMR, AC-3,
 WavPack, RealMedia, tracker modules…) or a codec inside a container it
 does open (HEVC, MPEG-2, AC-3, ALAC) — goes through ffmpeg when it is
 installed: converted once (WebM with VP8 and Opus for a film, Ogg Opus
-for sound) into `$XDG_CACHE_HOME/view-media`, kept under a gigabyte.
+for sound) into `$XDG_CACHE_HOME/vju-media`, kept under a gigabyte.
 Without ffmpeg they open with their container, codec and duration, and say
-so. `$VIEW_FFMPEG` names another ffmpeg; `$VIEW_MEDIA_CACHE` another
+so. `$VJU_FFMPEG` names another ffmpeg; `$VJU_MEDIA_CACHE` another
 folder.
 
 **Pictures and fonts.** TIFF, TGA, DDS, Netpbm, OpenEXR, HDR, QOI, a
@@ -153,7 +153,7 @@ calls in-process.
 1. Add it to its pack in `doc/src/packs/`: id, family, MIME, label,
    extensions (a whole file name goes in `NAMES`; an extension has one
    owner, others share it by content). Then
-   `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites
+   `VJU_WRITE_FORMATS=1 cargo test -p vju-doc formats_md` rewrites
    `formats.md`; a test fails while the two differ.
 2. Teach the detector its signature in the pack's `readers/src/sig/` file
    (or let the extension name it); when the extension means something else
@@ -170,10 +170,10 @@ new process.
 
 ## The utils' binaries
 
-A release puts them beside the app; `$VIEW_READERS` points the window at
+A release puts them beside the app; `$VJU_READERS` points the window at
 another folder of them. `ax dev` builds the window alone, so a fresh clone
 reads every file in-process (the same readers' code, the same views) until
-a release build — or `cargo build -p view-app --bins` — puts the utils in
+a release build — or `cargo build -p vju-app --bins` — puts the utils in
 the folder the window looks in.
 
 A browser tab (it holds a file's bytes, never a path) and Android (an APK
@@ -183,14 +183,14 @@ same views come out.
 
 `ax build` packs the window alone (its `stage`/`mac_app` copy one binary),
 so the release artifact is one `sh pack.sh` away: it runs `ax build`, then
-puts `view-detect` and every `view-read-*` beside the binary and repacks.
+puts `vju-detect` and every `vju-read-*` beside the binary and repacks.
 Linux sizes of what that makes:
 
 | | release |
 |---|---|
 | the window (readers linked for the in-process fallback) | 17.3 MB |
 | the detector and all 23 utils together | 52.9 MB |
-| `view-read-text` (code, config, logs) | 1.55 MB |
+| `vju-read-text` (code, config, logs) | 1.55 MB |
 
 Only the util a file needs is started, so the sum is disk, not memory or
 start-up time. On macOS the utils must go inside the `.app`'s
@@ -201,9 +201,9 @@ looked in when one is missing.
 ## Development
 
 ```sh
-ax dev view       # the window; a Rust edit hot-patches, CSS shows at once
-ax test view      # its tests: schema, registry, every util, the window
-ax lint view      # hooks, a11y, contrast, clippy
+ax dev vju       # the window; a Rust edit hot-patches, CSS shows at once
+ax test vju      # its tests: schema, registry, every util, the window
+ax lint vju      # hooks, a11y, contrast, clippy
 ```
 
 A fresh clone builds as it is: Cargo.toml takes aio-rs from git (v0.6.3),

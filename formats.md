@@ -1,8 +1,8 @@
 # Formats
 
-view opens **1107 formats** (1781 extensions, 144 file names) in 23 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+vju opens **1107 formats** (1781 extensions, 144 file names) in 23 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
-This file is generated from `doc/src/registry.rs`: after a change there, `VIEW_WRITE_FORMATS=1 cargo test -p view-doc formats_md` rewrites it.
+This file is generated from `doc/src/registry.rs`: after a change there, `VJU_WRITE_FORMATS=1 cargo test -p vju-doc formats_md` rewrites it.
 
 ## Text, code and prose (290)
 

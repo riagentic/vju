@@ -1,15 +1,15 @@
 [package]
-name = "view-readers"
+name = "vju-readers"
 version = "0.1.0"
 edition.workspace = true
 publish.workspace = true
 # The utils' binaries are the launcher's (app/Cargo.toml): this is their
 # library. Its src/bin/ files are their mains, built from there.
 autobins = false
-description = "The file readers view runs: one small binary per format family"
+description = "The file readers vju runs: one small binary per format family"
 
 [dependencies]
-view-doc = { path = "../doc" }
+vju-doc = { path = "../doc" }
 serde = { version = "1", features = ["derive"] }
 # preserve_order: a JSON file's keys are shown in the file's own order.
 serde_json = { version = "1", features = ["preserve_order"] }
