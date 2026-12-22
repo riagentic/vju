@@ -494,6 +494,8 @@ mod document {
     fn table_view(columns: Vec<String>, rows: Vec<Vec<String>>, total: usize, mono: bool) -> View {
         let shown = rows.len();
         let width = columns.len();
+        // A table that numbers its rows itself needs no second count.
+        let count = columns.first().is_none_or(|c| c != "#");
         // A column of amounts alone lines up on the right, its name too.
         let classes: Vec<&str> = (0..width)
             .map(|j| {
@@ -513,7 +515,7 @@ mod document {
                     .collect::<Vec<_>>();
                 rsx! {
                     tr { key: "{i}",
-                        td { class: "num", "{i + 1}" }
+                        if count { td { class: "num", "{i + 1}" } }
                         {cells}
                     }
                 }
@@ -525,7 +527,7 @@ mod document {
                 div { class: "scroll",
                     table { class: if mono { "cells mono" } else { "cells" },
                         thead { tr {
-                            th { class: "num", "#" }
+                            if count { th { class: "num", "#" } }
                             // By place: two columns may share a name.
                             for (j, (c, class)) in heads.into_iter().enumerate() {
                                 th { key: "{j}", class, "{c}" }
