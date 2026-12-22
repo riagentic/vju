@@ -6,13 +6,17 @@ SemVer tags that match the version the built app reports.
 
 ## [Unreleased]
 
+## [0.2.37] - 2026-12-22
+
+The first release on GitHub.
+
 ### Changed
 
 - Built on aio-rs 0.8.2, from crates.io (was 0.6.3, from git).
 
 ## [0.2.35] - 2026-12-22
 
-The first public release, under its new name: `vju`, once `view`. It opens
+The first release under its new name: `vju`, once `view`. It opens
 1,107 formats, listed in `formats.md`.
 
 ### Added

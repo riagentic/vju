@@ -3,7 +3,7 @@
 # packs the reader utils beside it (the window finds them next to its own
 # executable). Run from the project's root: `sh pack.sh`.
 #
-# Output: <out>/vju-<version>-linux-<arch>.tar.gz with view, vju-detect
+# Output: <out>/vju-<version>-linux-<arch>.tar.gz with vju, vju-detect
 # and every vju-read-*, and the install scripts ax made.
 set -eu
 out=${1:-dist}
