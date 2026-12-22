@@ -123,6 +123,8 @@ pub fn App() -> View {
     let theme = aio::theme!();
     // A later launch (`view a.png` while it runs) opens its file here and
     // brings the window forward.
+    #[cfg(not(any(target_arch = "wasm32", target_os = "android")))]
+    aio_shell::desktop::use_asks(|_| false); // the tray's "Open…"; the app has no routes
     #[cfg(not(target_arch = "wasm32"))]
     once(|| {
         for path in links::launch_startup() {

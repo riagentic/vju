@@ -37,6 +37,10 @@ SemVer tags that match the version the built app reports.
   it: its own bytes are shown, with the reason.
 - A DOS program whose header overstates its last page shows its load size.
 - A crafted JSON file could overflow its reader's stack.
+- A click inside a web page, a mail or an office document no longer turns
+  the shortcuts off (Ctrl+O, Esc, the arrows, c, s, m, f), and a link in
+  one opens in the browser instead of putting an error in its place.
+- The tray's "Open…" opens the dialog: nothing took its click.
 
 ## [0.1.249] - 2026-12-13
 

@@ -345,6 +345,39 @@ fn file_name(path: &str) -> String {
     view_doc::clip(&name, 120)
 }
 
+/// A page in its frame, once clicked, has the keyboard: its keys are handed
+/// to the window's own shortcuts, but for typing in a field and Enter on a
+/// link. A link opens outside, as Markdown's do: followed in the frame it
+/// would put an error page in the file's place.
+const FRAME: &str = r#"for (const f of document.querySelectorAll('iframe.html')) {
+  const hook = () => {
+    const d = f.contentDocument;
+    if (!d || d.viewHooked) return;
+    d.viewHooked = true;
+    d.addEventListener('keydown', (e) => {
+      if (e.target.closest?.('input, textarea, select') || (e.key === 'Enter' && e.target.closest?.('a, button, summary'))) return;
+      const { key, code, ctrlKey, shiftKey, altKey, metaKey, repeat } = e;
+      const copy = new KeyboardEvent('keydown', { key, code, ctrlKey, shiftKey, altKey, metaKey, repeat, bubbles: true, cancelable: true });
+      if (!document.querySelector('[data-aio-keys]').dispatchEvent(copy)) e.preventDefault();
+    });
+    const follow = (e) => {
+      const a = e.target.closest?.('a, area');
+      const to = a?.getAttribute('href') ?? a?.getAttribute('xlink:href');
+      if (to == null) return;
+      e.preventDefault();
+      if (to.startsWith('#')) {
+        let id = to.slice(1);
+        try { id = decodeURIComponent(id); } catch {}
+        (d.getElementById(id) ?? d.getElementsByName(id)[0])?.scrollIntoView();
+      } else if (/^(https?|mailto):/i.test(to)) window.open(to, '_blank', 'noopener');
+    };
+    d.addEventListener('click', follow);
+    d.addEventListener('auxclick', follow);
+  };
+  f.addEventListener('load', hook);
+  if (f.contentDocument?.readyState === 'complete' && f.contentDocument.URL === 'about:srcdoc') hook();
+}"#;
+
 /// The content: one view per kind, nothing parsed here.
 mod document {
     use super::*;
@@ -360,7 +393,13 @@ mod document {
             Body::Text { text, .. } => rsx! { pre { class: "pre prose", "data-t": "text", {text} } },
             Body::Markdown { source } => markdown(&source, &path),
             Body::Html { html } => rsx! {
-                iframe { class: "html", "data-t": "html", sandbox: "allow-same-origin", srcdoc: "{html}" }
+                iframe {
+                    class: "html",
+                    "data-t": "html",
+                    sandbox: "allow-same-origin",
+                    srcdoc: "{html}",
+                    onmounted: move |_| _ = aio::ui::eval(FRAME),
+                }
             },
             Body::Image { src, width, height, .. } => rsx! { Picture { src, name, width, height } },
             Body::Audio { src, .. } => rsx! {
