@@ -134,8 +134,30 @@ pub(crate) fn open(
     Ok(doc)
 }
 
+fn medical(id: &str) -> bool {
+    crate::medical::IDS.contains(&id) || crate::medical_more::IDS.contains(&id)
+}
+
+/// Whether the detector calls the file `id` for its name only.
+fn by_name_alone(path: &Path, id: &str) -> bool {
+    crate::detect::detect(path).is_ok_and(|g| g.format.id == id && g.why == "its name")
+}
+
 /// Read a file of the `sci` family.
+///
+/// When a file only its name says is one holds nothing of the format, it
+/// is refused: the window then shows its own words or bytes, not an empty
+/// page. A medical file is not: its bytes may name a patient.
 pub fn read(path: &Path, format: Option<&str>) -> Result<Doc, String> {
+    let mut doc = page(path, format)?;
+    if matches!(doc.body, Body::None) && !medical(&doc.format) && by_name_alone(path, &doc.format) {
+        return Err(doc.notes.pop().unwrap_or_else(|| format!("nothing of its format, {}, in it", doc.format)));
+    }
+    Ok(doc)
+}
+
+/// The file's page, whatever it holds.
+fn page(path: &Path, format: Option<&str>) -> Result<Doc, String> {
     open(path, format, "bin", |id, doc, src| {
         Some(match id {
             id if crate::astro::IDS.contains(&id) => crate::astro::view(id, doc, src),
@@ -186,7 +208,7 @@ pub(crate) mod lab {
         let g = crate::detect::detect(path).unwrap();
         let doc = match g.format.family {
             Family::Geo => crate::geo::read(path, Some(g.format.id)),
-            Family::Sci => crate::sci::read(path, Some(g.format.id)),
+            Family::Sci => super::page(path, Some(g.format.id)),
             other => panic!("{} was detected as {} ({}), a {other:?} format", path.display(), g.format.id, g.why),
         }
         .unwrap();
@@ -241,6 +263,21 @@ mod tests {
         let mut w = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
         w.write_all(bytes).unwrap();
         w.finish().unwrap()
+    }
+
+    /// The window shows the words of a file the reader refuses; one whose
+    /// own bytes say its format keeps its page of facts, and a medical
+    /// one is never handed over.
+    #[test]
+    fn a_name_with_nothing_behind_it_is_refused() {
+        let open = |name: &str, bytes: &[u8]| {
+            let f = crate::scratch::file(name, bytes);
+            read(&f, Some(crate::detect::detect(&f).unwrap().format.id))
+        };
+        assert_eq!(open("server.chain", b"Words about a chain.\n").unwrap_err(), "no chains in it");
+        assert!(open("notes.aln", b"Some words.\n").is_err());
+        assert!(matches!(open("cut.rxn", b"$RXN\n\n\n\nnope\n").unwrap().body, Body::None));
+        assert!(matches!(open("scan.dcm", &[8, 0, 0, 0, 1, 2, 3, 200]).map(|d| d.body), Ok(Body::None)));
     }
 
     #[test]

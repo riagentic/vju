@@ -675,6 +675,7 @@ fn guess_named(head: &[u8], ext: Option<&str>, name: &str) -> Guess {
     // more than its extension.
     let named = registry::of_name(name).filter(|n| !refuted(n.id, ext.as_deref().unwrap_or(""), head));
     let signed = magic(head);
+    let named = named.filter(|n| signed.is_some() || !unsaid(n.id, head));
     // A byte order mark says how a text is written, not what it is: what
     // follows it is told as the same text without one would be.
     if signed.is_some_and(|(id, ..)| matches!(id, "txt" | "csv" | "tsv"))
@@ -940,6 +941,22 @@ fn refuted(id: &str, ext: &str, head: &[u8]) -> bool {
         "z80" => head.get(13..16) == Some(b"\xd3\xd3\xd3"),
         _ => false,
     }
+}
+
+/// Whether a format whose files always say what they are is only claimed
+/// by the name, over bytes no signature knows: `.pth` is a list of Python's
+/// paths too, `.sav` a game's save, `.nib` a Mac's window.
+fn unsaid(id: &str, head: &[u8]) -> bool {
+    let words = is_text(head);
+    let must_say = match id {
+        "arrow" | "sav" | "dta" | "xpt" | "netcdf" | "icc" | "gresource" => true,
+        "ab1" | "sff" | "nib" | "cram" | "bai" | "csi" | "tbi" | "bcf" => true,
+        "mgh" | "trk" | "tck" | "parrec" | "afni" | "gifti" | "ecsv" | "stockholm" => true,
+        // Some of these have no signature, but none of them is words.
+        "mat" | "onnx" | "pytorch" | "rds" | "rda" => words,
+        _ => false,
+    };
+    must_say && !head.is_empty() && !(words && textual(head).is_some_and(|(told, _, _, weak)| told == id || !weak))
 }
 
 /// Whether a file of this format can be plain text: the text families,
@@ -1297,11 +1314,34 @@ mod tests {
         assert_eq!(id("card.vcf", b"BEGIN:VCARD\nFN:A\nEND:VCARD\n"), "vcard");
     }
 
+    /// A format with a fixed header is never told by its name alone, and
+    /// the name is then no lie: other files carry it too.
+    #[test]
+    fn a_name_alone_is_no_header() {
+        let plain = |name: &str, bytes: &[u8], want: &str| {
+            let g = detect_name(bytes, name);
+            assert_eq!((g.format.id, g.mismatch()), (want, None), "{name}");
+        };
+        for name in
+            ["site.pth", "hint.pt", "inputrc.arrows", "notes.sav", "a.mat", "a.rds", "a.dta", "a.nc", "x.head", "x.par"]
+        {
+            plain(name, b"Some words.\nAnd some more of them.\n", "txt");
+        }
+        for name in ["game.sav", "window.nib", "a.trk", "a.nc", "a.icm", "a.csi"] {
+            plain(name, &[0u8, 1, 2, 250, 251, 0, 0, 9, 200, 3], "bin");
+        }
+        plain("a.sav", b"$FL2@(#) SPSS DATA FILE                                         \x02\0\0\0", "sav");
+        plain("a.nc", b"CDF\x02\0\0\0\0\0\0\0\x0a", "netcdf");
+        plain("scan.par", b"# === DATA DESCRIPTION FILE ===\n#\n", "parrec");
+        // A level 4 MAT-file has no signature: its name is all there is.
+        plain("a.mat", &[0, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 2, 0, 0, 0, b'a', 0], "mat");
+    }
+
     #[test]
     fn every_extension_names_its_format() {
         for f in registry::formats() {
             // Words that a format's own rules say it cannot be.
-            if refuted(f.id, "", b"hello\n") {
+            if refuted(f.id, "", b"hello\n") || unsaid(f.id, b"hello\n") {
                 continue;
             }
             for ext in f.exts {

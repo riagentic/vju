@@ -726,7 +726,8 @@ mod tests {
         {
             let f = crate::scratch::file(name, junk);
             for id in ["sam", "bam", "vcfv", "bed", "gff", "gtf"] {
-                _ = crate::sci::read(&f, Some(id)).unwrap();
+                // A page or a refusal, never a panic.
+                _ = crate::sci::read(&f, Some(id));
             }
         }
     }
