@@ -161,7 +161,7 @@ impl<'a> Head<'a> {
 }
 
 /// The file as its tree.
-pub(crate) fn tree(input: &Input) -> Result<View, String> {
+fn tree(input: &Input) -> Result<View, String> {
     let b = input.head;
     if b.starts_with(crate::hdf5::SIG) {
         // NetCDF-4 is HDF5 underneath.
@@ -340,7 +340,7 @@ mod tests {
     #[test]
     fn a_classic_file_is_its_dimensions_attributes_and_variables() {
         let b = sample();
-        assert_eq!(crate::detect::detect_name(&b, "x.nc").format.id, "hdf5");
+        assert_eq!(crate::detect::detect_name(&b, "x.nc").format.id, "netcdf");
         let v = tree(&Input::of("x.nc", &b)).unwrap();
         assert_eq!(v.summary, "1 variable, 2 dimensions");
         let Body::Tree { nodes } = v.body else { panic!() };

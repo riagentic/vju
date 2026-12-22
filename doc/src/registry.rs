@@ -848,7 +848,7 @@ const CORE: &[Format] = &[
     f("gguf", Family::Data, "application/x-gguf", "GGUF model", &["gguf"]),
     f("safetensors", Family::Data, "application/x-safetensors", "Safetensors weights", &["safetensors"]),
     f("npy", Family::Table, "application/x-npy", "NumPy array", &["npy"]),
-    f("hdf5", Family::Data, "application/x-hdf5", "HDF5 / NetCDF data", &["h5", "hdf5", "he5", "nc"]),
+    f("hdf5", Family::Data, "application/x-hdf5", "HDF5 data", &["h5", "hdf5", "he5"]).sharing(&["nc", "mat"]),
     f("wasm", Family::Wasm, "application/wasm", "WebAssembly module", &["wasm"]),
     f("torrent", Family::Torrent, "application/x-bittorrent", "BitTorrent file", &["torrent"]),
     f("diff", Family::Diff, "text/x-diff", "Diff / patch", &["diff", "patch"]),

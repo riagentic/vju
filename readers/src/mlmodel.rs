@@ -12,7 +12,7 @@ use crate::sig::Hit;
 use crate::util;
 
 /// The formats this module reads.
-pub const IDS: &[&str] = &["gguf", "safetensors", "pickle"];
+pub const IDS: &[&str] = &["gguf", "safetensors", "pickle", "pytorch"];
 
 type R<T> = Result<T, String>;
 
@@ -22,6 +22,7 @@ pub fn view(id: &str, input: &Input) -> Answer {
         "gguf" => Some(gguf(input)),
         "safetensors" => Some(safetensors(input)),
         "pickle" => Some(pickle(input)),
+        "pytorch" => Some(pytorch(input)),
         _ => None,
     }
 }
@@ -38,6 +39,10 @@ pub fn magic(head: &[u8]) -> Option<Hit> {
         if find(b"\"dtype\"") || find(b"\"__metadata__\"") {
             return Some(("safetensors", "safetensors header"));
         }
+    }
+    // PyTorch before its ZIP archives: a pickled magic number first.
+    if head.starts_with(TORCH_LEGACY) {
+        return Some(("pytorch", "PyTorch's pickled magic number"));
     }
     // A pickle of protocol 2–5; a head shorter than the detector's
     // megabyte is the whole file, which then ends with its STOP.
@@ -58,9 +63,19 @@ pub fn refine(_id: &str, _head: &[u8]) -> Option<Hit> {
     None
 }
 
-/// A ZIP the core could not name, by its members.
-pub fn zip(_names: &[&str], _mimetype: &[u8]) -> Option<Hit> {
-    None
+/// A ZIP the core could not name: PyTorch's archive holds a `data.pkl`
+/// beside its tensors' bytes.
+pub fn zip(names: &[&str], _mimetype: &[u8]) -> Option<Hit> {
+    let pkl = names.iter().find(|n| n.ends_with("/data.pkl") || **n == "data.pkl")?;
+    let root = pkl.trim_end_matches("data.pkl");
+    names
+        .iter()
+        .any(|n| {
+            n.strip_prefix(root).is_some_and(|rest| {
+                rest.starts_with("data/") || rest == "version" || rest == ".format_version" || rest.starts_with("code/")
+            })
+        })
+        .then_some(("pytorch", "a PyTorch archive: data.pkl and its tensors"))
 }
 
 /// A text with no core lead; `true` marks a weak one.
@@ -852,6 +867,299 @@ impl<'a> Machine<'a> {
     }
 }
 
+/// The pickled magic number a PyTorch file opened with before 1.6.
+const TORCH_LEGACY: &[u8] = b"\x80\x02\x8a\x0a\x6c\xfc\x9c\x46\xf9\x20\x6a\xa8\x50\x19\x2e";
+
+/// A walked pickle stream: its values, what loading it would import,
+/// and why the walk stopped early when it did.
+struct Walked {
+    values: Vec<Val>,
+    imports: Vec<String>,
+    broke: Option<String>,
+}
+
+/// At most `most` pickles of `b`, back to back, walked and never run.
+fn walk(b: &[u8], most: usize) -> Walked {
+    let mut m = Machine {
+        r: Rd::new(b),
+        stack: Vec::new(),
+        deep: Vec::new(),
+        took: 0,
+        marks: Vec::new(),
+        memo: std::collections::HashMap::new(),
+        imports: Vec::new(),
+        proto: 0,
+        ops: 0,
+    };
+    let mut values = Vec::new();
+    let mut broke = None;
+    while !m.r.eof() && values.len() < most {
+        m.stack.clear();
+        m.deep.clear();
+        m.marks.clear();
+        m.memo.clear();
+        match m.run() {
+            Ok(v) => values.push(v),
+            Err(why) => {
+                broke = Some(why);
+                break;
+            }
+        }
+    }
+    Walked { values, imports: m.imports, broke }
+}
+
+/// A storage class's element type: `torch.FloatStorage` holds float32.
+fn storage_type(name: &str) -> String {
+    let short = name.rsplit('.').next().unwrap_or(name).trim_end_matches("Storage");
+    match short {
+        "Float" => "float32".to_string(),
+        "Double" => "float64".to_string(),
+        "Half" => "float16".to_string(),
+        "BFloat16" => "bfloat16".to_string(),
+        "Long" => "int64".to_string(),
+        "Int" => "int32".to_string(),
+        "Short" => "int16".to_string(),
+        "Char" => "int8".to_string(),
+        "Byte" => "uint8".to_string(),
+        "Bool" => "bool".to_string(),
+        "ComplexFloat" => "complex64".to_string(),
+        "ComplexDouble" => "complex128".to_string(),
+        other => other.to_ascii_lowercase(),
+    }
+}
+
+/// The tensors of a walked PyTorch pickle, each a row: its path, type,
+/// shape, element count and device.
+fn tensors(v: &Val, path: &mut Vec<String>, rows: &mut Vec<Vec<String>>, total: &mut u128, depth: usize) {
+    if depth > DEPTH || rows.len() > 4 * dkit::NODE_CAP {
+        return;
+    }
+    match v {
+        Val::Tag(name, inner)
+            if name.ends_with("_rebuild_tensor_v2")
+                || name.ends_with("_rebuild_tensor")
+                || name.ends_with("_rebuild_qtensor") =>
+        {
+            let Val::List(args) = &**inner else { return };
+            let (Some(storage), Some(Val::List(size))) = (args.first(), args.get(2)) else { return };
+            // The storage is a persistent id: its kind, class, key, device and length.
+            let parts: Vec<&Val> = match storage {
+                Val::Tag(_, id) => match &**id {
+                    Val::List(parts) => parts.iter().collect(),
+                    _ => Vec::new(),
+                },
+                _ => Vec::new(),
+            };
+            let dtype = parts.get(1).map(|t| storage_type(&global(t))).unwrap_or_else(|| "?".to_string());
+            let device = parts.get(3).map(|d| d.shown()).unwrap_or_default();
+            let dims: Vec<u128> =
+                size.iter().map(|d| if let Val::Int(n) = d { u128::try_from(*n).unwrap_or(0) } else { 0 }).collect();
+            let count = dims.iter().fold(1u128, |a, d| a.saturating_mul(*d));
+            *total = total.saturating_add(count);
+            let shape = if dims.is_empty() {
+                "scalar".to_string()
+            } else {
+                dims.iter().map(|d| d.to_string()).collect::<Vec<_>>().join(" × ")
+            };
+            rows.push(vec![path.join("."), dtype, shape, count.to_string(), device]);
+        }
+        // A parameter wraps its tensor: the wrapper adds nothing to the name.
+        Val::Tag(name, inner) if name.contains("_rebuild_parameter") => {
+            if let Val::List(args) = &**inner
+                && let Some(first) = args.first()
+            {
+                tensors(first, path, rows, total, depth + 1);
+            }
+        }
+        // A constructor's single argument is the thing itself.
+        Val::Tag(_, inner) => match &**inner {
+            Val::List(args) if args.len() == 1 => tensors(&args[0], path, rows, total, depth + 1),
+            inner => tensors(inner, path, rows, total, depth + 1),
+        },
+        Val::Map(pairs) => {
+            for (k, v) in pairs {
+                let key = k.shown();
+                // The walk's own wrappers are not part of a tensor's name.
+                let named = !matches!(
+                    key.as_str(),
+                    "(arguments)" | "(state)" | "state" | "built from" | "_parameters" | "_buffers" | "_modules"
+                );
+                if named {
+                    path.push(key);
+                }
+                let v = match v {
+                    Val::List(args) if !named && args.len() == 1 => &args[0],
+                    v => v,
+                };
+                tensors(v, path, rows, total, depth + 1);
+                if named {
+                    path.pop();
+                }
+            }
+        }
+        // An ordered dict built from its pairs: each is a name and a value.
+        Val::List(items)
+            if !items.is_empty()
+                && items
+                    .iter()
+                    .all(|i| matches!(i, Val::List(kv) if kv.len() == 2 && matches!(kv[0], Val::Str(_)))) =>
+        {
+            for item in items {
+                if let Val::List(kv) = item {
+                    path.push(kv[0].shown());
+                    tensors(&kv[1], path, rows, total, depth + 1);
+                    path.pop();
+                }
+            }
+        }
+        Val::List(items) => {
+            for (i, v) in items.iter().enumerate() {
+                path.push(i.to_string());
+                tensors(v, path, rows, total, depth + 1);
+                path.pop();
+            }
+        }
+        _ => {}
+    }
+}
+
+/// Where a ZIP member whose name ends with `suffix` keeps its bytes:
+/// the data's offset, its packed size and method, and whether the
+/// archive also holds TorchScript code. Read from the central directory,
+/// which a large file still has in its tail.
+fn member(input: &Input, suffix: &str) -> Option<(u64, u64, usize, bool)> {
+    let tail = input.tail;
+    let base = input.size - tail.len() as u64;
+    let eocd = tail.windows(4).rposition(|w| w == b"PK\x05\x06")?;
+    let le = |b: &[u8], at: usize, n: usize| Rd::at(b, at).uint(n, false);
+    let (mut size, mut at) = (le(tail, eocd + 12, 4)?, le(tail, eocd + 16, 4)?);
+    if at == 0xffff_ffff || size == 0xffff_ffff {
+        // ZIP64: a locator before the record says where the real one is.
+        let loc = eocd.checked_sub(20).filter(|l| tail[*l..].starts_with(b"PK\x06\x07"))?;
+        let rec = input.at(le(tail, loc + 8, 8)?, 56).filter(|r| r.starts_with(b"PK\x06\x06"))?;
+        (size, at) = (le(rec, 40, 8)?, le(rec, 48, 8)?);
+    }
+    let dir = input.at(at, usize::try_from(size).ok()?)?;
+    let _ = base;
+    let (mut i, mut found, mut script) = (0usize, None, false);
+    while let Some(h) = dir.get(i..i + 46).filter(|h| h.starts_with(b"PK\x01\x02")) {
+        let (method, mut packed, name_len, extra_len, comment) = (
+            le(h, 10, 2)? as usize,
+            le(h, 20, 4)?,
+            le(h, 28, 2)? as usize,
+            le(h, 30, 2)? as usize,
+            le(h, 32, 2)? as usize,
+        );
+        let (plain, mut local) = (le(h, 24, 4)?, le(h, 42, 4)?);
+        let name = dkit::text(dir.get(i + 46..i + 46 + name_len)?);
+        // ZIP64 keeps what does not fit in an extra field, in this order.
+        let mut extra = Rd::new(dir.get(i + 46 + name_len..i + 46 + name_len + extra_len)?);
+        while let (Some(id), Some(n)) = (extra.le16(), extra.le16()) {
+            let Some(body) = extra.take(usize::from(n)) else { break };
+            if id == 1 {
+                let mut r = Rd::new(body);
+                if plain == 0xffff_ffff {
+                    r.le64();
+                }
+                if packed == 0xffff_ffff {
+                    packed = r.le64()?;
+                }
+                if local == 0xffff_ffff {
+                    local = r.le64()?;
+                }
+            }
+        }
+        script |= name.contains("/code/") || name.ends_with("constants.pkl");
+        if found.is_none() && (name == suffix || name.ends_with(&format!("/{suffix}"))) {
+            found = Some((local, packed, method));
+        }
+        i += 46 + name_len + extra_len + comment;
+    }
+    let (local, packed, method) = found?;
+    let h = input.at(local, 30).filter(|h| h.starts_with(b"PK\x03\x04"))?;
+    let data = local + 30 + le(h, 26, 2)? + le(h, 28, 2)?;
+    Some((data, packed, method, script))
+}
+
+/// A PyTorch file as its tensors: the pickle that describes them is
+/// walked, never loaded.
+fn pytorch(input: &Input) -> R<View> {
+    let b = input.head;
+    let (walked, layout) = if b.starts_with(TORCH_LEGACY) {
+        // Magic number, protocol version, system facts, then the object.
+        let mut w = walk(b, 4);
+        if w.values.len() == 4 {
+            w.values.drain(..3);
+        }
+        (w, "legacy (before PyTorch 1.6)")
+    } else {
+        let (data, packed, method, script) =
+            member(input, "data.pkl").ok_or("no data.pkl in the archive: not a PyTorch file")?;
+        // The pickle ends itself: what is in hand of it is enough to try.
+        let have = usize::try_from(packed).ok().and_then(|n| input.at(data, n));
+        let bytes = match have {
+            Some(b) => b,
+            None => usize::try_from(input.head.len() as u64 - data.min(input.head.len() as u64))
+                .ok()
+                .and_then(|n| input.at(data, n))
+                .ok_or("data.pkl lies past what is read of the file")?,
+        };
+        let w = match method {
+            0 => walk(bytes, 1),
+            8 => walk(&crate::zip::inflate(bytes)?, 1),
+            other => return Err(format!("data.pkl is packed by method {other}")),
+        };
+        (w, if script { "TorchScript archive" } else { "archive" })
+    };
+    let Some(top) = walked.values.first() else {
+        return Err(format!(
+            "the pickle that describes the tensors cannot be walked: {}",
+            walked.broke.unwrap_or_default()
+        ));
+    };
+    let (mut rows, mut total) = (Vec::new(), 0u128);
+    tensors(top, &mut Vec::new(), &mut rows, &mut total, 0);
+    let count = rows.len();
+    let mut view = if rows.is_empty() {
+        View::of(top).summary("no tensors: the object it holds is shown")
+    } else {
+        let names = ["tensor", "type", "shape", "values", "device"];
+        View::table(names.iter().map(|s| s.to_string()).collect(), rows, count).summary(format!(
+            "{}, {} values",
+            util::counted(count, "tensor", "tensors"),
+            human(total)
+        ))
+    };
+    view = view.meta("layout", layout).meta("walked", "opcode by opcode: nothing was imported or called");
+    let kind = match top {
+        Val::Tag(name, _) => name.clone(),
+        Val::Map(_) => "a dict".to_string(),
+        other => other.shown(),
+    };
+    view = view.meta("holds", kind);
+    if !walked.imports.is_empty() {
+        let shown: Vec<&str> = walked.imports.iter().take(40).map(String::as_str).collect();
+        let more =
+            if walked.imports.len() > 40 { format!(", … {} in all", walked.imports.len()) } else { String::new() };
+        view = view.meta("imports on load", format!("{}{more}", shown.join(", ")));
+    }
+    let risky: Vec<&str> = walked.imports.iter().filter(|i| dangerous(i)).map(String::as_str).collect();
+    if !risky.is_empty() {
+        view = view.note(format!(
+            "loading this file would run code: it calls {}. It was not loaded here.",
+            risky.iter().take(8).copied().collect::<Vec<_>>().join(", ")
+        ));
+    }
+    if let Some(why) = walked.broke {
+        view = view.note(format!("the walk stopped early: {why}"));
+    }
+    if let Some(cut) = input.cut_note() {
+        view = view.note(cut);
+    }
+    Ok(view)
+}
+
 fn pickle(input: &Input) -> R<View> {
     let b = input.head;
     if b.is_empty() {
@@ -1087,6 +1395,73 @@ mod tests {
         assert!(v.notes.iter().any(|n| n.contains("builtins.eval")), "{:?}", v.notes);
         assert!(dangerous("subprocess.Popen") && dangerous("posix.system") && !dangerous("collections.OrderedDict"));
         assert!(!dangerous("ossify.system") && !dangerous("os.path"));
+    }
+
+    /// The `data.pkl` torch.save wrote for `{"w": zeros(2, 3), "step": 7, "b": ones(3, int64)}`.
+    const TORCH_PKL: &[u8] = &[
+        128, 2, 125, 113, 0, 40, 88, 1, 0, 0, 0, 119, 113, 1, 99, 116, 111, 114, 99, 104, 46, 95, 117, 116, 105, 108,
+        115, 10, 95, 114, 101, 98, 117, 105, 108, 100, 95, 116, 101, 110, 115, 111, 114, 95, 118, 50, 10, 113, 2, 40,
+        40, 88, 7, 0, 0, 0, 115, 116, 111, 114, 97, 103, 101, 113, 3, 99, 116, 111, 114, 99, 104, 10, 70, 108, 111, 97,
+        116, 83, 116, 111, 114, 97, 103, 101, 10, 113, 4, 88, 1, 0, 0, 0, 48, 113, 5, 88, 3, 0, 0, 0, 99, 112, 117,
+        113, 6, 75, 6, 116, 113, 7, 81, 75, 0, 75, 2, 75, 3, 134, 113, 8, 75, 3, 75, 1, 134, 113, 9, 137, 99, 99, 111,
+        108, 108, 101, 99, 116, 105, 111, 110, 115, 10, 79, 114, 100, 101, 114, 101, 100, 68, 105, 99, 116, 10, 113,
+        10, 41, 82, 113, 11, 116, 113, 12, 82, 113, 13, 88, 4, 0, 0, 0, 115, 116, 101, 112, 113, 14, 75, 7, 88, 1, 0,
+        0, 0, 98, 113, 15, 104, 2, 40, 40, 104, 3, 99, 116, 111, 114, 99, 104, 10, 76, 111, 110, 103, 83, 116, 111,
+        114, 97, 103, 101, 10, 113, 16, 88, 1, 0, 0, 0, 49, 113, 17, 104, 6, 75, 3, 116, 113, 18, 81, 75, 0, 75, 3,
+        133, 113, 19, 75, 1, 133, 113, 20, 137, 104, 10, 41, 82, 113, 21, 116, 113, 22, 82, 113, 23, 117, 46,
+    ];
+
+    /// A ZIP of stored members, as PyTorch writes its archives.
+    fn stored_zip(members: &[(&str, &[u8])]) -> Vec<u8> {
+        let (mut out, mut dir) = (Vec::new(), Vec::new());
+        for (name, data) in members {
+            let at = out.len() as u32;
+            let sizes = [(data.len() as u32).to_le_bytes(), (data.len() as u32).to_le_bytes()].concat();
+            out.extend(b"PK\x03\x04\x14\0\0\0\0\0\0\0\0\0\0\0\0\0");
+            out.extend(&sizes);
+            out.extend((name.len() as u16).to_le_bytes());
+            out.extend([0, 0]);
+            out.extend(name.as_bytes());
+            out.extend(*data);
+            dir.extend(b"PK\x01\x02\x14\0\x14\0\0\0\0\0\0\0\0\0\0\0\0\0");
+            dir.extend(&sizes);
+            dir.extend((name.len() as u16).to_le_bytes());
+            dir.extend([0; 12]);
+            dir.extend(at.to_le_bytes());
+            dir.extend(name.as_bytes());
+        }
+        let at = out.len() as u32;
+        out.extend(&dir);
+        out.extend(b"PK\x05\x06\0\0\0\0");
+        out.extend([(members.len() as u16).to_le_bytes(), (members.len() as u16).to_le_bytes()].concat());
+        out.extend((dir.len() as u32).to_le_bytes());
+        out.extend(at.to_le_bytes());
+        out.extend([0, 0]);
+        out
+    }
+
+    #[test]
+    fn a_pytorch_archive_is_a_table_of_its_tensors() {
+        let b = stored_zip(&[("m/data/0", &[0; 24]), ("m/data.pkl", TORCH_PKL), ("m/version", b"3\n")]);
+        assert_eq!(crate::detect::detect_name(&b, "x.bin").format.id, "pytorch");
+        let v = see("pytorch", &b);
+        assert_eq!(v.summary, "2 tensors, 9 values");
+        assert_eq!(meta(&v, "layout"), "archive");
+        assert!(meta(&v, "imports on load").contains("torch._utils._rebuild_tensor_v2"));
+        let crate::schema::Body::Table { columns, rows, .. } = &v.body else { panic!() };
+        assert_eq!(columns, &["tensor", "type", "shape", "values", "device"]);
+        assert_eq!(rows, &[["w", "float32", "2 × 3", "6", "cpu"], ["b", "int64", "3", "3", "cpu"]]);
+        // Cut anywhere, it is refused or read, never panicked on.
+        for end in 0..b.len() {
+            let _ = view("pytorch", &Input::of("x.pt", &b[..end]));
+        }
+        // The older layout: a pickled magic number, a version, system facts, the object.
+        let mut old = TORCH_LEGACY.to_vec();
+        old.extend(b"\x80\x02M\xe9\x03.\x80\x02}.");
+        old.extend(TORCH_PKL);
+        assert_eq!(crate::detect::detect_name(&old, "x.bin").format.id, "pytorch");
+        let v = see("pytorch", &old);
+        assert_eq!((v.summary.as_str(), meta(&v, "layout")), ("2 tensors, 9 values", "legacy (before PyTorch 1.6)"));
     }
 
     #[test]

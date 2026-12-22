@@ -4,7 +4,7 @@
 //! modules knows its own formats' signatures; this asks them in turn.
 
 use super::Hit;
-use crate::{columnar, conf, hdf5, kinds, mlmodel, orc, serial, stats, table};
+use crate::{arrow, columnar, conf, hdf5, kinds, matfile, mlmodel, netcdf, onnx, orc, rdata, sas, serial, spss, stata, stats, table};
 
 /// By signature, when no core signature matched: the file's first bytes
 /// (up to 1 MB).
@@ -15,7 +15,15 @@ pub fn magic(head: &[u8]) -> Option<Hit> {
         .or_else(|| mlmodel::magic(head))
         .or_else(|| kinds::magic(head))
         .or_else(|| hdf5::magic(head))
+        .or_else(|| netcdf::magic(head))
+        .or_else(|| arrow::magic(head))
         .or_else(|| orc::magic(head))
+        .or_else(|| matfile::magic(head))
+        .or_else(|| spss::magic(head))
+        .or_else(|| stata::magic(head))
+        .or_else(|| sas::magic(head))
+        .or_else(|| rdata::magic(head))
+        .or_else(|| onnx::magic(head))
         .or_else(|| conf::magic(head))
 }
 
@@ -29,6 +37,8 @@ pub fn refine(id: &str, head: &[u8]) -> Option<Hit> {
         .or_else(|| stats::refine(id, head))
         .or_else(|| columnar::refine(id, head))
         .or_else(|| mlmodel::refine(id, head))
+        .or_else(|| netcdf::refine(id, head))
+        .or_else(|| rdata::refine(id, head))
         .or_else(|| table::refine(id, head))
 }
 

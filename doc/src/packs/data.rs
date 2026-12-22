@@ -49,6 +49,19 @@ pub const FORMATS: &[Format] = &[
     f("arff", TABLE, "text/x-arff", "ARFF dataset", &["arff"]),
     f("npz", TABLE, "application/x-npz", "NumPy archive", &[]).kind_of("zip").sharing(&["npz"]),
     f("mo", TABLE, "application/x-gettext-translation", "gettext catalog (compiled)", &["mo", "gmo"]),
+    // ---- scientific and statistical data: variables, shapes and first values ----
+    f("netcdf", DATA, "application/x-netcdf", "NetCDF data", &["nc"]),
+    f("arrow", TABLE, "application/vnd.apache.arrow.file", "Arrow table", &["arrow", "feather", "arrows", "ipc"]),
+    f("mat", DATA, "application/x-matlab-data", "MATLAB data", &["mat"]),
+    f("sav", TABLE, "application/x-spss-sav", "SPSS data", &["sav", "zsav"]),
+    f("dta", TABLE, "application/x-stata-dta", "Stata data", &["dta"]),
+    f("xpt", TABLE, "application/x-sas-xport", "SAS transport file", &["xpt", "xport"]),
+    f("rds", DATA, "application/x-r-rds", "R object", &["rds"]),
+    f("rda", DATA, "application/x-r-data", "R workspace", &["rda", "rdata"]),
+    f("onnx", DATA, "application/onnx", "ONNX model", &["onnx"]),
+    f("pytorch", DATA, "application/x-pytorch", "PyTorch model", &["pt", "pth", "ckpt"])
+        .kind_of("zip")
+        .sharing(&["bin"]),
 ];
 
 /// Whole file names that are a format of this pack: lowercase,

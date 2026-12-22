@@ -162,9 +162,17 @@ fn owns(id: &str) -> bool {
         crate::stats::IDS,
         crate::columnar::IDS,
         crate::mlmodel::IDS,
+        crate::onnx::IDS,
+        crate::rdata::IDS,
+        crate::sas::IDS,
+        crate::stata::IDS,
+        crate::spss::IDS,
+        crate::matfile::IDS,
         crate::orc::IDS,
+        crate::arrow::IDS,
         crate::parquet::IDS,
         crate::avro::IDS,
+        crate::netcdf::IDS,
         crate::hdf5::IDS,
     ]
     .iter()
@@ -179,9 +187,17 @@ fn route(id: &str, input: &Input) -> Answer {
         .or_else(|| crate::stats::view(id, input))
         .or_else(|| crate::columnar::view(id, input))
         .or_else(|| crate::mlmodel::view(id, input))
+        .or_else(|| crate::onnx::view(id, input))
+        .or_else(|| crate::rdata::view(id, input))
+        .or_else(|| crate::sas::view(id, input))
+        .or_else(|| crate::stata::view(id, input))
+        .or_else(|| crate::spss::view(id, input))
+        .or_else(|| crate::matfile::view(id, input))
         .or_else(|| crate::orc::view(id, input))
+        .or_else(|| crate::arrow::view(id, input))
         .or_else(|| crate::parquet::view(id, input))
         .or_else(|| crate::avro::view(id, input))
+        .or_else(|| crate::netcdf::view(id, input))
         .or_else(|| crate::hdf5::view(id, input))
 }
 
@@ -1072,9 +1088,17 @@ mod tests {
             crate::stats::IDS,
             crate::columnar::IDS,
             crate::mlmodel::IDS,
+            crate::onnx::IDS,
+            crate::rdata::IDS,
+            crate::sas::IDS,
+            crate::stata::IDS,
+            crate::spss::IDS,
+            crate::matfile::IDS,
             crate::orc::IDS,
+            crate::arrow::IDS,
             crate::parquet::IDS,
             crate::avro::IDS,
+            crate::netcdf::IDS,
             crate::hdf5::IDS,
         ]
         .concat();

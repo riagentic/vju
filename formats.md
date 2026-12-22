@@ -1,6 +1,6 @@
 # Formats
 
-vju opens **1107 formats** (1781 extensions, 144 file names) in 23 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
+vju opens **1117 formats** (1798 extensions, 144 file names) in 23 families. A file is named by its content first — its signature, then its text — and by its name last, so a wrong extension still opens as what the file is.
 
 This file is generated from `doc/src/registry.rs`: after a change there, `VJU_WRITE_FORMATS=1 cargo test -p vju-doc formats_md` rewrites it.
 
@@ -301,7 +301,7 @@ As text, its lines numbered and its syntax coloured by the format's own grammar.
 | Haml template | `.haml` |
 | Slim template | `.slim` |
 
-## Structured data (34)
+## Structured data (40)
 
 As a tree, keys in the file's own order, every number as written. JSON5, JSONC and Hjson parse like JSON; a Jupyter notebook reads as its page (markdown, code, outputs). Binary serializations (MessagePack, CBOR, BSON, UBJSON, property lists, Protocol Buffers, Bencode) are decoded into the same tree; RON, KDL, HOCON, CSON, Java properties and registry files parse into theirs; a feed shows its items as cards. A pickle is walked, never loaded: what it would build and what it would import. GGUF and safetensors show their tensors.
 
@@ -319,7 +319,7 @@ As a tree, keys in the file's own order, every number as written. JSON5, JSONC a
 | JSON5 | `.json5` `.jsonc` |
 | GGUF model | `.gguf` |
 | Safetensors weights | `.safetensors` |
-| HDF5 / NetCDF data | `.h5` `.hdf5` `.he5` `.nc` |
+| HDF5 data | `.h5` `.hdf5` `.he5`, and `.nc` `.mat` by its content |
 | MessagePack | `.msgpack` `.mpk` |
 | CBOR | `.cbor` |
 | BSON | `.bson` |
@@ -341,8 +341,14 @@ As a tree, keys in the file's own order, every number as written. JSON5, JSONC a
 | Atom feed | `.atom` |
 | JSON Feed | by its name or content |
 | OPML outline | `.opml` |
+| NetCDF data | `.nc` |
+| MATLAB data | `.mat` |
+| R object | `.rds` |
+| R workspace | `.rda` `.rdata` |
+| ONNX model | `.onnx` |
+| PyTorch model | `.pt` `.pth` `.ckpt`, and `.bin` by its content |
 
-## Tables (24)
+## Tables (28)
 
 As a table: real quoting, the delimiter the rows agree on (`,` `;` tab `|`), a header row when there is one. A translation catalog is source beside translation, with what is untranslated counted; a dBase table, an ARFF dataset and a NumPy array show their rows; an HTTP archive its requests; a sitemap its URLs; an access log and a system log their lines.
 
@@ -372,6 +378,10 @@ As a table: real quoting, the delimiter the rows agree on (`,` `;` tab `|`), a h
 | ARFF dataset | `.arff` |
 | NumPy archive | `.npz` by its content |
 | gettext catalog (compiled) | `.mo` `.gmo` |
+| Arrow table | `.arrow` `.feather` `.arrows` `.ipc` |
+| SPSS data | `.sav` `.zsav` |
+| Stata data | `.dta` |
+| SAS transport file | `.xpt` `.xport` |
 
 ## Pictures (83)
 

@@ -36,15 +36,12 @@ const UNDEF: u64 = u64::MAX;
 
 /// The view of `id`'s file: `None` when the id is not this module's.
 pub fn view(id: &str, input: &Input) -> Answer {
-    (id == "hdf5").then(|| if input.head.starts_with(b"CDF") { crate::netcdf::tree(input) } else { tree(input) })
+    (id == "hdf5").then(|| tree(input))
 }
 
 /// By signature, when no core signature matched: a superblock behind a
 /// user block (at 512, 1024, 2048… bytes).
 pub fn magic(head: &[u8]) -> Option<Hit> {
-    if crate::netcdf::magic(head).is_some() {
-        return Some(("hdf5", "NetCDF classic header"));
-    }
     let mut at = 512;
     while at + 8 <= head.len() {
         if &head[at..at + 8] == SIG {
