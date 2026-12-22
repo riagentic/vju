@@ -5,12 +5,43 @@ the file: a picture as a picture, a table as a table, a 3D model as a model,
 an archive as its members. When a file's name lies, vju reads it as what it
 really is.
 
-![A 3D model, a Markdown page, a CSV table and a chess game, each open in vju](docs/vju.png)
-
 ```sh
 vju notes.md      # open a file
 vju               # then Ctrl+O, or drop a file on the window
 ```
+
+<table>
+<tr>
+<td width="50%"><img src="docs/gallery/photo.webp" alt="A picture no browser opens, open in vju"><br>A picture no browser opens · <code>.tiff</code></td>
+<td width="50%"><img src="docs/gallery/model.webp" alt="A 3D model, turned with the mouse, open in vju"><br>A 3D model, turned with the mouse · <code>.ply</code></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/gallery/board.webp" alt="A circuit board, open in vju"><br>A circuit board · <code>.kicad_pcb</code></td>
+<td width="50%"><img src="docs/gallery/print.webp" alt="A 3D print, layer by layer, open in vju"><br>A 3D print, layer by layer · <code>.gcode</code></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/gallery/map.webp" alt="A map, open in vju"><br>A map · <code>.geojson</code></td>
+<td width="50%"><img src="docs/gallery/markdown.webp" alt="Markdown, with its pictures, open in vju"><br>Markdown, with its pictures · <code>.md</code></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/gallery/protein.webp" alt="A protein, open in vju"><br>A protein · <code>.pdb</code></td>
+<td width="50%"><img src="docs/gallery/chess.webp" alt="A chess game, open in vju"><br>A chess game · <code>.pgn</code></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/gallery/plan.webp" alt="A floor plan, open in vju"><br>A floor plan · <code>.dxf</code></td>
+<td width="50%"><img src="docs/gallery/sheet.webp" alt="A workbook, open in vju"><br>A workbook · <code>.xlsx</code></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/gallery/word.webp" alt="A Word document, open in vju"><br>A Word document · <code>.docx</code></td>
+<td width="50%"><img src="docs/gallery/code.webp" alt="Code in 290 languages and text formats, open in vju"><br>Code in 290 languages and text formats · <code>.rs</code></td>
+</tr>
+<tr>
+<td width="50%"><img src="docs/gallery/font.webp" alt="A font, in its own letters, open in vju"><br>A font, in its own letters · <code>.ttf</code></td>
+<td width="50%"><img src="docs/gallery/table.webp" alt="A table, open in vju"><br>A table · <code>.csv</code></td>
+</tr>
+</table>
+
+<sub>Map: Natural Earth. Protein: PDB entry 4HHB. Both public domain.</sub>
 
 ## What it opens
 
